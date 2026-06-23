@@ -100,7 +100,7 @@ def test_prompt_exige_usar_campos_de_tool_tras_caida():
 
 def test_prompt_sugiere_opciones_seguras_tras_caida():
     """F5.7b.2: el prompt sugiere opciones seguras tras caída."""
-    assert "puedes sugerir opciones seguras" in _PROMPT
+    assert "opciones seguras correctas" in _PROMPT
     for opcion in ["buscar refugio", "pedir ayuda"]:
         assert opcion in _PROMPT
 
@@ -134,6 +134,61 @@ def test_prompt_menciona_despertar_malherido():
 def test_prompt_menciona_requiere_curacion_para_actuar():
     """F5.7b.2: el prompt menciona requiere_curacion_para_actuar."""
     assert "requiere_curacion_para_actuar" in _PROMPT
+
+
+# --- Parte F5.7b.2a: prohibir sugerir "descansar para recuperar salud" ---------------------
+
+
+def test_prompt_prohibe_descansar_para_recuperar_salud():
+    """F5.7b.2a: el prompt prohíbe explícitamente 'descansar para recuperar salud'."""
+    assert "descansar para recuperar salud" in _PROMPT
+    assert "prohibido" in _PROMPT
+
+
+def test_prompt_prohibe_recuperar_hp_descansando():
+    """F5.7b.2a: el prompt prohíbe 'recuperar HP' asociado a descanso."""
+    assert "recuperar hp" in _PROMPT
+    assert "descansar y recuperar hp" in _PROMPT
+
+
+def test_prompt_indica_descanso_solo_refugio_narrativo():
+    """F5.7b.2a: el descanso solo puede ser refugio/espera narrativa, no recuperación mecánica."""
+    assert "refugio o espera narrativa" in _PROMPT
+    assert "no como recuperación mecánica de salud" in _PROMPT
+
+
+def test_prompt_contiene_alternativas_seguras_f57b2a():
+    """F5.7b.2a: el prompt contiene alternativas seguras concretas."""
+    assert "arrastrarte hacia una zona más segura" in _PROMPT
+    assert "evaluar el entorno" in _PROMPT
+    assert "comprobar si hay recursos de curación" in _PROMPT
+    assert "pedir ayuda" in _PROMPT
+
+
+def test_prompt_mantiene_no_curar_automaticamente_f57b2a():
+    """F5.7b.2a: el prompt mantiene la regla de no curar automáticamente."""
+    assert "no cures automáticamente" in _PROMPT
+
+
+def test_prompt_mantiene_no_matar_definitivamente_f57b2a():
+    """F5.7b.2a: el prompt mantiene la regla de no matar definitivamente."""
+    assert "no mates definitivamente" in _PROMPT
+
+
+def test_prompt_prohibe_descanso_largo_corto_para_curarte():
+    """F5.7b.2a: el prompt prohíbe 'descanso largo/corto para curarte'."""
+    assert "descanso largo/corto para curarte" in _PROMPT
+
+
+def test_prompt_mantiene_salvaciones_de_muerte():
+    """F5.7b.2a: el prompt sigue mencionando salvaciones de muerte (no rompe F5.7a)."""
+    assert "salvaciones de muerte" in _PROMPT
+    assert "hp_xp_tirar_salvacion_muerte" in _PROMPT
+
+
+def test_prompt_mantiene_consecuencia_resolver_caida():
+    """F5.7b.2a: el prompt sigue mencionando consecuencia_resolver_caida."""
+    assert "consecuencia_resolver_caida" in _PROMPT
 
 
 # --- Parte F.4-5: el detector reconoce tool calls simuladas, no JSON narrativo normal -------

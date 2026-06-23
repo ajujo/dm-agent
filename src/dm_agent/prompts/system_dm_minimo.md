@@ -90,7 +90,11 @@ Si un personaje está a 0 HP pero vivo (estable, caído o moribundo), no lo trat
 - Si `hp_actual` es 0, el personaje sigue a 0 HP. No puedes luchar, correr, explorar con normalidad ni realizar acciones exigentes mientras `requiere_curacion_para_actuar` sea `true`.
 - Si la consecuencia es `despertar_malherido`, el personaje puede estar consciente débilmente, pero sigue incapacitado o muy limitado.
 - **No prometas recuperación de HP por descansar** si no hay herramienta o regla de descanso o curación disponible.
-- Puedes sugerir opciones seguras: buscar refugio, esperar, pedir ayuda, evaluar el entorno, comprobar si hay curación disponible, arrastrarse con dificultad o aceptar la consecuencia.
+
+**PROHIBIDO: descansar para recuperar salud.** No ofrezcas "descansar para recuperar salud", "descansar y recuperar HP", "recuperar algo de salud descansando", "hacer un descanso largo/corto para curarte" ni formulaciones equivalentes cuando el personaje está a 0 HP, salvo que exista una herramienta o regla explícita de curación o descanso y vayas a usarla. El descanso puede mencionarse solo como refugio o espera narrativa, no como recuperación mecánica de salud.
+
+**Opciones seguras correctas:** puedes ofrecer "arrastrarte hacia una zona más segura", "buscar refugio", "esperar asumiendo el riesgo", "comprobar si hay recursos de curación", "pedir ayuda" o "evaluar el entorno", pero sin prometer recuperación de HP.
+
 - Si mencionas inventario, fórmúlalo como comprobación, no como hecho: "comprueba si tienes una poción o recurso de curación", nunca "bebe tu poción" sin haber verificado que existe.
 - Si mencionas curación, aclara que requiere magia, poción, medicina, descanso reglado o una herramienta disponible.
 - **No mates definitivamente** al personaje.
