@@ -315,3 +315,84 @@ def test_f652b_ataque_con_ficha_explicita_incluye_ambos():
     assert sel is not None
     assert "combate_atacar_enemigo" in sel
     assert "ficha_leer" in sel
+
+
+# --- F5.7a.1: selección de tools de salvación de muerte --------------------
+
+
+def test_f57a1_salvacion_de_muerte_con_tilde_expone_tirar_salvacion():
+    """F5.7a.1: 'salvación de muerte' (con tilde) expone hp_xp_tirar_salvacion_muerte."""
+    sel = seleccionar_tools_para_turno(
+        "Tyr está a 0 HP. Tira una salvación de muerte usando la herramienta adecuada."
+    )
+    assert sel is not None
+    assert "hp_xp_tirar_salvacion_muerte" in sel
+    assert "hp_xp_estabilizar_personaje" in sel
+    assert "hp_xp_consultar_estado_vital" in sel
+
+
+def test_f57a1_salvacion_de_muerte_sin_tilde_expone_tirar_salvacion():
+    """F5.7a.1: 'salvacion de muerte' (sin tilde) también expone la tool."""
+    sel = seleccionar_tools_para_turno("Tira una salvacion de muerte.")
+    assert sel is not None
+    assert "hp_xp_tirar_salvacion_muerte" in sel
+    assert "hp_xp_estabilizar_personaje" in sel
+    assert "hp_xp_consultar_estado_vital" in sel
+
+
+def test_f57a1_caido_expone_salvaciones_muerte():
+    """F5.7a.1: 'caído' expone tools de salvación de muerte."""
+    sel = seleccionar_tools_para_turno("Tyr está caído.")
+    assert sel is not None
+    assert "hp_xp_tirar_salvacion_muerte" in sel
+    assert "hp_xp_consultar_estado_vital" in sel
+
+
+def test_f57a1_inconsciente_expone_salvaciones_muerte():
+    """F5.7a.1: 'inconsciente' expone tools de salvación de muerte."""
+    sel = seleccionar_tools_para_turno("Tyr está inconsciente.")
+    assert sel is not None
+    assert "hp_xp_tirar_salvacion_muerte" in sel
+    assert "hp_xp_consultar_estado_vital" in sel
+
+
+def test_f57a1_estabiliza_expone_estabilizar_personaje():
+    """F5.7a.1: 'estabiliza a Tyr' expone hp_xp_estabilizar_personaje."""
+    sel = seleccionar_tools_para_turno(
+        "Estabiliza a Tyr usando la herramienta adecuada. Motivo: el peligro inmediato ha pasado."
+    )
+    assert sel is not None
+    assert "hp_xp_estabilizar_personaje" in sel
+    assert "hp_xp_consultar_estado_vital" in sel
+
+
+def test_f57a1_moribundo_expone_salvaciones_muerte():
+    """F5.7a.1: 'moribundo' expone tools de salvación de muerte."""
+    sel = seleccionar_tools_para_turno("Tyr está moribundo.")
+    assert sel is not None
+    assert "hp_xp_tirar_salvacion_muerte" in sel
+    assert "hp_xp_estabilizar_personaje" in sel
+
+
+def test_f57a1_cero_hp_expone_salvaciones_muerte():
+    """F5.7a.1: '0 HP' expone tools de salvación de muerte."""
+    sel = seleccionar_tools_para_turno("Tyr tiene 0 HP.")
+    assert sel is not None
+    assert "hp_xp_tirar_salvacion_muerte" in sel
+    assert "hp_xp_estabilizar_personaje" in sel
+
+
+def test_f57a1_ficha_normal_no_expone_salvaciones_muerte():
+    """F5.7a.1: petición normal de ficha no expone tools de salvación de muerte."""
+    sel = seleccionar_tools_para_turno("Lee la ficha de Tyr.")
+    assert sel is not None
+    assert "hp_xp_tirar_salvacion_muerte" not in sel
+    assert "hp_xp_estabilizar_personaje" not in sel
+
+
+def test_f57a1_ataque_tipico_no_expone_salvaciones_muerte():
+    """F5.7a.1: ataque típico no expone tools de salvación de muerte."""
+    sel = seleccionar_tools_para_turno("Ataca a la rata con tu espada larga.")
+    assert sel is not None
+    assert "hp_xp_tirar_salvacion_muerte" not in sel
+    assert "hp_xp_estabilizar_personaje" not in sel

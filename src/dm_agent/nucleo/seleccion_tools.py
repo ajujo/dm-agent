@@ -112,6 +112,14 @@ TOOLS_MEMORIA = frozenset(
     }
 )
 
+TOOLS_SALVACIONES_MUERTE = frozenset(
+    {
+        "hp_xp_consultar_estado_vital",
+        "hp_xp_tirar_salvacion_muerte",
+        "hp_xp_estabilizar_personaje",
+    }
+)
+
 # -- Palabras clave por categoría --------------------------------------------
 
 _PALABRAS_FICHA = {
@@ -200,6 +208,24 @@ _PALABRAS_MEMORIA = {
     "próxima sesión",
 }
 
+_PALABRAS_SALVACIONES_MUERTE = {
+    "salvación de muerte",
+    "salvacion de muerte",
+    "salvaciones de muerte",
+    "tirada de muerte",
+    "tirar muerte",
+    "0 hp",
+    "cero hp",
+    "caído",
+    "caido",
+    "inconsciente",
+    "moribundo",
+    "estabilizar",
+    "estabiliza",
+    "estado crítico",
+    "estado critico",
+}
+
 # F6.5.2b: patrones de acción explícita para ficha e inventario.
 # Permiten distinguir "lee la ficha de Tyr" (explícito) de "Tyr ataca" (nombre).
 # Y "equipa la espada" (explícito) de "ataca con espada" (arma como objeto).
@@ -237,6 +263,7 @@ _PATRON_ATAQUE = _compilar_patron(_PALABRAS_ATAQUE)
 _PATRON_INICIATIVA = _compilar_patron(_PALABRAS_INICIATIVA)
 _PATRON_REACCION = _compilar_patron(_PALABRAS_REACCION)
 _PATRON_MEMORIA = _compilar_patron(_PALABRAS_MEMORIA)
+_PATRON_SALVACIONES_MUERTE = _compilar_patron(_PALABRAS_SALVACIONES_MUERTE)
 
 
 def seleccionar_tools_para_turno(
@@ -267,6 +294,7 @@ def seleccionar_tools_para_turno(
     coincide_iniciativa = bool(_PATRON_INICIATIVA.search(texto_norm))
     coincide_reaccion = bool(_PATRON_REACCION.search(texto_norm))
     coincide_memoria = bool(_PATRON_MEMORIA.search(texto_norm))
+    coincide_salvaciones_muerte = bool(_PATRON_SALVACIONES_MUERTE.search(texto_norm))
 
     # F6.5.2b: detección de acción explícita para ficha e inventario.
     # "lee la ficha de Tyr" → acción explícita de ficha.
@@ -286,6 +314,7 @@ def seleccionar_tools_para_turno(
             coincide_iniciativa,
             coincide_reaccion,
             coincide_memoria,
+            coincide_salvaciones_muerte,
         )
     ):
         return None
@@ -307,6 +336,8 @@ def seleccionar_tools_para_turno(
             seleccion |= TOOLS_INVENTARIO
     if coincide_memoria:
         seleccion |= TOOLS_MEMORIA
+    if coincide_salvaciones_muerte:
+        seleccion |= TOOLS_SALVACIONES_MUERTE
 
     # Las categorías de combate específicas (ataque/iniciativa/reacción) son
     # subconjuntos deliberadamente pequeños: si alguna coincide, no se cae al
