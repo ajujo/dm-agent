@@ -305,23 +305,9 @@ class SesionInteractiva:
         """Recopila estado mecánico actual para inyectar en el cierre."""
         lineas = ["## Estado mecánico actual"]
 
-        # Ficha del personaje (prioridad: combate > estado > primera ficha)
+        # Ficha del personaje (F4.4.1: usa inferencia unificada)
         combate = self._combate_activo()
-        personaje_id = combate.personaje_id if combate is not None else None
-        if not personaje_id:
-            try:
-                estado = self.gestor.cargar_estado_partida(self.campaña_id)
-                personaje_id = estado.personaje_activo_id
-            except Exception:
-                pass
-        if not personaje_id:
-            # Fallback: usar la primera ficha disponible
-            try:
-                fichas = self.gestor.listar_fichas(self.campaña_id)
-                if fichas:
-                    personaje_id = fichas[0]
-            except Exception:
-                pass
+        personaje_id = self._inferir_personaje_id()
 
         if personaje_id:
             try:
@@ -418,7 +404,8 @@ class SesionInteractiva:
             f"Motivo: {error}\n\n"
             f"Campaña: {self.campaña_id}\n"
             f"Sesión: {self.sesion.id}\n\n"
-            f"{contexto_mecanico}"
+            f"{contexto_mecanico}\n\n"
+            f"Puedes continuar con /estado, /ficha o iniciar una nueva escena cuando quieras."
         )
 
     def _dispatch_y_formatear(
@@ -462,6 +449,50 @@ class SesionInteractiva:
         (F6.5-B/C): mismo origen que el contexto operativo inyectado al LLM."""
         return self.combate.cargar_activo(self.campaña_id)
 
+    def _inferir_personaje_id(self) -> str | None:
+        """Infiera el personaje_id de forma segura (F4.4.1).
+
+        Prioridad:
+        1. Combate activo → personaje_id
+        2. EstadoPartida → personaje_activo_id
+        3. Último combate de la campaña (aunque terminado) → personaje_id
+        4. Si la campaña tiene una sola ficha → esa ficha
+        5. Múltiples fichas sin forma de decidir → None
+        """
+        # 1. Combate activo
+        combate = self._combate_activo()
+        if combate is not None and combate.personaje_id:
+            return combate.personaje_id
+
+        # 2. EstadoPartida
+        try:
+            estado = self.gestor.cargar_estado_partida(self.campaña_id)
+            if estado.personaje_activo_id:
+                return estado.personaje_activo_id
+        except Exception:
+            pass
+
+        # 3. Último combate de la campaña (aunque terminado)
+        try:
+            combates = self.combate.listar(self.campaña_id)
+            if combates:
+                ultimo = combates[-1]
+                if ultimo.personaje_id:
+                    return ultimo.personaje_id
+        except Exception:
+            pass
+
+        # 4. Una sola ficha
+        try:
+            fichas = self.gestor.listar_fichas(self.campaña_id)
+            if len(fichas) == 1:
+                return fichas[0]
+        except Exception:
+            pass
+
+        # 5. Múltiples fichas o ninguna → no se puede inferir
+        return None
+
     def comando_combate(self) -> str:
         """Comando `/combate` (F6.5-C): estado del combate activo, sin
         necesidad de escribir `campaña_id`/`combate_id` a mano."""
@@ -497,11 +528,11 @@ class SesionInteractiva:
         )
 
     def comando_ficha(self) -> str:
-        """Comando `/ficha` (F6.5-C): ficha del personaje activo. Sin un
-        mecanismo formal de "personaje activo", se usa el `personaje_id` del
-        combate activo (igual que el contexto operativo de F6.5-B)."""
-        combate = self._combate_activo()
-        personaje_id = combate.personaje_id if combate is not None else None
+        """Comando `/ficha` (F6.5-C): ficha del personaje activo.
+
+        Usa `_inferir_personaje_id()` para resolver el personaje: combate
+        activo → EstadoPartida → último combate → única ficha (F4.4.1)."""
+        personaje_id = self._inferir_personaje_id()
         if not personaje_id:
             return "[comando] No se conoce personaje activo. Usa /tool ficha_leer {...}"
         return self._dispatch_y_formatear(
@@ -513,11 +544,14 @@ class SesionInteractiva:
     def comando_estado(self) -> str:
         """Comando `/estado` (F6.5-C): resumen compacto y legible (no JSON
         bruto) combinando ficha, combate, turno, enemigos y reacciones
-        pendientes. No llama al LLM."""
+        pendientes. No llama al LLM.
+
+        Usa `_inferir_personaje_id()` para resolver el personaje aunque no
+        haya combate activo (F4.4.1)."""
         combate = self._combate_activo()
         lineas = [f"Campaña: {self.campaña_id}"]
 
-        personaje_id = combate.personaje_id if combate is not None else None
+        personaje_id = self._inferir_personaje_id()
         if personaje_id:
             try:
                 resultado = self.registro.dispatch_api(
@@ -537,7 +571,7 @@ class SesionInteractiva:
                 else:
                     lineas.append(f"Personaje: {personaje_id} (no se pudo leer la ficha)")
         else:
-            lineas.append("Personaje: desconocido")
+            lineas.append("Personaje: desconocido (usa /ficha o /tool ficha_listar)")
 
         if combate is None:
             lineas.append("Combate: sin combate activo detectado")

@@ -23,14 +23,29 @@ Antes de enviar el material al LLM, `SesionInteractiva._recopilar_contexto_cierr
 recopila el estado mecánico actual:
 
 - **Ficha del personaje**: nombre, HP actual/máximo, CA, condiciones activas.
-  Se resuelve por prioridad: combate activo → estado de partida → primera ficha
-  disponible en la campaña.
+  Se resuelve por `_inferir_personaje_id()` (F4.4.1, ver abajo).
 - **Combate activo**: si existe, incluye ID, estado, ronda, enemigos (HP y estado)
   y reacciones pendientes.
 
 Este contexto se anexa al texto de la sesión con el encabezado
 `## Estado mecánico actual`, permitiendo al LLM generar resúmenes más precisos
 (p. ej. "Tyr queda con 3 de 12 HP y la condición agotado").
+
+## Inferencia de personaje activo (F4.4.1)
+
+`SesionInteractiva._inferir_personaje_id()` resuelve el personaje activo
+usando una cadena de prioridad unificada (compartida por `/estado`, `/ficha`
+y `/cerrar`):
+
+1. **Combate activo** → `personaje_id` del combate.
+2. **EstadoPartida** → `personaje_activo_id`.
+3. **Último combate** de la campaña (aunque terminado) → `personaje_id`.
+4. **Única ficha** en la campaña → ese ID.
+5. **Múltiples fichas** sin forma de decidir → `None` (desconocido).
+
+Esto permite que `/estado` y `/ficha` funcionen sin combate activo, siempre
+que exista una ficha única o un combate reciente. Con varias fichas, el
+comando sugiere usar `/ficha <id>` o `/tool ficha_listar`.
 
 ## Diferencia con `resumen.*` (F4.2)
 
@@ -61,17 +76,27 @@ se vuelca el JSON bruto.
 
 ## Prompt (`prompts/cierre_sesion.md`)
 
-Prompt fijo y versionado. Pide salida en español con dos encabezados literales:
-`# Resumen de cierre` (incluyendo `## Cabos sueltos`) y
-`# Preparación de próxima sesión`. Prohíbe inventar, spoilers, resolver
-decisiones pendientes, tocar reglas/ficha e iniciar escena nueva.
+Prompt fijo y versionado. Pide salida en español con **cuatro secciones
+obligatorias** (F4.4.1):
+
+1. `# Resumen` — Breve resumen narrativo de lo ocurrido.
+2. `# Estado final` — HP, condiciones, combate, objetos relevantes.
+3. `# Cabos sueltos` — Hilos abiertos (o "Ninguno").
+4. `# Preparación de próxima sesión` — Punto exacto de arranque.
+
+Prohíbe inventar, spoilers, resolver decisiones pendientes, tocar reglas/ficha,
+iniciar escena nueva e **inventar combate si no hay combate activo**.
+Exige devolver siempre las cuatro secciones; si falta información, escribir
+una línea breve explicando por qué. **No devuelve texto vacío ni omite secciones.**
 
 ### Parseo y degradación
 
-Se parten las dos secciones por sus encabezados. **Degradación documentada**: si
-el modelo no devuelve los encabezados esperados, todo el texto se guarda como
-resumen y la preparación queda como `"Pendiente de preparar a partir del resumen
-anterior."`.
+El parser (`CierreSesionNarrativa`) divide en dos partes: todo el texto antes
+del encabezado `# Preparación de próxima sesión` se guarda como resumen
+(incluyendo estado final y cabos sueltos), y el resto como preparación.
+**Degradación**: si el modelo no devuelve el encabezado de preparación, todo
+el texto se guarda como resumen y la preparación queda como
+`"Pendiente de preparar a partir del resumen anterior."`.
 
 ## Comando `/cerrar`
 
@@ -122,6 +147,8 @@ Sesión: sesion-20260623-...
 - Combate activo: sí (combate-001, activo)
   Ronda: 2
   Enemigo: Rata gigante 1 — activo, 4/11 HP
+
+Puedes continuar con /estado, /ficha o iniciar una nueva escena cuando quieras.
 ```
 
 No hay cierre automático al usar `/salir`.
@@ -144,6 +171,12 @@ se fuerza su uso automático.
 - `tests/test_cierre_sesion_integration.py`: integración completa de
   `SesionInteractiva.cerrar_sesion()` con contexto mecánico, combate activo,
   fallback LLM, fichas, condiciones.
+- `tests/test_f441_robustez.py`: robustez F4.4.1 — `/estado` infiere personaje
+  sin combate activo (única ficha, último combate), muestra desconocido con
+  varias fichas, sugerencia de comandos, fallback con sugerencia útil, prompt
+  contiene estructura obligatoria, prohíbe combate inventado, regresión
+  `/estado` con combate activo, regresión `/cerrar` con combate, regresión
+  `/ficha` con y sin combate.
 
 ## Límites (F4.4)
 

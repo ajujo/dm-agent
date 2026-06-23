@@ -18,7 +18,6 @@ from dm_agent.llm.cliente import ClienteLLM
 from dm_agent.memoria.narrativa import GestorMemoriaNarrativa
 from dm_agent.prompts import CIERRE_SESION, cargar_prompt
 
-_H_RESUMEN = "# Resumen de cierre"
 _H_PREP = "# Preparación de próxima sesión"
 _PREP_POR_DEFECTO = "Pendiente de preparar a partir del resumen anterior."
 
@@ -36,16 +35,19 @@ class CierreVacio(ErrorCierre):
 
 
 def _parsear_cierre(texto: str) -> tuple[str, str]:
-    """Devuelve (resumen, preparacion). Degradación documentada: si no hay
-    encabezados, todo va a resumen y la preparación queda como pendiente."""
-    if _H_RESUMEN in texto and _H_PREP in texto:
-        _, resto = texto.split(_H_RESUMEN, 1)
-        resumen, preparacion = resto.split(_H_PREP, 1)
-    elif _H_PREP in texto:
+    """Devuelve (resumen, preparacion).
+
+    El prompt pide cuatro secciones (# Resumen, # Estado final, # Cabos sueltos,
+    # Preparación de próxima sesión). Se splita por el encabezado de preparación;
+    todo lo anterior se guarda como resumen (incluyendo estado final y cabos sueltos).
+
+    Degradación: si no hay encabezado de preparación, todo va a resumen y la
+    preparación queda como pendiente.
+    """
+    if _H_PREP in texto:
         resumen, preparacion = texto.split(_H_PREP, 1)
-        resumen = resumen.replace(_H_RESUMEN, "")
     else:
-        # Sin encabezados esperados: todo como resumen, preparación mínima.
+        # Sin encabezado de preparación: todo como resumen.
         resumen, preparacion = texto, _PREP_POR_DEFECTO
 
     resumen = resumen.strip() or texto.strip()

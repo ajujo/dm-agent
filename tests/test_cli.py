@@ -287,6 +287,13 @@ class _CtxFakeComandos:
         self.campaña_id = campaña_id
         self.sesion = sesion
 
+    def _inferir_personaje_id(self):
+        """Versión mínima para tests: solo combate activo (F4.4.1)."""
+        combate = self._combate_activo()
+        if combate is not None and combate.personaje_id:
+            return combate.personaje_id
+        return None
+
 
 def _ficha_dict(personaje_id="tyr", hp_actual=1, hp_max=12, ca=16):
     return {

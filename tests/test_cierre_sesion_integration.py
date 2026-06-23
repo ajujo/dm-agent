@@ -28,12 +28,16 @@ from dm_agent.persistencia.sesion import Sesion
 
 CAMP = "campana_demo"
 
-_CIERRE_OK = """# Resumen de cierre
+_CIERRE_OK = """# Resumen
 
 Tyr exploró el sótano húmedo y se enfrentó a dos ratas gigantes.
 Derrotó a ambas con su espada larga. Queda con 6 de 12 HP.
 
-## Cabos sueltos
+# Estado final
+
+Tyr: 6/12 HP, sin condiciones. Sin combate activo.
+
+# Cabos sueltos
 
 - Revisar el sótano en busca de más amenazas.
 - Decidir si Tyr descansa.
