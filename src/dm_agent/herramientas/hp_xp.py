@@ -143,7 +143,15 @@ class _ToolAplicarDaño(_ToolHpXpBase):
         hp_despues = max(0, hp_antes - cantidad)
         campaña_id = args["campaña_id"]
         motivo = args.get("motivo")
-        actualizada = self._guardar_con_hp(campaña_id, ficha, hp_despues)
+
+        # Reset death saves when dropping to 0 HP (F5.7a)
+        dump = ficha.model_dump()
+        dump["hp_actual"] = hp_despues
+        if hp_despues == 0:
+            dump["salvaciones_muerte_exitos"] = 0
+            dump["salvaciones_muerte_fallos"] = 0
+        actualizada = Ficha.model_validate(dump)
+        self.gestor.guardar_ficha(campaña_id, actualizada)
 
         self.eventos.registrar(
             campaña_id,
@@ -162,16 +170,18 @@ class _ToolAplicarDaño(_ToolHpXpBase):
                 },
             ),
         )
-        return ResultadoHerramienta(
-            ok=True,
-            datos={
-                "personaje_id": ficha.id,
-                "hp_antes": hp_antes,
-                "hp_despues": hp_despues,
-                "hp_max": actualizada.hp_max,
-                "estado_vital": estado_vital(hp_despues, actualizada.hp_max),
-            },
-        )
+        exitos = getattr(actualizada, "salvaciones_muerte_exitos", 0)
+        fallos = getattr(actualizada, "salvaciones_muerte_fallos", 0)
+        data: dict[str, Any] = {
+            "personaje_id": ficha.id,
+            "hp_antes": hp_antes,
+            "hp_despues": hp_despues,
+            "hp_max": actualizada.hp_max,
+            "estado_vital": estado_vital(hp_despues, actualizada.hp_max, exitos, fallos),
+        }
+        if hp_despues == 0:
+            data["salvaciones_muerte"] = {"exitos": exitos, "fallos": fallos}
+        return ResultadoHerramienta(ok=True, datos=data)
 
 
 class _ToolAplicarCuracion(_ToolHpXpBase):
@@ -445,9 +455,13 @@ class _ToolTirarSalvacionMuerte(_ToolHpXpBase):
 
         data: dict[str, Any] = {
             "personaje_id": ficha.id,
+            "hp_actual": 0,
+            "hp_max": actualizada.hp_max,
             "dado": natural,
-            "exitos": nuevos_exitos,
-            "fallos": nuevos_fallos,
+            "salvaciones_muerte": {
+                "exitos": nuevos_exitos,
+                "fallos": nuevos_fallos,
+            },
             "estado_vital": ev_final,
             "resultado": resultado,
         }

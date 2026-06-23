@@ -79,6 +79,20 @@ def test_aplicar_daño_no_baja_de_cero(entorno):
     assert res.datos["estado_vital"] == "caido"
 
 
+def test_aplicar_daño_resetea_salvaciones_muerte(entorno):
+    reg, _ = entorno
+    _crear_ficha_con_campos(
+        reg, hp_actual=5, salvaciones_muerte_exitos=2, salvaciones_muerte_fallos=1
+    )
+    res = reg.dispatch(
+        "hp_xp.aplicar_daño", ctx=None, campaña_id=CAMP, personaje_id=PJ, cantidad=10
+    )
+    assert res.ok
+    assert res.datos["hp_despues"] == 0
+    assert res.datos["salvaciones_muerte"]["exitos"] == 0
+    assert res.datos["salvaciones_muerte"]["fallos"] == 0
+
+
 def test_aplicar_daño_rechaza_cantidad_no_positiva(entorno):
     reg, _ = entorno
     _crear_ficha(reg)
@@ -268,8 +282,10 @@ def test_tirar_salvacion_muerte_exito_con_semilla(entorno):
     )
     assert res.ok
     assert res.datos["dado"] == 19
-    assert res.datos["exitos"] == 1
-    assert res.datos["fallos"] == 0
+    assert res.datos["salvaciones_muerte"]["exitos"] == 1
+    assert res.datos["salvaciones_muerte"]["fallos"] == 0
+    assert res.datos["hp_actual"] == 0
+    assert res.datos["hp_max"] == 20
     assert res.datos["resultado"] == "en_progreso"
 
 
@@ -286,7 +302,7 @@ def test_tirar_salvacion_muerte_fallo_con_semilla(entorno):
     )
     assert res.ok
     assert res.datos["dado"] == 5
-    assert res.datos["fallos"] == 1
+    assert res.datos["salvaciones_muerte"]["fallos"] == 1
 
 
 def test_tirar_salvacion_muerte_natural_20(entorno):
@@ -302,7 +318,7 @@ def test_tirar_salvacion_muerte_natural_20(entorno):
     )
     assert res.ok
     assert res.datos["dado"] == 20
-    assert res.datos["exitos"] == 1
+    assert res.datos["salvaciones_muerte"]["exitos"] == 1
 
 
 def test_tirar_salvacion_muerte_natural_1_doble_fallo(entorno):
@@ -318,7 +334,7 @@ def test_tirar_salvacion_muerte_natural_1_doble_fallo(entorno):
     )
     assert res.ok
     assert res.datos["dado"] == 1
-    assert res.datos["fallos"] == 2
+    assert res.datos["salvaciones_muerte"]["fallos"] == 2
 
 
 def test_tirar_salvacion_muerte_acumula_exitos(entorno):
@@ -333,7 +349,7 @@ def test_tirar_salvacion_muerte_acumula_exitos(entorno):
         semilla=6,
     )
     assert res.ok
-    assert res.datos["exitos"] == 3
+    assert res.datos["salvaciones_muerte"]["exitos"] == 3
     assert res.datos["resultado"] == "estabilizado"
     assert res.datos["estado_vital"] == "estable"
 
