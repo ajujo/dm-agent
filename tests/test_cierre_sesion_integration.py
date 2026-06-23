@@ -463,3 +463,23 @@ def test_cierre_no_muestra_estado_vital_con_hp_positivo(entorno_completo):
     resultado = si.cerrar_sesion()
     assert "Estado vital:" not in resultado
     assert "Salv. muerte:" not in resultado
+
+
+# --- F5.7a.3: estado estable persistente ------------------------------------
+
+def test_cierre_muestra_estado_vital_estable_despues_estabilizar(entorno_completo):
+    """F5.7a.3: /cerrar muestra 'Estado vital: estable' cuando HP=0 y estabilizado=True."""
+    from dm_agent.estado.gestor import GestorEstado
+
+    gestor = GestorEstado(entorno_completo["storage"])
+    ficha = gestor.cargar_ficha(CAMP, "pj:tyr")
+    ficha.hp_actual = 0
+    ficha.salvaciones_muerte_exitos = 0
+    ficha.salvaciones_muerte_fallos = 0
+    ficha.estabilizado = True
+    gestor.guardar_ficha(CAMP, ficha)
+
+    si, _ = _crear_si_mock(entorno_completo)
+    resultado = si.cerrar_sesion()
+    assert "Estado vital: estable" in resultado
+    assert "Salv. muerte: 0✓ / 0✗" in resultado

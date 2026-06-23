@@ -333,7 +333,8 @@ class SesionInteractiva:
                     if hp_actual == 0:
                         exitos = ficha.get("salvaciones_muerte_exitos", 0)
                         fallos = ficha.get("salvaciones_muerte_fallos", 0)
-                        ev = estado_vital(0, hp_max, exitos, fallos)
+                        estabilizado = ficha.get("estabilizado", False)
+                        ev = estado_vital(0, hp_max, exitos, fallos, estabilizado)
                         linea_cierre += f", Estado vital: {ev} | Salv. muerte: {exitos}✓ / {fallos}✗"
                     lineas.append(linea_cierre)
                 else:
@@ -578,7 +579,8 @@ class SesionInteractiva:
                     if hp_actual == 0:
                         exitos = ficha.get("salvaciones_muerte_exitos", 0)
                         fallos = ficha.get("salvaciones_muerte_fallos", 0)
-                        ev = estado_vital(0, hp_max, exitos, fallos)
+                        estabilizado = ficha.get("estabilizado", False)
+                        ev = estado_vital(0, hp_max, exitos, fallos, estabilizado)
                         linea += f" — {ev} | Salv. muerte: {exitos}✓ / {fallos}✗"
                     lineas.append(linea)
                 else:

@@ -23,6 +23,8 @@ simple, compatible con teatro de la mente.
 | `hp_xp.aplicar_curacion` | `hp_xp_aplicar_curacion` | sí | `curacion_aplicada` |
 | `hp_xp.otorgar_xp` | `hp_xp_otorgar_xp` | sí | `xp_otorgada` |
 | `hp_xp.consultar_estado_vital` | `hp_xp_consultar_estado_vital` | no | — |
+| `hp_xp.tirar_salvacion_muerte` | `hp_xp_tirar_salvacion_muerte` | sí | `salvacion_muerte_tirada` |
+| `hp_xp.estabilizar_personaje` | `hp_xp_estabilizar_personaje` | sí | `personaje_estabilizado` |
 
 > El nombre interno usa español (`daño`); el nombre API translitera diacríticos a
 > ASCII (`ñ→n`) por compatibilidad OpenAI: `hp_xp_aplicar_dano`.
@@ -39,7 +41,8 @@ simple, compatible con teatro de la mente.
  "hp_max":20,"estado_vital":"herido"}
 ```
 `cantidad` entero > 0. `hp_actual` baja hasta un mínimo de 0. No aplica
-resistencia/vulnerabilidad/inmunidad ni salvaciones.
+resistencia/vulnerabilidad/inmunidad ni salvaciones. Cuando el daño baja a 0 HP,
+reinicia contadores de salvación de muerte y elimina la estabilización.
 
 ### `hp_xp_aplicar_curacion`
 ```json
@@ -50,7 +53,8 @@ resistencia/vulnerabilidad/inmunidad ni salvaciones.
  "hp_max":20,"estado_vital":"herido"}
 ```
 `cantidad` entero > 0. `hp_actual` sube hasta un máximo de `hp_max`. Sin curación
-con dados, estabilización ni condiciones.
+con dados, estabilización ni condiciones. Cuando cura a HP > 0 desde 0 HP,
+reinicia contadores de salvación de muerte y elimina la estabilización.
 
 ### `hp_xp_otorgar_xp`
 ```json
@@ -70,19 +74,50 @@ con dados, estabilización ni condiciones.
 {"ok":true,"personaje_id":"pj_tyr","hp_actual":11,"hp_max":20,
  "porcentaje_hp":55.0,"estado_vital":"herido"}
 ```
-No modifica ni registra evento.
+No modifica ni registra evento. Cuando HP=0, incluye `requiere_salvaciones_muerte`,
+`salvaciones_muerte` (exitos/fallos) y `estabilizado`.
+
+### `hp_xp_tirar_salvacion_muerte` (F5.7a)
+```json
+// in
+{"campaña_id":"campana_demo","personaje_id":"pj_tyr","semilla":42}
+// out
+{"ok":true,"personaje_id":"pj_tyr","hp_actual":0,"hp_max":12,
+ "dado":15,"salvaciones_muerte":{"exitos":1,"fallos":0},
+ "estado_vital":"caido","resultado":"en_progreso"}
+```
+Tira una salvación de muerte para un personaje con 0 HP. d20 ≥ 10 = éxito, ≤ 9 = fallo.
+Natural 20 = 1 éxito + recuperación. Natural 1 = 2 fallos. 3 éxitos = estabilizado,
+3 fallos = moribundo. Rechaza personajes con HP > 0 o ya estabilizados.
+
+### `hp_xp_estabilizar_personaje` (F5.7a)
+```json
+// in
+{"campaña_id":"campana_demo","personaje_id":"pj_tyr","motivo":"medicina exitosa"}
+// out
+{"ok":true,"personaje_id":"pj_tyr","estado_vital":"estable",
+ "exitos":0,"fallos":0,"motivo":"medicina exitosa"}
+```
+Estabiliza manualmente un personaje con 0 HP: reinicia contadores de salvación
+de muerte y establece `estabilizado=True` (persistente). Requiere acción del DM
+(medicina, descanso, magia, etc.). Rechaza personajes con HP > 0, ya estabilizados
+o moribundos (3 fallos).
 
 ## `estado_vital`
 
 ```text
-caido    -> hp_actual == 0
-critico  -> 0 < hp_actual <= 25% de hp_max
-herido   -> 25% < hp_actual < hp_max
-sano     -> hp_actual == hp_max
+sano       -> hp_actual == hp_max
+herido     -> 25% < hp_actual < hp_max
+critico    -> 0 < hp_actual <= 25% de hp_max
+moribundo  -> hp_actual == 0 y salvaciones_fallos >= 3
+estable    -> hp_actual == 0 y (salvaciones_exitos >= 3 o estabilizado == True)
+caido      -> hp_actual == 0 y no estable ni moribundo
 ```
 
-No existen `muerto`, `inconsciente` ni salvaciones contra muerte: D&D 5.5
-narrativo en solitario los adaptará más adelante (D17).
+Desde F5.7a, el campo `Ficha.estabilizado` (bool, default `False`) permite
+persistir el estado "estable" tras estabilización manual, incluso con contadores
+reiniciados a 0/0. El daño a 0 HP elimina la estabilización; la curación a HP > 0
+también la elimina y reinicia los contadores.
 
 ## Errores
 
@@ -94,6 +129,6 @@ al LLM.
 
 - **No hay combate**, iniciativa ni ataques (esto es la base de mecánica para
   F5 — combate).
-- **No hay muerte ni salvaciones** contra muerte.
+- **No hay muerte automática**: 3 fallos = "moribundo" (estado crítico), no muerte.
 - **No hay subida de nivel automática**.
 - No hay inventario complejo, reglas adaptadas, hechizos, RAG ni memoria avanzada.

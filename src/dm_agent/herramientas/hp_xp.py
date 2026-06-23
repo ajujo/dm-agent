@@ -32,11 +32,12 @@ def estado_vital(
     hp_max: int,
     salvaciones_exitos: int = 0,
     salvaciones_fallos: int = 0,
+    estabilizado: bool = False,
 ) -> str:
     """Clasificación narrativa simple del estado vital (F5.7a).
 
     Para HP > 0: sano / herido / critico.
-    Para HP = 0: caido, estable (3 exitos) o moribundo (3 fallos).
+    Para HP = 0: caido, estable (3 exitos o estabilizado=True) o moribundo (3 fallos).
     """
     if hp_actual > 0:
         if hp_actual >= hp_max:
@@ -47,7 +48,7 @@ def estado_vital(
     # HP == 0
     if salvaciones_fallos >= 3:
         return "moribundo"
-    if salvaciones_exitos >= 3:
+    if estabilizado or salvaciones_exitos >= 3:
         return "estable"
     return "caido"
 
@@ -150,6 +151,7 @@ class _ToolAplicarDaño(_ToolHpXpBase):
         if hp_despues == 0:
             dump["salvaciones_muerte_exitos"] = 0
             dump["salvaciones_muerte_fallos"] = 0
+            dump["estabilizado"] = False
         actualizada = Ficha.model_validate(dump)
         self.gestor.guardar_ficha(campaña_id, actualizada)
 
@@ -172,12 +174,13 @@ class _ToolAplicarDaño(_ToolHpXpBase):
         )
         exitos = getattr(actualizada, "salvaciones_muerte_exitos", 0)
         fallos = getattr(actualizada, "salvaciones_muerte_fallos", 0)
+        estabilizado = getattr(actualizada, "estabilizado", False)
         data: dict[str, Any] = {
             "personaje_id": ficha.id,
             "hp_antes": hp_antes,
             "hp_despues": hp_despues,
             "hp_max": actualizada.hp_max,
-            "estado_vital": estado_vital(hp_despues, actualizada.hp_max, exitos, fallos),
+            "estado_vital": estado_vital(hp_despues, actualizada.hp_max, exitos, fallos, estabilizado),
         }
         if hp_despues == 0:
             data["salvaciones_muerte"] = {"exitos": exitos, "fallos": fallos}
@@ -216,7 +219,18 @@ class _ToolAplicarCuracion(_ToolHpXpBase):
         hp_despues = min(ficha.hp_max, hp_antes + cantidad)
         campaña_id = args["campaña_id"]
         motivo = args.get("motivo")
-        actualizada = self._guardar_con_hp(campaña_id, ficha, hp_despues)
+
+        # Clear stabilization and death saves when healing to HP > 0
+        if hp_antes == 0 and hp_despues > 0:
+            dump = ficha.model_dump()
+            dump["hp_actual"] = hp_despues
+            dump["salvaciones_muerte_exitos"] = 0
+            dump["salvaciones_muerte_fallos"] = 0
+            dump["estabilizado"] = False
+            actualizada = Ficha.model_validate(dump)
+        else:
+            actualizada = self._guardar_con_hp(campaña_id, ficha, hp_despues)
+        self.gestor.guardar_ficha(campaña_id, actualizada)
 
         self.eventos.registrar(
             campaña_id,
@@ -331,7 +345,8 @@ class _ToolConsultarEstadoVital(_ToolHpXpBase):
         assert ficha is not None
         exitos = getattr(ficha, "salvaciones_muerte_exitos", 0)
         fallos = getattr(ficha, "salvaciones_muerte_fallos", 0)
-        ev = estado_vital(ficha.hp_actual, ficha.hp_max, exitos, fallos)
+        estabilizado = getattr(ficha, "estabilizado", False)
+        ev = estado_vital(ficha.hp_actual, ficha.hp_max, exitos, fallos, estabilizado)
         data: dict[str, Any] = {
             "personaje_id": ficha.id,
             "hp_actual": ficha.hp_actual,
@@ -341,11 +356,12 @@ class _ToolConsultarEstadoVital(_ToolHpXpBase):
             "puede_actuar_normalmente": ficha.hp_actual > 0,
         }
         if ficha.hp_actual == 0:
-            data["requiere_salvaciones_muerte"] = not (exitos >= 3 or fallos >= 3)
+            data["requiere_salvaciones_muerte"] = not (exitos >= 3 or fallos >= 3 or estabilizado)
             data["salvaciones_muerte"] = {
                 "exitos": exitos,
                 "fallos": fallos,
             }
+            data["estabilizado"] = estabilizado
         return ResultadoHerramienta(ok=True, datos=data)
 
 
@@ -384,7 +400,12 @@ class _ToolTirarSalvacionMuerte(_ToolHpXpBase):
 
         exitos = getattr(ficha, "salvaciones_muerte_exitos", 0)
         fallos = getattr(ficha, "salvaciones_muerte_fallos", 0)
+        estabilizado = getattr(ficha, "estabilizado", False)
 
+        if estabilizado:
+            return ResultadoHerramienta(
+                ok=False, errores=[f"{ficha.id} ya está estabilizado, no necesita salvación de muerte"]
+            )
         if exitos >= 3 or fallos >= 3:
             return ResultadoHerramienta(
                 ok=False,
@@ -518,6 +539,7 @@ class _ToolEstabilizarPersonaje(_ToolHpXpBase):
         dump = ficha.model_dump()
         dump["salvaciones_muerte_exitos"] = 0
         dump["salvaciones_muerte_fallos"] = 0
+        dump["estabilizado"] = True
         actualizada = Ficha.model_validate(dump)
         campaña_id = args["campaña_id"]
         motivo = args.get("motivo", "estabilización manual")

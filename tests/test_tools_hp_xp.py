@@ -491,3 +491,177 @@ def test_consultar_estado_vital_hp_positivo_sin_salvaciones(entorno):
     assert res.datos["puede_actuar_normalmente"] is True
     assert "requiere_salvaciones_muerte" not in res.datos
     assert "salvaciones_muerte" not in res.datos
+
+
+# --- F5.7a.3: persistencia de estado estable ---------------------------------
+
+
+def test_estabilizar_personaje_persiste_estado_estable(entorno):
+    """F5.7a.3: Después de estabilizar, consultar devuelve 'estable'."""
+    reg, _ = entorno
+    _crear_ficha_con_campos(
+        reg, hp_actual=0, salvaciones_muerte_exitos=1, salvaciones_muerte_fallos=1
+    )
+    reg.dispatch(
+        "hp_xp.estabilizar_personaje",
+        ctx=None,
+        campaña_id=CAMP,
+        personaje_id=PJ,
+        motivo="medicina",
+    )
+    res = reg.dispatch(
+        "hp_xp.consultar_estado_vital", ctx=None, campaña_id=CAMP, personaje_id=PJ
+    )
+    assert res.ok
+    assert res.datos["estado_vital"] == "estable"
+    assert res.datos["estabilizado"] is True
+
+
+def test_estabilizar_requiere_salvaciones_muerte_false(entorno):
+    """F5.7a.3: Personaje estabilizado no requiere salvaciones de muerte."""
+    reg, _ = entorno
+    _crear_ficha_con_campos(
+        reg, hp_actual=0, salvaciones_muerte_exitos=1, salvaciones_muerte_fallos=1
+    )
+    reg.dispatch(
+        "hp_xp.estabilizar_personaje",
+        ctx=None,
+        campaña_id=CAMP,
+        personaje_id=PJ,
+        motivo="medicina",
+    )
+    res = reg.dispatch(
+        "hp_xp.consultar_estado_vital", ctx=None, campaña_id=CAMP, personaje_id=PJ
+    )
+    assert res.ok
+    assert res.datos["requiere_salvaciones_muerte"] is False
+
+
+def test_hp_0_sin_estabilizar_sigue_caido(entorno):
+    """F5.7a.3: HP 0 sin estabilizado sigue siendo 'caido'."""
+    reg, _ = entorno
+    _crear_ficha_con_campos(reg, hp_actual=0)
+    res = reg.dispatch(
+        "hp_xp.consultar_estado_vital", ctx=None, campaña_id=CAMP, personaje_id=PJ
+    )
+    assert res.ok
+    assert res.datos["estado_vital"] == "caido"
+
+
+def test_tres_fallos_sigue_moribundo(entorno):
+    """F5.7a.3: 3 fallos sigue mostrando 'moribundo'."""
+    reg, _ = entorno
+    _crear_ficha_con_campos(reg, hp_actual=0, salvaciones_muerte_fallos=3)
+    res = reg.dispatch(
+        "hp_xp.consultar_estado_vital", ctx=None, campaña_id=CAMP, personaje_id=PJ
+    )
+    assert res.ok
+    assert res.datos["estado_vital"] == "moribundo"
+
+
+def test_dano_a_0_hp_elimina_estabilizacion(entorno):
+    """F5.7a.3: Daño a 0 HP elimina la estabilización."""
+    reg, _ = entorno
+    _crear_ficha_con_campos(
+        reg, hp_actual=0, salvaciones_muerte_exitos=1, salvaciones_muerte_fallos=1
+    )
+    reg.dispatch(
+        "hp_xp.estabilizar_personaje",
+        ctx=None,
+        campaña_id=CAMP,
+        personaje_id=PJ,
+        motivo="medicina",
+    )
+    # Verificar que está estable
+    res = reg.dispatch(
+        "hp_xp.consultar_estado_vital", ctx=None, campaña_id=CAMP, personaje_id=PJ
+    )
+    assert res.datos["estado_vital"] == "estable"
+    # Aplicar daño (aunque ya está en 0 HP, el daño lo desestabiliza)
+    reg.dispatch(
+        "hp_xp.aplicar_daño",
+        ctx=None,
+        campaña_id=CAMP,
+        personaje_id=PJ,
+        cantidad=1,
+        motivo="golpe de goblin",
+    )
+    res = reg.dispatch(
+        "hp_xp.consultar_estado_vital", ctx=None, campaña_id=CAMP, personaje_id=PJ
+    )
+    assert res.ok
+    assert res.datos["estado_vital"] == "caido"
+
+
+def test_curacion_hp_positivo_elimina_estabilizacion(entorno):
+    """F5.7a.3: Curación a HP > 0 elimina la estabilización y reinicia salvaciones."""
+    reg, _ = entorno
+    _crear_ficha_con_campos(
+        reg, hp_actual=0, salvaciones_muerte_exitos=1, salvaciones_muerte_fallos=1
+    )
+    reg.dispatch(
+        "hp_xp.estabilizar_personaje",
+        ctx=None,
+        campaña_id=CAMP,
+        personaje_id=PJ,
+        motivo="medicina",
+    )
+    # Verificar que está estable
+    res = reg.dispatch(
+        "hp_xp.consultar_estado_vital", ctx=None, campaña_id=CAMP, personaje_id=PJ
+    )
+    assert res.datos["estado_vital"] == "estable"
+    # Aplicar curación
+    reg.dispatch(
+        "hp_xp.aplicar_curacion",
+        ctx=None,
+        campaña_id=CAMP,
+        personaje_id=PJ,
+        cantidad=5,
+        motivo="poción menor",
+    )
+    res = reg.dispatch(
+        "hp_xp.consultar_estado_vital", ctx=None, campaña_id=CAMP, personaje_id=PJ
+    )
+    assert res.ok
+    assert res.datos["hp_actual"] == 5
+    assert res.datos["estado_vital"] == "critico"
+    assert "salvaciones_muerte" not in res.datos  # HP > 0, no muestra salvaciones
+
+
+def test_backward_compat_ficha_sin_estabilizado(entorno):
+    """F5.7a.3: Fichas antiguas sin el campo 'estabilizado' funcionan correctamente."""
+    reg, _ = entorno
+    # Crear ficha sin el campo estabilizado (simulando ficha antigua)
+    d = _ficha_dict(hp_actual=0)
+    d["salvaciones_muerte_exitos"] = 0
+    d["salvaciones_muerte_fallos"] = 0
+    # No incluimos "estabilizado" para simular ficha antigua
+    res = reg.dispatch("ficha.guardar", ctx=None, campaña_id=CAMP, ficha=d)
+    assert res.ok
+    # Consultar debe funcionar y devolver "caido"
+    res = reg.dispatch(
+        "hp_xp.consultar_estado_vital", ctx=None, campaña_id=CAMP, personaje_id=PJ
+    )
+    assert res.ok
+    assert res.datos["estado_vital"] == "caido"
+
+
+def test_tirar_salvacion_rechaza_estabilizado(entorno):
+    """F5.7a.3: Personaje estabilizado no puede tirar salvaciones de muerte."""
+    reg, _ = entorno
+    _crear_ficha_con_campos(
+        reg, hp_actual=0, salvaciones_muerte_exitos=1, salvaciones_muerte_fallos=1
+    )
+    reg.dispatch(
+        "hp_xp.estabilizar_personaje",
+        ctx=None,
+        campaña_id=CAMP,
+        personaje_id=PJ,
+        motivo="medicina",
+    )
+    res = reg.dispatch(
+        "hp_xp.tirar_salvacion_muerte", ctx=None, campaña_id=CAMP, personaje_id=PJ
+    )
+    assert res.ok is False
+    assert "ya está estabilizado" in res.errores[0]

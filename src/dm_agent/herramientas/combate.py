@@ -1399,7 +1399,7 @@ class _ToolAtacarPersonaje(_ToolCombateBase):
                 "tipo_dano": tipo_dano,
                 "hp_antes": hp_antes,
                 "hp_despues": hp_despues,
-                "estado_vital": estado_vital(hp_despues, ficha.hp_max),
+                "estado_vital": estado_vital(hp_despues, ficha.hp_max, 0, 0, getattr(ficha, "estabilizado", False)),
                 "motivo_modificador": motivo_modificador,
                 # F6.5.3a: avisos no bloqueantes (simétrico a _ToolAtacarEnemigo).
                 "avisos": avisos,

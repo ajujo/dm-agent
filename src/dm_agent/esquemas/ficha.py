@@ -59,6 +59,7 @@ class Ficha(BaseModel):
     notas: str = ""
     salvaciones_muerte_exitos: int = Field(ge=0, default=0)
     salvaciones_muerte_fallos: int = Field(ge=0, default=0)
+    estabilizado: bool = False
     version_schema: int = 1
 
     @model_validator(mode="after")

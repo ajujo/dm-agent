@@ -499,6 +499,7 @@ def _ficha_dict_0hp(
     ca=16,
     exitos=0,
     fallos=0,
+    estabilizado=False,
 ):
     """Ficha con 0 HP y contadores de salvación de muerte."""
     return {
@@ -517,6 +518,7 @@ def _ficha_dict_0hp(
         "bonificador_competencia": 2,
         "salvaciones_muerte_exitos": exitos,
         "salvaciones_muerte_fallos": fallos,
+        "estabilizado": estabilizado,
     }
 
 
@@ -584,3 +586,21 @@ def test_comando_estado_no_muestra_estado_vital_con_hp_positivo(tmp_path):
     assert "caido" not in salida
     assert "estable" not in salida
     assert "moribundo" not in salida
+
+
+# --- F5.7a.3: estado estable persistente ------------------------------------
+
+def test_comando_estado_muestra_estable_despues_estabilizar(tmp_path):
+    """F5.7a.3: /estado muestra 'estable' cuando HP=0 y estabilizado=True."""
+    ctx, gestor_combate, gestor_estado = _entorno_comandos(tmp_path)
+    gestor_estado.guardar_ficha(
+        CAMP_COMANDOS,
+        Ficha.model_validate(_ficha_dict_0hp(exitos=0, fallos=0, estabilizado=True)),
+    )
+    combate = _combate_activo_dict()
+    gestor_combate.guardar(combate)
+    gestor_combate.marcar_activo(combate)
+
+    salida = ctx.comando_estado()
+    assert "estable" in salida
+    assert "Salv. muerte: 0✓ / 0✗" in salida
