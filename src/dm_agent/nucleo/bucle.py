@@ -32,6 +32,7 @@ from dm_agent.estado.combate import GestorCombateNarrativo
 from dm_agent.estado.eventos import RegistroEventosEstado
 from dm_agent.estado.gestor import GestorEstado
 from dm_agent.herramientas.combate import crear_tools_combate
+from dm_agent.herramientas.consecuencia import crear_tool_consecuencia
 from dm_agent.herramientas.dados import crear_tool_dados
 from dm_agent.herramientas.entidades import crear_tools_entidades
 from dm_agent.herramientas.ficha import crear_tools_ficha
@@ -137,6 +138,7 @@ def _crear_registro(
         registro.registrar(tool)
     for tool in crear_tools_combate(combate, registro_eventos, gestor):
         registro.registrar(tool)
+    registro.registrar(crear_tool_consecuencia(memoria_narrativa))
     return registro
 
 

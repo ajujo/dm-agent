@@ -14,6 +14,7 @@
 | **Dados** | `dados_tirar` con semilla determinista, ventaja/desventaja |
 | **Ficha** | Leer, guardar, validar, actualizar y listar fichas de personaje |
 | **HP / XP** | Daño, curación, XP, estado vital, salvaciones de muerte — cada cambio auditable |
+| **Consecuencia** | Consecuencia narrativa tras caída a 0 HP (7 tipos, determinista, no cura ni mata) |
 | **Inventario** | Añadir, quitar, equipar, desequipar objetos |
 | **Memoria** | Bitácora narrativa, resúmenes con LLM, inyección automática al contexto |
 | **Entidades** | PNJ, lugares, pistas, objetivos y frentes abiertos estructurados |
@@ -100,6 +101,7 @@ CLI (cli.py)
 El proyecto tiene una **campaña persistente básica** con:
 - memoria narrativa + memoria estructurada (PNJ, lugares, pistas, objetivos)
 - combate narrativo con iniciativa, turnos, ataques con ventaja/desventaja y reacciones
+- salvaciones de muerte, estabilización y consecuencias narrativas tras caída a 0 HP
 - validado de extremo a extremo con tests integrados
 
 **Aún no tiene:** RAG, memoria vectorial, economía, streaming, IA enemiga, motor completo de economía de acciones, XP automática ni cierre automático al salir.

@@ -120,6 +120,13 @@ TOOLS_SALVACIONES_MUERTE = frozenset(
     }
 )
 
+TOOLS_CONSECUENCIA = frozenset(
+    {
+        "consecuencia_resolver_caida",
+        "hp_xp_consultar_estado_vital",
+    }
+)
+
 # -- Palabras clave por categoría --------------------------------------------
 
 _PALABRAS_FICHA = {
@@ -226,6 +233,32 @@ _PALABRAS_SALVACIONES_MUERTE = {
     "estado critico",
 }
 
+# F5.7b.1: palabras clave para consecuencia de caída.
+# Se activan cuando el usuario pregunta qué ocurre después de una caída,
+# pide resolver la derrota, o menciona que un personaje está estable/inconsciente.
+_PALABRAS_CONSECUENCIA = {
+    "qué ocurre después",
+    "que ocurre despues",
+    "continúa la escena",
+    "continua la escena",
+    "seguir después de caer",
+    "resolver caída",
+    "resolver caida",
+    "consecuencia",
+    "consecuencias",
+    "está estable",
+    "esta estable",
+    "está inconsciente",
+    "esta inconsciente",
+    "despierta",
+    "despertar",
+    "capturado",
+    "captura",
+    "lo dan por muerto",
+    "derrota",
+    "resuelve la derrota",
+}
+
 # F6.5.2b: patrones de acción explícita para ficha e inventario.
 # Permiten distinguir "lee la ficha de Tyr" (explícito) de "Tyr ataca" (nombre).
 # Y "equipa la espada" (explícito) de "ataca con espada" (arma como objeto).
@@ -264,6 +297,7 @@ _PATRON_INICIATIVA = _compilar_patron(_PALABRAS_INICIATIVA)
 _PATRON_REACCION = _compilar_patron(_PALABRAS_REACCION)
 _PATRON_MEMORIA = _compilar_patron(_PALABRAS_MEMORIA)
 _PATRON_SALVACIONES_MUERTE = _compilar_patron(_PALABRAS_SALVACIONES_MUERTE)
+_PATRON_CONSECUENCIA = _compilar_patron(_PALABRAS_CONSECUENCIA)
 
 
 def seleccionar_tools_para_turno(
@@ -295,6 +329,7 @@ def seleccionar_tools_para_turno(
     coincide_reaccion = bool(_PATRON_REACCION.search(texto_norm))
     coincide_memoria = bool(_PATRON_MEMORIA.search(texto_norm))
     coincide_salvaciones_muerte = bool(_PATRON_SALVACIONES_MUERTE.search(texto_norm))
+    coincide_consecuencia = bool(_PATRON_CONSECUENCIA.search(texto_norm))
 
     # F6.5.2b: detección de acción explícita para ficha e inventario.
     # "lee la ficha de Tyr" → acción explícita de ficha.
@@ -315,6 +350,7 @@ def seleccionar_tools_para_turno(
             coincide_reaccion,
             coincide_memoria,
             coincide_salvaciones_muerte,
+            coincide_consecuencia,
         )
     ):
         return None
@@ -338,6 +374,8 @@ def seleccionar_tools_para_turno(
         seleccion |= TOOLS_MEMORIA
     if coincide_salvaciones_muerte:
         seleccion |= TOOLS_SALVACIONES_MUERTE
+    if coincide_consecuencia:
+        seleccion |= TOOLS_CONSECUENCIA
 
     # Las categorías de combate específicas (ataque/iniciativa/reacción) son
     # subconjuntos deliberadamente pequeños: si alguna coincide, no se cae al
