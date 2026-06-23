@@ -273,22 +273,152 @@ class SesionInteractiva:
         return self.agente.responder(texto)
 
     def cerrar_sesion(self) -> str:
-        """Cierra la sesión activa: genera resumen + preparación con el LLM."""
+        """Cierra la sesión activa: genera resumen + preparación con el LLM.
+
+        Recopila contexto mecánico (ficha, combate, estado) y lo inyecta en el
+        material que se envía al LLM. Si el LLM falla, muestra el estado
+        estructurado como fallback — la sesión queda cerrada de todos modos
+        porque se registra un cierre mínimo en la bitácora.
+        """
         if self.sesion is None:
             return "No hay sesión activa que cerrar."
         texto = self.sesion.texto_para_resumen()
         if not texto.strip():
             return "La sesión activa no tiene contenido que cerrar todavía."
+
+        # Recopilar contexto mecánico adicional
+        contexto_mecanico = self._recopilar_contexto_cierre()
+        material = f"{texto}\n\n---\n{contexto_mecanico}"
+
         try:
-            entradas = self.cierre.cerrar_sesion(self.campaña_id, self.sesion.id, texto)
+            entradas = self.cierre.cerrar_sesion(
+                self.campaña_id, self.sesion.id, material
+            )
         except ErrorCierre as e:
-            return f"No se pudo cerrar la sesión: {e}"
+            return self._cerrar_fallback(contexto_mecanico, str(e))
         except ErrorLLM as e:
-            return f"[error del modelo/endpoint] {e}"
+            return self._cerrar_fallback(contexto_mecanico, f"[error del modelo/endpoint] {e}")
+
+        return self._formatear_cierre_ok(entradas, contexto_mecanico)
+
+    def _recopilar_contexto_cierre(self) -> str:
+        """Recopila estado mecánico actual para inyectar en el cierre."""
+        lineas = ["## Estado mecánico actual"]
+
+        # Ficha del personaje (prioridad: combate > estado > primera ficha)
+        combate = self._combate_activo()
+        personaje_id = combate.personaje_id if combate is not None else None
+        if not personaje_id:
+            try:
+                estado = self.gestor.cargar_estado_partida(self.campaña_id)
+                personaje_id = estado.personaje_activo_id
+            except Exception:
+                pass
+        if not personaje_id:
+            # Fallback: usar la primera ficha disponible
+            try:
+                fichas = self.gestor.listar_fichas(self.campaña_id)
+                if fichas:
+                    personaje_id = fichas[0]
+            except Exception:
+                pass
+
+        if personaje_id:
+            try:
+                resultado = self.registro.dispatch_api(
+                    "ficha_leer",
+                    ctx=None,
+                    campaña_id=self.campaña_id,
+                    personaje_id=personaje_id,
+                )
+                if resultado.ok:
+                    ficha = resultado.datos.get("ficha", {})
+                    nombre = ficha.get("nombre", personaje_id)
+                    hp_actual = ficha.get("hp_actual", "?")
+                    hp_max = ficha.get("hp_max", "?")
+                    ca = ficha.get("ca", "?")
+                    condiciones = ficha.get("condiciones", [])
+                    cond_text = ", ".join(condiciones) if condiciones else "ninguna"
+                    lineas.append(
+                        f"- Personaje: {nombre} ({personaje_id}) — "
+                        f"HP {hp_actual}/{hp_max}, CA {ca}, "
+                        f"Condiciones: {cond_text}"
+                    )
+                else:
+                    lineas.append(
+                        f"- Personaje: {personaje_id} "
+                        f"(no se pudo leer la ficha)"
+                    )
+            except Exception:
+                lineas.append(f"- Personaje: {personaje_id} (no se pudo leer la ficha)")
+        else:
+            lineas.append("- Personaje: desconocido")
+
+        # Combate activo
+        if combate is not None:
+            lineas.append(f"- Combate activo: sí ({combate.id}, {combate.estado})")
+            lineas.append(f"  Ronda: {combate.ronda}")
+            if combate.enemigos:
+                for enemigo in combate.enemigos:
+                    lineas.append(
+                        f"  Enemigo: {enemigo.nombre} — "
+                        f"{enemigo.estado}, {enemigo.hp_actual}/{enemigo.hp_max} HP"
+                    )
+            pendientes = sum(
+                1 for p in combate.propuestas_reaccion if p.estado == "pendiente"
+            )
+            if pendientes:
+                lineas.append(f"  Reacciones pendientes: {pendientes}")
+        else:
+            lineas.append("- Combate activo: no")
+
+        return "\n".join(lineas)
+
+    def _formatear_cierre_ok(
+        self, entradas: dict[str, Any], contexto_mecanico: str
+    ) -> str:
+        """Formatea el resultado de un cierre exitoso con estado estructurado."""
         return (
-            f"Sesión {self.sesion.id} cerrada.\n\n"
-            f"== Resumen de cierre ==\n{entradas['resumen'].contenido}\n\n"
-            f"== Punto de arranque de la próxima ==\n{entradas['preparacion'].contenido}"
+            f"[cierre de sesión]\n\n"
+            f"Campaña: {self.campaña_id}\n"
+            f"Sesión: {self.sesion.id}\n\n"
+            f"Resumen:\n{entradas['resumen'].contenido}\n\n"
+            f"{contexto_mecanico}\n\n"
+            f"Preparación próxima sesión:\n{entradas['preparacion'].contenido}"
+        )
+
+    def _cerrar_fallback(
+        self, contexto_mecanico: str, error: str
+    ) -> str:
+        """Fallback cuando el LLM falla: registra cierre mínimo y muestra
+        estado estructurado. La sesión queda registrada aunque el resumen
+        narrativo no se generó."""
+        # Registrar cierre mínimo en la bitácora para que la sesión no quede
+        # sin rastro de cierre.
+        try:
+            from dm_agent.esquemas.narrativa import crear_entrada
+
+            entrada = crear_entrada(
+                self.campaña_id,
+                "resumen",
+                f"[Cierre automático — el modelo no pudo generar resumen: {error}]",
+                titulo="Resumen de cierre (fallback)",
+                tags=["resumen", "cierre", "fallback"],
+                importancia=3,
+                origen="sistema",
+                sesion_id=self.sesion.id,
+            )
+            self.memoria_narrativa.registrar_entrada(entrada)
+        except Exception:
+            pass  # Si ni siquiera esto funciona, no romper el cierre
+
+        return (
+            f"[cierre de sesión — fallback]\n\n"
+            f"No se pudo generar resumen LLM, pero se conserva el estado estructurado.\n"
+            f"Motivo: {error}\n\n"
+            f"Campaña: {self.campaña_id}\n"
+            f"Sesión: {self.sesion.id}\n\n"
+            f"{contexto_mecanico}"
         )
 
     def _dispatch_y_formatear(

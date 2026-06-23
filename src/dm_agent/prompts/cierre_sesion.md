@@ -8,15 +8,22 @@ Reglas estrictas:
 - **No cambies** reglas, ficha, HP/XP ni inventario. No tires dados.
 - **No inicies** una escena nueva: solo deja indicado dónde retomar.
 - Escribe en **español**, tono de fantasía narrativa, conciso.
+- Si el material incluye una sección `## Estado mecánico actual`, úsala para
+  enriquecer el resumen con datos concretos (HP, condiciones, enemigos activos).
 
 Devuelve **exactamente** estas dos secciones (en Markdown, con estos encabezados literales):
 
 # Resumen de cierre
 
 Incluye: estado actual de la escena, decisiones tomadas, PNJ / lugares / pistas
-relevantes, y consecuencias abiertas.
+relevantes, y consecuencias abiertas. Si hay datos mecánicos disponibles,
+menciónalos de forma narrativa (p. ej. "Tyr queda con 3 de 12 HP").
+
+## Cabos sueltos
+
+Lista breve de hilos abiertos que conviene recordar en la próxima sesión.
 
 # Preparación de próxima sesión
 
 Indica el **punto exacto de arranque** de la próxima sesión (dónde está el
-personaje, qué tiene delante) y los hilos abiertos a recordar. No resuelvas nada.
+personaje, qué tiene delante) y los próximos pasos sugeridos. No resuelvas nada.

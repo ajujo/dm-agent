@@ -57,7 +57,7 @@ dm-agent --debug         # traza de tool calls
 | `/guardar` | Guardar sesión |
 | `/continuar` | Retomar última sesión |
 | `/nueva` | Crear sesión nueva |
-| `/cerrar` | Cerrar sesión con resumen narrativo |
+| `/cerrar` | Cerrar sesión: resumen narrativo, estado mecánico, preparación |
 | `/debug` | Alternar modo debug |
 | `/tool <nombre> <json>` | Ejecutar una tool sin pasar por el LLM |
 | `/combate` | Estado del combate activo |
