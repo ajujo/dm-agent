@@ -395,3 +395,71 @@ def test_cierre_con_condiciones(entorno_completo):
     si, _ = _crear_si_mock(entorno_completo)
     resultado = si.cerrar_sesion()
     assert "agotado" in resultado or "herido" in resultado
+
+
+# --- F5.7a.2: estado_vital en /cerrar fallback -----------------------------
+
+def test_cierre_muestra_estado_vital_caido_a_0_hp(entorno_completo):
+    """F5.7a.2: /cerrar muestra 'Estado vital: caido' cuando HP=0."""
+    from dm_agent.estado.gestor import GestorEstado
+
+    gestor = GestorEstado(entorno_completo["storage"])
+    ficha = gestor.cargar_ficha(CAMP, "pj:tyr")
+    ficha.hp_actual = 0
+    ficha.salvaciones_muerte_exitos = 0
+    ficha.salvaciones_muerte_fallos = 0
+    gestor.guardar_ficha(CAMP, ficha)
+
+    si, _ = _crear_si_mock(entorno_completo)
+    resultado = si.cerrar_sesion()
+    assert "Estado vital: caido" in resultado
+    assert "Salv. muerte: 0✓ / 0✗" in resultado
+
+
+def test_cierre_muestra_estado_vital_estable_a_0_hp(entorno_completo):
+    """F5.7a.2: /cerrar muestra 'Estado vital: estable' cuando HP=0 y 3 exitos."""
+    from dm_agent.estado.gestor import GestorEstado
+
+    gestor = GestorEstado(entorno_completo["storage"])
+    ficha = gestor.cargar_ficha(CAMP, "pj:tyr")
+    ficha.hp_actual = 0
+    ficha.salvaciones_muerte_exitos = 3
+    ficha.salvaciones_muerte_fallos = 0
+    gestor.guardar_ficha(CAMP, ficha)
+
+    si, _ = _crear_si_mock(entorno_completo)
+    resultado = si.cerrar_sesion()
+    assert "Estado vital: estable" in resultado
+    assert "Salv. muerte: 3✓ / 0✗" in resultado
+
+
+def test_cierre_muestra_estado_vital_moribundo_a_0_hp(entorno_completo):
+    """F5.7a.2: /cerrar muestra 'Estado vital: moribundo' cuando HP=0 y 3 fallos."""
+    from dm_agent.estado.gestor import GestorEstado
+
+    gestor = GestorEstado(entorno_completo["storage"])
+    ficha = gestor.cargar_ficha(CAMP, "pj:tyr")
+    ficha.hp_actual = 0
+    ficha.salvaciones_muerte_exitos = 0
+    ficha.salvaciones_muerte_fallos = 3
+    gestor.guardar_ficha(CAMP, ficha)
+
+    si, _ = _crear_si_mock(entorno_completo)
+    resultado = si.cerrar_sesion()
+    assert "Estado vital: moribundo" in resultado
+    assert "Salv. muerte: 0✓ / 3✗" in resultado
+
+
+def test_cierre_no_muestra_estado_vital_con_hp_positivo(entorno_completo):
+    """F5.7a.2: /cerrar no muestra estado vital cuando HP > 0."""
+    from dm_agent.estado.gestor import GestorEstado
+
+    gestor = GestorEstado(entorno_completo["storage"])
+    ficha = gestor.cargar_ficha(CAMP, "pj:tyr")
+    ficha.hp_actual = 6  # HP > 0
+    gestor.guardar_ficha(CAMP, ficha)
+
+    si, _ = _crear_si_mock(entorno_completo)
+    resultado = si.cerrar_sesion()
+    assert "Estado vital:" not in resultado
+    assert "Salv. muerte:" not in resultado

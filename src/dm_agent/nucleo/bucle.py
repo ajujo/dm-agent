@@ -35,7 +35,7 @@ from dm_agent.herramientas.combate import crear_tools_combate
 from dm_agent.herramientas.dados import crear_tool_dados
 from dm_agent.herramientas.entidades import crear_tools_entidades
 from dm_agent.herramientas.ficha import crear_tools_ficha
-from dm_agent.herramientas.hp_xp import crear_tools_hp_xp
+from dm_agent.herramientas.hp_xp import crear_tools_hp_xp, estado_vital
 from dm_agent.herramientas.inventario import crear_tools_inventario
 from dm_agent.herramientas.narrativa import crear_tools_narrativa
 from dm_agent.herramientas.registro import HerramientaNoRegistrada, RegistroHerramientas
@@ -333,7 +333,8 @@ class SesionInteractiva:
                     if hp_actual == 0:
                         exitos = ficha.get("salvaciones_muerte_exitos", 0)
                         fallos = ficha.get("salvaciones_muerte_fallos", 0)
-                        linea_cierre += f" | Salv. muerte: {exitos}✓ / {fallos}✗"
+                        ev = estado_vital(0, hp_max, exitos, fallos)
+                        linea_cierre += f", Estado vital: {ev} | Salv. muerte: {exitos}✓ / {fallos}✗"
                     lineas.append(linea_cierre)
                 else:
                     lineas.append(
@@ -577,7 +578,8 @@ class SesionInteractiva:
                     if hp_actual == 0:
                         exitos = ficha.get("salvaciones_muerte_exitos", 0)
                         fallos = ficha.get("salvaciones_muerte_fallos", 0)
-                        linea += f" | Salv. muerte: {exitos}✓ / {fallos}✗"
+                        ev = estado_vital(0, hp_max, exitos, fallos)
+                        linea += f" — {ev} | Salv. muerte: {exitos}✓ / {fallos}✗"
                     lineas.append(linea)
                 else:
                     lineas.append(f"Personaje: {personaje_id} (no se pudo leer la ficha)")

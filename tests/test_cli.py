@@ -489,3 +489,98 @@ def test_repl_enruta_comandos_comodos_sin_tocar_procesar():
     assert "[comando] reacciones ok" in salidas
     assert "[comando] ficha ok" in salidas
     assert "[estado] ok" in salidas
+
+
+# --- F5.7a.2: estado_vital en /estado y /cerrar ---------------------------
+
+def _ficha_dict_0hp(
+    personaje_id="tyr",
+    hp_max=12,
+    ca=16,
+    exitos=0,
+    fallos=0,
+):
+    """Ficha con 0 HP y contadores de salvación de muerte."""
+    return {
+        "id": personaje_id,
+        "nombre": "Tyr",
+        "clase": "Guerrero",
+        "nivel": 2,
+        "raza": "Humano",
+        "atributos": {
+            "fuerza": 16, "destreza": 12, "constitucion": 14,
+            "inteligencia": 10, "sabiduria": 11, "carisma": 8,
+        },
+        "hp_max": hp_max,
+        "hp_actual": 0,
+        "ca": ca,
+        "bonificador_competencia": 2,
+        "salvaciones_muerte_exitos": exitos,
+        "salvaciones_muerte_fallos": fallos,
+    }
+
+
+def test_comando_estado_muestra_caido_a_0_hp(tmp_path):
+    """F5.7a.2: /estado muestra 'caido' cuando HP=0 y sin contadores."""
+    ctx, gestor_combate, gestor_estado = _entorno_comandos(tmp_path)
+    gestor_estado.guardar_ficha(
+        CAMP_COMANDOS,
+        Ficha.model_validate(_ficha_dict_0hp(exitos=0, fallos=0)),
+    )
+    combate = _combate_activo_dict()
+    gestor_combate.guardar(combate)
+    gestor_combate.marcar_activo(combate)
+
+    salida = ctx.comando_estado()
+    assert "caido" in salida
+    assert "Salv. muerte: 0✓ / 0✗" in salida
+
+
+def test_comando_estado_muestra_estable_a_0_hp(tmp_path):
+    """F5.7a.2: /estado muestra 'estable' cuando HP=0 y 3 exitos."""
+    ctx, gestor_combate, gestor_estado = _entorno_comandos(tmp_path)
+    gestor_estado.guardar_ficha(
+        CAMP_COMANDOS,
+        Ficha.model_validate(_ficha_dict_0hp(exitos=3, fallos=0)),
+    )
+    combate = _combate_activo_dict()
+    gestor_combate.guardar(combate)
+    gestor_combate.marcar_activo(combate)
+
+    salida = ctx.comando_estado()
+    assert "estable" in salida
+    assert "Salv. muerte: 3✓ / 0✗" in salida
+
+
+def test_comando_estado_muestra_moribundo_a_0_hp(tmp_path):
+    """F5.7a.2: /estado muestra 'moribundo' cuando HP=0 y 3 fallos."""
+    ctx, gestor_combate, gestor_estado = _entorno_comandos(tmp_path)
+    gestor_estado.guardar_ficha(
+        CAMP_COMANDOS,
+        Ficha.model_validate(_ficha_dict_0hp(exitos=0, fallos=3)),
+    )
+    combate = _combate_activo_dict()
+    gestor_combate.guardar(combate)
+    gestor_combate.marcar_activo(combate)
+
+    salida = ctx.comando_estado()
+    assert "moribundo" in salida
+    assert "Salv. muerte: 0✓ / 3✗" in salida
+
+
+def test_comando_estado_no_muestra_estado_vital_con_hp_positivo(tmp_path):
+    """F5.7a.2: /estado no muestra estado vital cuando HP > 0."""
+    ctx, gestor_combate, gestor_estado = _entorno_comandos(tmp_path)
+    gestor_estado.guardar_ficha(
+        CAMP_COMANDOS,
+        Ficha.model_validate(_ficha_dict(hp_actual=5, hp_max=12, ca=16)),
+    )
+    combate = _combate_activo_dict()
+    gestor_combate.guardar(combate)
+    gestor_combate.marcar_activo(combate)
+
+    salida = ctx.comando_estado()
+    assert "Salv. muerte" not in salida
+    assert "caido" not in salida
+    assert "estable" not in salida
+    assert "moribundo" not in salida
