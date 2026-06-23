@@ -27,15 +27,29 @@ from dm_agent.herramientas.base import ResultadoHerramienta
 _ACTOR_DM = "dm"
 
 
-def estado_vital(hp_actual: int, hp_max: int) -> str:
-    """Clasificación narrativa simple del estado vital."""
-    if hp_actual <= 0:
-        return "caido"
-    if hp_actual >= hp_max:
-        return "sano"
-    if hp_actual <= hp_max * 0.25:
-        return "critico"
-    return "herido"
+def estado_vital(
+    hp_actual: int,
+    hp_max: int,
+    salvaciones_exitos: int = 0,
+    salvaciones_fallos: int = 0,
+) -> str:
+    """Clasificación narrativa simple del estado vital (F5.7a).
+
+    Para HP > 0: sano / herido / critico.
+    Para HP = 0: caido, estable (3 exitos) o moribundo (3 fallos).
+    """
+    if hp_actual > 0:
+        if hp_actual >= hp_max:
+            return "sano"
+        if hp_actual <= hp_max * 0.25:
+            return "critico"
+        return "herido"
+    # HP == 0
+    if salvaciones_fallos >= 3:
+        return "moribundo"
+    if salvaciones_exitos >= 3:
+        return "estable"
+    return "caido"
 
 
 def _porcentaje_hp(hp_actual: int, hp_max: int) -> float:
@@ -286,7 +300,10 @@ class _ToolOtorgarXp(_ToolHpXpBase):
 
 class _ToolConsultarEstadoVital(_ToolHpXpBase):
     nombre = "hp_xp.consultar_estado_vital"
-    descripcion = "Consulta hp_actual/hp_max/porcentaje/estado_vital. No modifica ni registra evento."
+    descripcion = (
+        "Consulta hp_actual/hp_max/porcentaje/estado_vital y salvaciones de muerte. "
+        "No modifica ni registra evento."
+    )
     schema: dict[str, Any] = {
         "type": "object",
         "properties": {
@@ -302,14 +319,220 @@ class _ToolConsultarEstadoVital(_ToolHpXpBase):
         if err:
             return err
         assert ficha is not None
+        exitos = getattr(ficha, "salvaciones_muerte_exitos", 0)
+        fallos = getattr(ficha, "salvaciones_muerte_fallos", 0)
+        ev = estado_vital(ficha.hp_actual, ficha.hp_max, exitos, fallos)
+        data: dict[str, Any] = {
+            "personaje_id": ficha.id,
+            "hp_actual": ficha.hp_actual,
+            "hp_max": ficha.hp_max,
+            "porcentaje_hp": _porcentaje_hp(ficha.hp_actual, ficha.hp_max),
+            "estado_vital": ev,
+            "puede_actuar_normalmente": ficha.hp_actual > 0,
+        }
+        if ficha.hp_actual == 0:
+            data["requiere_salvaciones_muerte"] = not (exitos >= 3 or fallos >= 3)
+            data["salvaciones_muerte"] = {
+                "exitos": exitos,
+                "fallos": fallos,
+            }
+        return ResultadoHerramienta(ok=True, datos=data)
+
+
+class _ToolTirarSalvacionMuerte(_ToolHpXpBase):
+    nombre = "hp_xp.tirar_salvacion_muerte"
+    descripcion = (
+        "Tira una salvación de muerte para un personaje con 0 HP. "
+        "d20 ≥ 10 = éxito, ≤ 9 = fallo. Natural 20 = 1 éxito + recuperación. "
+        "Natural 1 = 2 fallos. 3 éxitos = estable, 3 fallos = moribundo."
+    )
+    modifica = ["ficha", "eventos"]
+    schema: dict[str, Any] = {
+        "type": "object",
+        "properties": {
+            "campaña_id": {"type": "string"},
+            "personaje_id": {"type": "string"},
+            "semilla": {
+                "type": "integer",
+                "description": "Semilla opcional para reproducibilidad.",
+            },
+        },
+        "required": ["campaña_id", "personaje_id"],
+        "additionalProperties": False,
+    }
+
+    def ejecutar(self, ctx: Any, **args: Any) -> ResultadoHerramienta:
+        ficha, err = self._cargar(args.get("campaña_id"), args.get("personaje_id"))
+        if err:
+            return err
+        assert ficha is not None
+
+        if ficha.hp_actual > 0:
+            return ResultadoHerramienta(
+                ok=False, errores=[f"{ficha.id} tiene HP > 0, no necesita salvación de muerte"]
+            )
+
+        exitos = getattr(ficha, "salvaciones_muerte_exitos", 0)
+        fallos = getattr(ficha, "salvaciones_muerte_fallos", 0)
+
+        if exitos >= 3 or fallos >= 3:
+            return ResultadoHerramienta(
+                ok=False,
+                errores=[
+                    f"{ficha.id} ya tiene resultado final "
+                    f"(éxitos={exitos}, fallos={fallos})"
+                ],
+            )
+
+        # Tirar d20
+        from dm_agent.herramientas.dados import tirar
+
+        semilla = args.get("semilla")
+        resultado_tirada = tirar("1d20", semilla=semilla)
+        natural = resultado_tirada.dados[0]
+        dado = resultado_tirada.total
+
+        nuevos_exitos = exitos
+        nuevos_fallos = fallos
+        notas: list[str] = []
+
+        if natural == 20:
+            nuevos_exitos += 1
+            notas.append("¡Natural 20! 1 éxito adicional.")
+        elif natural == 1:
+            nuevos_fallos += 2
+            notas.append("¡Natural 1! 2 fallos adicionales.")
+        elif dado >= 10:
+            nuevos_exitos += 1
+        else:
+            nuevos_fallos += 1
+
+        dump = ficha.model_dump()
+        dump["salvaciones_muerte_exitos"] = nuevos_exitos
+        dump["salvaciones_muerte_fallos"] = nuevos_fallos
+        actualizada = Ficha.model_validate(dump)
+        campaña_id = args["campaña_id"]
+        self.gestor.guardar_ficha(campaña_id, actualizada)
+
+        ev_final = estado_vital(0, actualizada.hp_max, nuevos_exitos, nuevos_fallos)
+
+        if nuevos_exitos >= 3:
+            resultado = "estabilizado"
+            notas.append("¡El personaje se estabiliza!")
+        elif nuevos_fallos >= 3:
+            resultado = "moribundo"
+            notas.append("El personaje está moribundo.")
+        else:
+            resultado = "en_progreso"
+
+        self.eventos.registrar(
+            campaña_id,
+            crear_evento(
+                "salvacion_muerte_tirada",
+                actor=_ACTOR_DM,
+                objetivo=ficha.id,
+                tool=self.nombre,
+                datos={
+                    "dado": natural,
+                    "exitos_antes": exitos,
+                    "fallos_antes": fallos,
+                    "exitos_despues": nuevos_exitos,
+                    "fallos_despues": nuevos_fallos,
+                    "resultado": resultado,
+                },
+            ),
+        )
+
+        data: dict[str, Any] = {
+            "personaje_id": ficha.id,
+            "dado": natural,
+            "exitos": nuevos_exitos,
+            "fallos": nuevos_fallos,
+            "estado_vital": ev_final,
+            "resultado": resultado,
+        }
+        if notas:
+            data["notas"] = notas
+
+        return ResultadoHerramienta(ok=True, datos=data)
+
+
+class _ToolEstabilizarPersonaje(_ToolHpXpBase):
+    nombre = "hp_xp.estabilizar_personaje"
+    descripcion = (
+        "Estabiliza manualmente un personaje con 0 HP: reinicia contadores de "
+        "salvación de muerte y establece estado a 'estable'. Requiere acción "
+        "del DM (medicina, descanso, magia, etc.)."
+    )
+    modifica = ["ficha", "eventos"]
+    schema: dict[str, Any] = {
+        "type": "object",
+        "properties": {
+            "campaña_id": {"type": "string"},
+            "personaje_id": {"type": "string"},
+            "motivo": {"type": "string", "description": "Motivo narrativo (medicina, magia, etc.)."},
+        },
+        "required": ["campaña_id", "personaje_id"],
+        "additionalProperties": False,
+    }
+
+    def ejecutar(self, ctx: Any, **args: Any) -> ResultadoHerramienta:
+        ficha, err = self._cargar(args.get("campaña_id"), args.get("personaje_id"))
+        if err:
+            return err
+        assert ficha is not None
+
+        if ficha.hp_actual > 0:
+            return ResultadoHerramienta(
+                ok=False, errores=[f"{ficha.id} tiene HP > 0, no necesita estabilización"]
+            )
+
+        exitos = getattr(ficha, "salvaciones_muerte_exitos", 0)
+        fallos = getattr(ficha, "salvaciones_muerte_fallos", 0)
+
+        if fallos >= 3:
+            return ResultadoHerramienta(
+                ok=False,
+                errores=[f"{ficha.id} está moribundo (3 fallos). No se puede estabilizar."],
+            )
+
+        if exitos >= 3:
+            return ResultadoHerramienta(
+                ok=False, errores=[f"{ficha.id} ya está estable."]
+            )
+
+        dump = ficha.model_dump()
+        dump["salvaciones_muerte_exitos"] = 0
+        dump["salvaciones_muerte_fallos"] = 0
+        actualizada = Ficha.model_validate(dump)
+        campaña_id = args["campaña_id"]
+        motivo = args.get("motivo", "estabilización manual")
+        self.gestor.guardar_ficha(campaña_id, actualizada)
+
+        self.eventos.registrar(
+            campaña_id,
+            crear_evento(
+                "personaje_estabilizado",
+                actor=_ACTOR_DM,
+                objetivo=ficha.id,
+                tool=self.nombre,
+                motivo=motivo,
+                datos={
+                    "exitos_antes": exitos,
+                    "fallos_antes": fallos,
+                    "motivo": motivo,
+                },
+            ),
+        )
+
         return ResultadoHerramienta(
             ok=True,
             datos={
                 "personaje_id": ficha.id,
-                "hp_actual": ficha.hp_actual,
-                "hp_max": ficha.hp_max,
-                "porcentaje_hp": _porcentaje_hp(ficha.hp_actual, ficha.hp_max),
-                "estado_vital": estado_vital(ficha.hp_actual, ficha.hp_max),
+                "estado_vital": "estable",
+                "exitos": 0,
+                "fallos": 0,
+                "motivo": motivo,
             },
         )
 
@@ -317,10 +540,12 @@ class _ToolConsultarEstadoVital(_ToolHpXpBase):
 def crear_tools_hp_xp(
     gestor: GestorEstado, registro_eventos: RegistroEventosEstado
 ) -> list[Any]:
-    """Crea las cuatro tools de HP/XP enlazadas a `GestorEstado` y al registro de eventos."""
+    """Crea las seis tools de HP/XP enlazadas a `GestorEstado` y al registro de eventos."""
     return [
         _ToolAplicarDaño(gestor, registro_eventos),
         _ToolAplicarCuracion(gestor, registro_eventos),
         _ToolOtorgarXp(gestor, registro_eventos),
         _ToolConsultarEstadoVital(gestor, registro_eventos),
+        _ToolTirarSalvacionMuerte(gestor, registro_eventos),
+        _ToolEstabilizarPersonaje(gestor, registro_eventos),
     ]

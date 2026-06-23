@@ -57,6 +57,8 @@ class Ficha(BaseModel):
     condiciones: list[str] = Field(default_factory=list)
     inventario: list[ObjetoInventario] = Field(default_factory=list)
     notas: str = ""
+    salvaciones_muerte_exitos: int = Field(ge=0, default=0)
+    salvaciones_muerte_fallos: int = Field(ge=0, default=0)
     version_schema: int = 1
 
     @model_validator(mode="after")

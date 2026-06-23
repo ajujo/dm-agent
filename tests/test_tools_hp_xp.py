@@ -215,5 +215,263 @@ def test_schemas_disponibles_incluyen_hp_xp(entorno):
         "hp_xp_aplicar_curacion",
         "hp_xp_otorgar_xp",
         "hp_xp_consultar_estado_vital",
+        "hp_xp_tirar_salvacion_muerte",
+        "hp_xp_estabilizar_personaje",
     ):
         assert esperado in nombres
+
+
+# --- salvaciones de muerte ----------------------------------------------------
+
+
+def _crear_ficha_con_campos(reg, **kw):
+    """Crea una ficha con campos de salvación de muerte."""
+    sm_exitos = kw.pop("salvaciones_muerte_exitos", 0)
+    sm_fallos = kw.pop("salvaciones_muerte_fallos", 0)
+    d = _ficha_dict(**kw)
+    d["salvaciones_muerte_exitos"] = sm_exitos
+    d["salvaciones_muerte_fallos"] = sm_fallos
+    res = reg.dispatch("ficha.guardar", ctx=None, campaña_id=CAMP, ficha=d)
+    assert res.ok
+
+
+def test_tirar_salvacion_muerte_rechaza_hp_positivo(entorno):
+    reg, _ = entorno
+    _crear_ficha(reg, hp_actual=10)
+    res = reg.dispatch(
+        "hp_xp.tirar_salvacion_muerte", ctx=None, campaña_id=CAMP, personaje_id=PJ
+    )
+    assert res.ok is False
+    assert "tiene HP > 0" in res.errores[0]
+
+
+def test_tirar_salvacion_muerte_rechaza_resultado_final(entorno):
+    reg, _ = entorno
+    _crear_ficha_con_campos(reg, hp_actual=0, salvaciones_muerte_exitos=3)
+    res = reg.dispatch(
+        "hp_xp.tirar_salvacion_muerte", ctx=None, campaña_id=CAMP, personaje_id=PJ
+    )
+    assert res.ok is False
+    assert "resultado final" in res.errores[0]
+
+
+def test_tirar_salvacion_muerte_exito_con_semilla(entorno):
+    reg, _ = entorno
+    _crear_ficha_con_campos(reg, hp_actual=0)
+    # semilla=6 → 1d20 = 19 (éxito)
+    res = reg.dispatch(
+        "hp_xp.tirar_salvacion_muerte",
+        ctx=None,
+        campaña_id=CAMP,
+        personaje_id=PJ,
+        semilla=6,
+    )
+    assert res.ok
+    assert res.datos["dado"] == 19
+    assert res.datos["exitos"] == 1
+    assert res.datos["fallos"] == 0
+    assert res.datos["resultado"] == "en_progreso"
+
+
+def test_tirar_salvacion_muerte_fallo_con_semilla(entorno):
+    reg, _ = entorno
+    _crear_ficha_con_campos(reg, hp_actual=0)
+    # semilla=1 → 1d20 = 5 (fallo)
+    res = reg.dispatch(
+        "hp_xp.tirar_salvacion_muerte",
+        ctx=None,
+        campaña_id=CAMP,
+        personaje_id=PJ,
+        semilla=1,
+    )
+    assert res.ok
+    assert res.datos["dado"] == 5
+    assert res.datos["fallos"] == 1
+
+
+def test_tirar_salvacion_muerte_natural_20(entorno):
+    reg, _ = entorno
+    _crear_ficha_con_campos(reg, hp_actual=0)
+    # semilla=5 → 1d20 = 20 (natural 20)
+    res = reg.dispatch(
+        "hp_xp.tirar_salvacion_muerte",
+        ctx=None,
+        campaña_id=CAMP,
+        personaje_id=PJ,
+        semilla=5,
+    )
+    assert res.ok
+    assert res.datos["dado"] == 20
+    assert res.datos["exitos"] == 1
+
+
+def test_tirar_salvacion_muerte_natural_1_doble_fallo(entorno):
+    reg, _ = entorno
+    _crear_ficha_con_campos(reg, hp_actual=0)
+    # semilla=31 → 1d20 = 1 (natural 1)
+    res = reg.dispatch(
+        "hp_xp.tirar_salvacion_muerte",
+        ctx=None,
+        campaña_id=CAMP,
+        personaje_id=PJ,
+        semilla=31,
+    )
+    assert res.ok
+    assert res.datos["dado"] == 1
+    assert res.datos["fallos"] == 2
+
+
+def test_tirar_salvacion_muerte_acumula_exitos(entorno):
+    reg, _ = entorno
+    _crear_ficha_con_campos(reg, hp_actual=0, salvaciones_muerte_exitos=2)
+    # semilla=6 → 1d20 = 19 (éxito) → 3 exitos total = estabilizado
+    res = reg.dispatch(
+        "hp_xp.tirar_salvacion_muerte",
+        ctx=None,
+        campaña_id=CAMP,
+        personaje_id=PJ,
+        semilla=6,
+    )
+    assert res.ok
+    assert res.datos["exitos"] == 3
+    assert res.datos["resultado"] == "estabilizado"
+    assert res.datos["estado_vital"] == "estable"
+
+
+def test_tirar_salvacion_muerte_registra_evento(entorno):
+    reg, eventos = entorno
+    _crear_ficha_con_campos(reg, hp_actual=0)
+    reg.dispatch(
+        "hp_xp.tirar_salvacion_muerte",
+        ctx=None,
+        campaña_id=CAMP,
+        personaje_id=PJ,
+        semilla=6,
+    )
+    registrados = eventos.listar(CAMP)
+    assert len(registrados) == 1
+    assert registrados[0].tipo == "salvacion_muerte_tirada"
+    assert registrados[0].datos["dado"] == 19
+
+
+# --- estabilizar personaje ----------------------------------------------------
+
+
+def test_estabilizar_personaje_rechaza_hp_positivo(entorno):
+    reg, _ = entorno
+    _crear_ficha(reg, hp_actual=10)
+    res = reg.dispatch(
+        "hp_xp.estabilizar_personaje", ctx=None, campaña_id=CAMP, personaje_id=PJ
+    )
+    assert res.ok is False
+    assert "tiene HP > 0" in res.errores[0]
+
+
+def test_estabilizar_personaje_rechaza_moribundo(entorno):
+    reg, _ = entorno
+    _crear_ficha_con_campos(reg, hp_actual=0, salvaciones_muerte_fallos=3)
+    res = reg.dispatch(
+        "hp_xp.estabilizar_personaje", ctx=None, campaña_id=CAMP, personaje_id=PJ
+    )
+    assert res.ok is False
+    assert "moribundo" in res.errores[0]
+
+
+def test_estabilizar_personaje_rechaza_ya_estable(entorno):
+    reg, _ = entorno
+    _crear_ficha_con_campos(reg, hp_actual=0, salvaciones_muerte_exitos=3)
+    res = reg.dispatch(
+        "hp_xp.estabilizar_personaje", ctx=None, campaña_id=CAMP, personaje_id=PJ
+    )
+    assert res.ok is False
+    assert "ya está estable" in res.errores[0]
+
+
+def test_estabilizar_personaje_reinicia_contadores(entorno):
+    reg, _ = entorno
+    _crear_ficha_con_campos(
+        reg, hp_actual=0, salvaciones_muerte_exitos=1, salvaciones_muerte_fallos=1
+    )
+    res = reg.dispatch(
+        "hp_xp.estabilizar_personaje",
+        ctx=None,
+        campaña_id=CAMP,
+        personaje_id=PJ,
+        motivo="medicina exitosa",
+    )
+    assert res.ok
+    assert res.datos["estado_vital"] == "estable"
+    assert res.datos["exitos"] == 0
+    assert res.datos["fallos"] == 0
+    assert res.datos["motivo"] == "medicina exitosa"
+
+
+def test_estabilizar_personaje_registra_evento(entorno):
+    reg, eventos = entorno
+    _crear_ficha_con_campos(
+        reg, hp_actual=0, salvaciones_muerte_exitos=1, salvaciones_muerte_fallos=1
+    )
+    reg.dispatch(
+        "hp_xp.estabilizar_personaje",
+        ctx=None,
+        campaña_id=CAMP,
+        personaje_id=PJ,
+        motivo="medicina",
+    )
+    registrados = eventos.listar(CAMP)
+    assert len(registrados) == 1
+    assert registrados[0].tipo == "personaje_estabilizado"
+    assert registrados[0].datos["motivo"] == "medicina"
+
+
+# --- consultar estado vital con salvaciones de muerte -------------------------
+
+
+def test_consultar_estado_vital_incluye_salvaciones_muerte(entorno):
+    reg, _ = entorno
+    _crear_ficha_con_campos(
+        reg, hp_actual=0, salvaciones_muerte_exitos=1, salvaciones_muerte_fallos=1
+    )
+    res = reg.dispatch(
+        "hp_xp.consultar_estado_vital", ctx=None, campaña_id=CAMP, personaje_id=PJ
+    )
+    assert res.ok
+    assert res.datos["estado_vital"] == "caido"
+    assert res.datos["puede_actuar_normalmente"] is False
+    assert res.datos["requiere_salvaciones_muerte"] is True
+    assert res.datos["salvaciones_muerte"]["exitos"] == 1
+    assert res.datos["salvaciones_muerte"]["fallos"] == 1
+
+
+def test_consultar_estado_vital_estable_no_requiere_salvaciones(entorno):
+    reg, _ = entorno
+    _crear_ficha_con_campos(reg, hp_actual=0, salvaciones_muerte_exitos=3)
+    res = reg.dispatch(
+        "hp_xp.consultar_estado_vital", ctx=None, campaña_id=CAMP, personaje_id=PJ
+    )
+    assert res.ok
+    assert res.datos["estado_vital"] == "estable"
+    assert res.datos["requiere_salvaciones_muerte"] is False
+
+
+def test_consultar_estado_vital_moribundo_no_requiere_salvaciones(entorno):
+    reg, _ = entorno
+    _crear_ficha_con_campos(reg, hp_actual=0, salvaciones_muerte_fallos=3)
+    res = reg.dispatch(
+        "hp_xp.consultar_estado_vital", ctx=None, campaña_id=CAMP, personaje_id=PJ
+    )
+    assert res.ok
+    assert res.datos["estado_vital"] == "moribundo"
+    assert res.datos["requiere_salvaciones_muerte"] is False
+
+
+def test_consultar_estado_vital_hp_positivo_sin_salvaciones(entorno):
+    reg, _ = entorno
+    _crear_ficha(reg, hp_actual=10)
+    res = reg.dispatch(
+        "hp_xp.consultar_estado_vital", ctx=None, campaña_id=CAMP, personaje_id=PJ
+    )
+    assert res.ok
+    assert res.datos["puede_actuar_normalmente"] is True
+    assert "requiere_salvaciones_muerte" not in res.datos
+    assert "salvaciones_muerte" not in res.datos

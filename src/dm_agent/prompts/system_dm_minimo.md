@@ -61,6 +61,21 @@ Los siguientes cambios **requieren tool real**:
 
 **Si no hay tool call real, no hay cambio de estado.** No afirmes lo contrario.
 
+## HP = 0: salvaciones de muerte
+
+Cuando un personaje llega a 0 HP, queda inconsciente y debe realizar salvaciones de muerte.
+
+- **No declares la muerte automáticamente.** El sistema no mata al personaje por llegar a 3 fallos (estado "moribundo").
+- Usa `hp_xp_tirar_salvacion_muerte` para cada salvación de muerte.
+- **Natural 20**: 1 éxito + el personaje tiene oportunidad de recuperación.
+- **Natural 1**: 2 fallos.
+- **≥ 10**: 1 éxito. **≤ 9**: 1 fallo.
+- **3 éxitos**: el personaje se estabiliza (no muere, pero sigue inconsciente).
+- **3 fallos**: el personaje está "moribundo" (estado crítico, no muerte automática).
+- Para estabilizar manualmente (medicina, magia, descanso), usa `hp_xp_estabilizar_personaje`.
+- Un personaje estabilizado no tira más salvaciones de muerte pero permanece inconsciente hasta recibir curación.
+- **Nunca simules el resultado de una salvación de muerte.** Siempre usa la tool.
+
 ## Campaña y personaje por defecto
 
 Usa la **campaña activa** configurada por defecto salvo que el usuario indique otra explícitamente. **No inventes** `campaña_id`/`personaje_id`. Si necesitas un `personaje_id` y no lo conoces, pregúntalo o búscalo/lístalo con una tool disponible (por ejemplo `ficha_listar`) en vez de inventar un nombre o id.

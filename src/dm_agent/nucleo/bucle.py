@@ -325,11 +325,16 @@ class SesionInteractiva:
                     ca = ficha.get("ca", "?")
                     condiciones = ficha.get("condiciones", [])
                     cond_text = ", ".join(condiciones) if condiciones else "ninguna"
-                    lineas.append(
+                    linea_cierre = (
                         f"- Personaje: {nombre} ({personaje_id}) — "
                         f"HP {hp_actual}/{hp_max}, CA {ca}, "
                         f"Condiciones: {cond_text}"
                     )
+                    if hp_actual == 0:
+                        exitos = ficha.get("salvaciones_muerte_exitos", 0)
+                        fallos = ficha.get("salvaciones_muerte_fallos", 0)
+                        linea_cierre += f" | Salv. muerte: {exitos}✓ / {fallos}✗"
+                    lineas.append(linea_cierre)
                 else:
                     lineas.append(
                         f"- Personaje: {personaje_id} "
@@ -563,11 +568,17 @@ class SesionInteractiva:
                 if resultado.ok:
                     ficha = resultado.datos.get("ficha", {})
                     nombre = ficha.get("nombre", personaje_id)
-                    lineas.append(
+                    hp_actual = ficha.get("hp_actual", "?")
+                    hp_max = ficha.get("hp_max", "?")
+                    linea = (
                         f"Personaje: {nombre} ({personaje_id}) — "
-                        f"HP {ficha.get('hp_actual', '?')}/{ficha.get('hp_max', '?')}, "
-                        f"CA {ficha.get('ca', '?')}"
+                        f"HP {hp_actual}/{hp_max}, CA {ficha.get('ca', '?')}"
                     )
+                    if hp_actual == 0:
+                        exitos = ficha.get("salvaciones_muerte_exitos", 0)
+                        fallos = ficha.get("salvaciones_muerte_fallos", 0)
+                        linea += f" | Salv. muerte: {exitos}✓ / {fallos}✗"
+                    lineas.append(linea)
                 else:
                     lineas.append(f"Personaje: {personaje_id} (no se pudo leer la ficha)")
         else:
