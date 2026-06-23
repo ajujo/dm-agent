@@ -130,12 +130,13 @@ Subfases:
 - **F5.4 — Ventaja/desventaja y modificadores narrativos simples.** ✅ **Implementada** (commit `feat: add advantage and situational attack modifiers`). `modo_tirada` (`normal`/`ventaja`/`desventaja`) en `combate.{atacar_enemigo,atacar_personaje}`: ventaja/desventaja tiran 2d20 y eligen el mayor/menor; natural 1/20 se evalúa sobre la tirada elegida. `modificador_situacional` (-10..10) más `motivo_modificador` (texto narrativo) se suman al total junto con `modificador_ataque`. Sin campos nuevos, comportamiento idéntico a F5.3. Si ventaja y desventaja coinciden, se cancelan conceptualmente y quien llama pasa `modo_tirada="normal"` — la tool no acumula ni resuelve múltiples fuentes. `ResultadoAtaque` ampliado con `modo_tirada`/`tiradas_d20`/`modificador_situacional`/`motivo_modificador`; eventos `ataque_*_resuelto` incluyen los mismos campos nuevos.
 - **F5.5 — Acciones de turno y propuestas de reacción.** ✅ **Implementada** (commit `feat: add turn actions and reaction proposals`). Nuevos esquemas `AccionTurno` (registro narrativo de qué hizo un participante, sin validar economía de acciones) y `PropuestaReaccion` (reacción/ataque de oportunidad propuesto, ciclo `pendiente`→`confirmada`/`rechazada`/`caducada`); campos `CombateNarrativo.{acciones_turno,propuestas_reaccion}` (default `[]`, sin migración). Tools `combate.{registrar_accion_turno,proponer_reaccion,resolver_reaccion,listar_reacciones}` con eventos `accion_turno_registrada`/`reaccion_propuesta`/`reaccion_resuelta`. **Ni proponer ni confirmar aplican el ataque/reacción**: aplicar de verdad exige llamar explícitamente a `combate.atacar_personaje`/`combate.atacar_enemigo` aparte (D-COMBATE-04, "el agente propone, el jugador confirma"). `registrar_accion_turno` avisa (no falla) si el participante no coincide con el turno actual. Sin motor completo de economía de acciones, sin flanqueo/ataques de oportunidad automáticos.
 - **F5.6 — Prueba integrada manual de combate.** ✅ **Implementada** (commit `test: add integrated combat manual validation`). **No añade reglas ni mecánicas nuevas**: es validación/documentación. Guía manual `docs/PRUEBA_MANUAL_F5_COMBATE.md` (escena de prueba, prompts sugeridos, flujo esperado de tools, rutas en disco a verificar, criterios de aceptación, troubleshooting) y escena de referencia `docs/escenarios/mini_aventura_combate.md`. Test automatizado `tests/test_combate_integrado_f5.py` (sin red, sin LLM real, `tmp_path`) cubre extremo a extremo: ficha → iniciar combate → añadir enemigo → iniciativa → atacar con ventaja → registrar acción de turno → proponer reacción → confirmar (sin aplicar daño) → aplicar la reacción confirmada con una llamada explícita de ataque → avanzar turno → terminar combate → verificar los 10 eventos auditables principales.
+- **F5.7a — 0 HP, inconsciencia y salvaciones de muerte básicas.** ✅ **Implementada** (commit `feat: add death saving throws (F5.7a)`). Campos `Ficha.{salvaciones_muerte_exitos,salvaciones_muerte_fallos}` (default 0, backward compatible). `estado_vital()` ampliado para HP=0: `caido`/`estable` (3 exitos)/`moribundo` (3 fallos). Tools `hp_xp.tirar_salvacion_muerte` (d20: ≥10 éxito, ≤9 fallo, nat 20 = 1 éxito, nat 1 = 2 fallos) y `hp_xp.estabilizar_personaje` (reinicia contadores, requiere motivo). `aplicar_daño` reinicia contadores al llegar a 0 HP. `consultar_estado_vital` incluye `puede_actuar_normalmente`, `requiere_salvaciones_muerte`, `salvaciones_muerte` cuando HP=0. `/estado` y `/cerrar` muestran contadores de salvación de muerte. System prompt actualizado con reglas de 0 HP. Eventos `salvacion_muerte_tirada` y `personaje_estabilizado`. **Sin muerte automática**: 3 fallos = "moribundo" (estado crítico), no muerte.
 
 **Archivos.** `esquemas/combate.py` + `estado/combate.py` + `herramientas/combate.py` ✅ F5.1 (distancias revisadas en F5.1.1, iniciativa/turnos en F5.2, ataques en F5.3, ventaja/desventaja en F5.4, acciones/reacciones en F5.5); `docs/PRUEBA_MANUAL_F5_COMBATE.md` + `docs/escenarios/mini_aventura_combate.md` ✅ F5.6 (sin cambios de código de reglas).
 
-**Tests.** `tests/test_combate_narrativo.py`, `tests/test_tools_combate.py` ✅ F5.1 / F5.1.1 / F5.2 / F5.3 / F5.4 / F5.5; `tests/test_iniciativa_turnos.py` ✅ F5.2; `tests/test_ataques_combate.py` ✅ F5.3 / F5.4; `tests/test_reacciones_combate.py` ✅ F5.5; `tests/test_combate_integrado_f5.py` ✅ F5.6.
+**Tests.** `tests/test_combate_narrativo.py`, `tests/test_tools_combate.py` ✅ F5.1 / F5.1.1 / F5.2 / F5.3 / F5.4 / F5.5; `tests/test_iniciativa_turnos.py` ✅ F5.2; `tests/test_ataques_combate.py` ✅ F5.3 / F5.4; `tests/test_reacciones_combate.py` ✅ F5.5; `tests/test_combate_integrado_f5.py` ✅ F5.6; `tests/test_tools_hp_xp.py` ✅ F5.7a (salvaciones de muerte, estabilización, daño → 0 HP).
 
-**Definición de hecho (F5.1 / F5.1.1 / F5.2 / F5.3 / F5.4 / F5.5 / F5.6).**
+**Definición de hecho (F5.1 / F5.1.1 / F5.2 / F5.3 / F5.4 / F5.5 / F5.6 / F5.7a).**
 El agente ya puede gestionar combates narrativos mínimos con enemigos
 simples y daño auditable, con vocabulario y distancias alineadas al estilo
 D&D narrativo sin grid; ya puede **tirar iniciativa clásica y avanzar
@@ -143,13 +144,15 @@ turnos narrativos**; ya puede **resolver ataques básicos contra CA y
 aplicar daño**, con **ventaja/desventaja y modificadores narrativos
 simples**; ya puede **registrar acciones de turno y
 proponer/rechazar/confirmar reacciones narrativas, sin aplicarlas
-automáticamente**; y el proyecto ya tiene una **guía de prueba funcional
-para jugar una escena corta de combate narrativo D&D sin grid**, validada
-también con un test integrado sin red. Aún no implementa IA enemiga,
-selección automática de acciones, motor completo de economía de acciones,
-reacciones/ataques de oportunidad/flanqueo mecánicos automáticos,
-cobertura mecánica, áreas de efecto, sorpresa, salvaciones de muerte,
-resistencias, hechizos, balance automático ni XP automática.
+automáticamente**; ya implementa **salvaciones de muerte** (0 HP, inconsciencia,
+3 éxitos = estabilizado, 3 fallos = moribundo sin muerte automática, natural 20
+y natural 1 especiales, estabilización manual); y el proyecto ya tiene una
+**guía de prueba funcional para jugar una escena corta de combate narrativo
+D&D sin grid**, validada también con un test integrado sin red. Aún no
+implementa IA enemiga, selección automática de acciones, motor completo de
+economía de acciones, reacciones/ataques de oportunidad/flanqueo mecánicos
+automáticos, cobertura mecánica, áreas de efecto, sorpresa, resistencias,
+hechizos, balance automático ni XP automática.
 
 *Pendiente (subfases futuras, sin numerar todavía).* Integración narrativa
 de combate (sugerir/registrar consecuencia al terminar, sin automatizarlo

@@ -13,7 +13,7 @@
 |---|---|
 | **Dados** | `dados_tirar` con semilla determinista, ventaja/desventaja |
 | **Ficha** | Leer, guardar, validar, actualizar y listar fichas de personaje |
-| **HP / XP** | Daño, curación, XP, estado vital — cada cambio auditable |
+| **HP / XP** | Daño, curación, XP, estado vital, salvaciones de muerte — cada cambio auditable |
 | **Inventario** | Añadir, quitar, equipar, desequipar objetos |
 | **Memoria** | Bitácora narrativa, resúmenes con LLM, inyección automática al contexto |
 | **Entidades** | PNJ, lugares, pistas, objetivos y frentes abiertos estructurados |

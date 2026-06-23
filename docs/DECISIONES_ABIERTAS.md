@@ -89,6 +89,12 @@
 - **Ejemplos de mapeo esperado:** espada larga → cortante, daga → perforante, maza → contundente, mordisco de rata → perforante, garra → cortante.
 - **Fase prevista:** junto con el sistema de equipo/armas (F3 ampliación o fase de compendio).
 
+### D-COMBATE-09 — Salvaciones de muerte: ¿3 fallos = muerte automática? → **No, estado "moribundo"**
+
+- **Decisión:** 3 fallos en salvaciones de muerte = estado "moribundo" (crítico, no muerte automática). El sistema no mata al personaje; marca el estado y deja la decisión final al jugador/DM.
+- **Motivo:** En juego solitario, la muerte automática rompe la experiencia narrativa. El estado "moribundo" permite narrar consecuencias dramáticas sin eliminar al personaje por mecánica pura. La curación (cualquier HP > 0) recupera al personaje desde moribundo.
+- **Consecuencia:** 3 exitos = estabilizado (inconsciente, sin más salvaciones). 3 fallos = moribundo (crítico, necesita curación para sobrevivir). Natural 20 = 1 éxito + nota de recuperación. Natural 1 = 2 fallos. El daño que baja a 0 HP resetea contadores previos.
+
 ---
 
 ## Notas para Fase 2
