@@ -12,12 +12,15 @@ Cubre:
 - Registro en bitácora narrativa
 - Advertencias según estado vital
 - Selección contextual de tools
+- F5.7b.1a: Respetar estado estable persistido (ficha.estabilizado, salvaciones)
 """
 
 from __future__ import annotations
 
 import pytest
 
+from dm_agent.esquemas.ficha import Atributos, Ficha
+from dm_agent.estado.gestor import GestorEstado
 from dm_agent.herramientas.consecuencia import (
     PLANTILLAS,
     TIPOS_CONSECUENCIA,
@@ -37,15 +40,20 @@ def gestor_memoria(tmp_path):
 
 
 @pytest.fixture
-def tool(gestor_memoria):
-    return crear_tool_consecuencia(gestor_memoria)
+def gestor_estado(tmp_path):
+    return GestorEstado(tmp_path)
 
 
 @pytest.fixture
-def reg(gestor_memoria):
+def tool(gestor_memoria, gestor_estado):
+    return crear_tool_consecuencia(gestor_memoria, gestor_estado)
+
+
+@pytest.fixture
+def reg(gestor_memoria, gestor_estado):
     r = RegistroHerramientas()
-    r.registrar(crear_tool_consecuencia(gestor_memoria))
-    return r, gestor_memoria
+    r.registrar(crear_tool_consecuencia(gestor_memoria, gestor_estado))
+    return r, gestor_memoria, gestor_estado
 
 
 # -- Tests de registro --------------------------------------------------------
@@ -53,14 +61,14 @@ def reg(gestor_memoria):
 
 def test_tool_existe_y_esta_registrada(reg):
     """F5.7b.1: La tool está registrada con nombre correcto."""
-    r, _ = reg
+    r, _, _ = reg
     assert "consecuencia.resolver_caida" in r
 
 
-def test_tool_disponible_siempre():
+def test_tool_disponible_siempre(gestor_memoria, gestor_estado):
     """F5.7b.1: La tool es siempre disponible."""
-    tool = crear_tool_consecuencia(GestorMemoriaNarrativa("/tmp"))
-    ok, motivo = tool.disponible(None)
+    t = crear_tool_consecuencia(gestor_memoria, gestor_estado)
+    ok, motivo = t.disponible(None)
     assert ok is True
     assert motivo == ""
 
@@ -70,7 +78,9 @@ def test_tool_disponible_siempre():
 
 def test_consecuencia_estable_a_0_hp(reg):
     """F5.7b.1: Consecuencia para personaje estable a 0 HP devuelve ok=True."""
-    r, _ = reg
+    r, _, gestor_estado = reg
+    _guardar_ficha(gestor_estado, CAMP, PJ, hp_actual=0, hp_max=20,
+                   estabilizado=True, salvaciones_exitos=0, salvaciones_fallos=0)
     res = r.dispatch(
         "consecuencia.resolver_caida",
         ctx=None,
@@ -96,7 +106,9 @@ def test_consecuencia_estable_a_0_hp(reg):
 
 def test_consecuencia_no_cura_hp(reg):
     """F5.7b.1: La consecuencia no cura al personaje."""
-    r, _ = reg
+    r, _, gestor_estado = reg
+    _guardar_ficha(gestor_estado, CAMP, PJ, hp_actual=0, hp_max=20,
+                   estabilizado=True, salvaciones_exitos=0, salvaciones_fallos=0)
     res = r.dispatch(
         "consecuencia.resolver_caida",
         ctx=None,
@@ -115,7 +127,9 @@ def test_consecuencia_no_cura_hp(reg):
 
 def test_consecuencia_no_mata_definitivamente(reg):
     """F5.7b.1: La consecuencia no mata definitivamente al personaje."""
-    r, _ = reg
+    r, _, gestor_estado = reg
+    _guardar_ficha(gestor_estado, CAMP, PJ, hp_actual=0, hp_max=20,
+                   estabilizado=False, salvaciones_exitos=0, salvaciones_fallos=3)
     res = r.dispatch(
         "consecuencia.resolver_caida",
         ctx=None,
@@ -135,7 +149,9 @@ def test_consecuencia_no_mata_definitivamente(reg):
 
 def test_tipo_preferido_perdida_tiempo(reg):
     """F5.7b.1: tipo_preferido='perdida_tiempo' devuelve ese tipo."""
-    r, _ = reg
+    r, _, gestor_estado = reg
+    _guardar_ficha(gestor_estado, CAMP, PJ, hp_actual=0, hp_max=20,
+                   estabilizado=True, salvaciones_exitos=0, salvaciones_fallos=0)
     res = r.dispatch(
         "consecuencia.resolver_caida",
         ctx=None,
@@ -154,7 +170,9 @@ def test_tipo_preferido_perdida_tiempo(reg):
 
 def test_tipo_preferido_captura(reg):
     """F5.7b.1: tipo_preferido='captura' devuelve captura sin matar ni curar."""
-    r, _ = reg
+    r, _, gestor_estado = reg
+    _guardar_ficha(gestor_estado, CAMP, PJ, hp_actual=0, hp_max=20,
+                   estabilizado=True, salvaciones_exitos=0, salvaciones_fallos=0)
     res = r.dispatch(
         "consecuencia.resolver_caida",
         ctx=None,
@@ -174,7 +192,9 @@ def test_tipo_preferido_captura(reg):
 
 def test_tipo_preferido_auto_determinista(reg):
     """F5.7b.1: tipo_preferido='auto' es determinista (mismo motivo → mismo tipo)."""
-    r, _ = reg
+    r, _, gestor_estado = reg
+    _guardar_ficha(gestor_estado, CAMP, PJ, hp_actual=0, hp_max=20,
+                   estabilizado=True, salvaciones_exitos=0, salvaciones_fallos=0)
     motivo = "Tyr quedó estable tras ser derrotado por ratas gigantes"
     res1 = r.dispatch(
         "consecuencia.resolver_caida",
@@ -204,7 +224,9 @@ def test_tipo_preferido_auto_determinista(reg):
 
 def test_tipo_preferido_invalido(reg):
     """F5.7b.1: tipo_preferido inválido devuelve error."""
-    r, _ = reg
+    r, _, gestor_estado = reg
+    _guardar_ficha(gestor_estado, CAMP, PJ, hp_actual=0, hp_max=20,
+                   estabilizado=True, salvaciones_exitos=0, salvaciones_fallos=0)
     res = r.dispatch(
         "consecuencia.resolver_caida",
         ctx=None,
@@ -223,7 +245,9 @@ def test_tipo_preferido_invalido(reg):
 
 def test_severidad_invalida(reg):
     """F5.7b.1: severidad inválida devuelve error."""
-    r, _ = reg
+    r, _, gestor_estado = reg
+    _guardar_ficha(gestor_estado, CAMP, PJ, hp_actual=0, hp_max=20,
+                   estabilizado=True, salvaciones_exitos=0, salvaciones_fallos=0)
     res = r.dispatch(
         "consecuencia.resolver_caida",
         ctx=None,
@@ -239,7 +263,9 @@ def test_severidad_invalida(reg):
 
 def test_severidad_moribundo_grave(reg):
     """F5.7b.1: Personaje moribundo con severidad moderada → grave."""
-    r, _ = reg
+    r, _, gestor_estado = reg
+    _guardar_ficha(gestor_estado, CAMP, PJ, hp_actual=0, hp_max=20,
+                   estabilizado=False, salvaciones_exitos=0, salvaciones_fallos=3)
     res = r.dispatch(
         "consecuencia.resolver_caida",
         ctx=None,
@@ -255,7 +281,9 @@ def test_severidad_moribundo_grave(reg):
 
 def test_severidad_estable_leve(reg):
     """F5.7b.1: Personaje estable con severidad moderada → leve."""
-    r, _ = reg
+    r, _, gestor_estado = reg
+    _guardar_ficha(gestor_estado, CAMP, PJ, hp_actual=0, hp_max=20,
+                   estabilizado=True, salvaciones_exitos=0, salvaciones_fallos=0)
     res = r.dispatch(
         "consecuencia.resolver_caida",
         ctx=None,
@@ -274,7 +302,9 @@ def test_severidad_estable_leve(reg):
 
 def test_caido_devuelve_advertencia_salvaciones(reg):
     """F5.7b.1: Personaje caído no estabilizado devuelve advertencia de salvaciones."""
-    r, _ = reg
+    r, _, gestor_estado = reg
+    _guardar_ficha(gestor_estado, CAMP, PJ, hp_actual=0, hp_max=20,
+                   estabilizado=False, salvaciones_exitos=0, salvaciones_fallos=0)
     res = r.dispatch(
         "consecuencia.resolver_caida",
         ctx=None,
@@ -291,7 +321,9 @@ def test_caido_devuelve_advertencia_salvaciones(reg):
 
 def test_moribundo_devuelve_advertencia_critica(reg):
     """F5.7b.1: Personaje moribundo devuelve advertencia crítica, sin muerte definitiva."""
-    r, _ = reg
+    r, _, gestor_estado = reg
+    _guardar_ficha(gestor_estado, CAMP, PJ, hp_actual=0, hp_max=20,
+                   estabilizado=False, salvaciones_exitos=0, salvaciones_fallos=3)
     res = r.dispatch(
         "consecuencia.resolver_caida",
         ctx=None,
@@ -312,7 +344,9 @@ def test_moribundo_devuelve_advertencia_critica(reg):
 
 def test_consecuencia_registra_en_bitacora(reg):
     """F5.7b.1: La consecuencia se registra en la bitácora narrativa."""
-    r, gestor_memoria = reg
+    r, gestor_memoria, gestor_estado = reg
+    _guardar_ficha(gestor_estado, CAMP, PJ, hp_actual=0, hp_max=20,
+                   estabilizado=True, salvaciones_exitos=0, salvaciones_fallos=0)
     r.dispatch(
         "consecuencia.resolver_caida",
         ctx=None,
@@ -332,7 +366,9 @@ def test_consecuencia_registra_en_bitacora(reg):
 
 def test_consecuencia_incluye_tags(reg):
     """F5.7b.1: La consecuencia incluye tags relevantes."""
-    r, gestor_memoria = reg
+    r, gestor_memoria, gestor_estado = reg
+    _guardar_ficha(gestor_estado, CAMP, PJ, hp_actual=0, hp_max=20,
+                   estabilizado=True, salvaciones_exitos=0, salvaciones_fallos=0)
     r.dispatch(
         "consecuencia.resolver_caida",
         ctx=None,
@@ -357,7 +393,7 @@ def test_consecuencia_incluye_tags(reg):
 
 def test_falta_campaña_id(reg):
     """F5.7b.1: Falta campaña_id devuelve error."""
-    r, _ = reg
+    r, _, _ = reg
     res = r.dispatch(
         "consecuencia.resolver_caida",
         ctx=None,
@@ -369,7 +405,7 @@ def test_falta_campaña_id(reg):
 
 def test_falta_personaje_id(reg):
     """F5.7b.1: Falta personaje_id devuelve error."""
-    r, _ = reg
+    r, _, _ = reg
     res = r.dispatch(
         "consecuencia.resolver_caida",
         ctx=None,
@@ -460,3 +496,136 @@ def test_seleccion_expone_consecuencia_captura():
     sel = seleccionar_tools_para_turno("Tyr ha sido capturado.")
     assert sel is not None
     assert "consecuencia_resolver_caida" in sel
+
+
+# -- Helper -------------------------------------------------------------------
+
+
+def _guardar_ficha(
+    gestor: GestorEstado,
+    campaña_id: str,
+    personaje_id: str,
+    *,
+    hp_actual: int = 0,
+    hp_max: int = 20,
+    estabilizado: bool = False,
+    salvaciones_exitos: int = 0,
+    salvaciones_fallos: int = 0,
+) -> Ficha:
+    """Crea y guarda una ficha de personaje para tests."""
+    ficha = Ficha(
+        id=personaje_id,
+        nombre="Tyr",
+        clase="Guerrero",
+        nivel=1,
+        raza="Humano",
+        trasfondo="Soldado",
+        atributos=Atributos(
+            fuerza=16, destreza=14, constitucion=14,
+            inteligencia=10, sabiduria=12, carisma=8,
+        ),
+        hp_max=hp_max,
+        hp_actual=hp_actual,
+        ca=12,
+        bonificador_competencia=2,
+        xp=0,
+        condiciones=[],
+        inventario=[],
+        notas="",
+        salvaciones_muerte_exitos=salvaciones_exitos,
+        salvaciones_muerte_fallos=salvaciones_fallos,
+        estabilizado=estabilizado,
+    )
+    gestor.guardar_ficha(campaña_id, ficha)
+    return ficha
+
+
+# -- Tests F5.7b.1a: Respetar estado estable persistido -----------------------
+
+
+def test_estable_respetado_desde_ficha(reg):
+    """F5.7b.1a: Personaje estabilizado devuelve estado_vital='estable'."""
+    r, _, gestor_estado = reg
+    _guardar_ficha(gestor_estado, CAMP, PJ, hp_actual=0, hp_max=20,
+                   estabilizado=True, salvaciones_exitos=0, salvaciones_fallos=0)
+    res = r.dispatch(
+        "consecuencia.resolver_caida",
+        ctx=None,
+        campaña_id=CAMP,
+        personaje_id=PJ,
+        motivo="Tyr quedó estable tras ser derrotado por ratas gigantes",
+    )
+    assert res.ok
+    assert res.datos["estado_vital"] == "estable"
+    assert res.datos["hp_actual"] == 0
+    # No debería incluir advertencia de salvaciones de muerte
+    assert not any("salvaciones de muerte" in a for a in res.datos["advertencias"])
+
+
+def test_caido_respetado_desde_ficha(reg):
+    """F5.7b.1a: Personaje caído (no estabilizado) devuelve estado_vital='caido'."""
+    r, _, gestor_estado = reg
+    _guardar_ficha(gestor_estado, CAMP, PJ, hp_actual=0, hp_max=20,
+                   estabilizado=False, salvaciones_exitos=0, salvaciones_fallos=0)
+    res = r.dispatch(
+        "consecuencia.resolver_caida",
+        ctx=None,
+        campaña_id=CAMP,
+        personaje_id=PJ,
+        motivo="Tyr cayó en combate",
+    )
+    assert res.ok
+    assert res.datos["estado_vital"] == "caido"
+    assert res.datos["hp_actual"] == 0
+    # Debería incluir advertencia de salvaciones de muerte
+    assert any("salvaciones de muerte" in a for a in res.datos["advertencias"])
+
+
+def test_moribundo_respetado_desde_ficha(reg):
+    """F5.7b.1a: Personaje con 3 fallos devuelve estado_vital='moribundo'."""
+    r, _, gestor_estado = reg
+    _guardar_ficha(gestor_estado, CAMP, PJ, hp_actual=0, hp_max=20,
+                   estabilizado=False, salvaciones_exitos=0, salvaciones_fallos=3)
+    res = r.dispatch(
+        "consecuencia.resolver_caida",
+        ctx=None,
+        campaña_id=CAMP,
+        personaje_id=PJ,
+        motivo="Tyr recibió 3 fallos de salvación de muerte",
+    )
+    assert res.ok
+    assert res.datos["estado_vital"] == "moribundo"
+    assert res.datos["hp_actual"] == 0
+    # Debería incluir advertencia crítica
+    assert any("moribundo" in a or "crítico" in a or "grave" in a
+               for a in res.datos["advertencias"])
+
+
+def test_estable_por_3_exitos(reg):
+    """F5.7b.1a: Personaje con 3 exitos (sin estabilizado=True) es 'estable'."""
+    r, _, gestor_estado = reg
+    _guardar_ficha(gestor_estado, CAMP, PJ, hp_actual=0, hp_max=20,
+                   estabilizado=False, salvaciones_exitos=3, salvaciones_fallos=0)
+    res = r.dispatch(
+        "consecuencia.resolver_caida",
+        ctx=None,
+        campaña_id=CAMP,
+        personaje_id=PJ,
+        motivo="Tyr logró 3 exitos de salvación de muerte",
+    )
+    assert res.ok
+    assert res.datos["estado_vital"] == "estable"
+    assert not any("salvaciones de muerte" in a for a in res.datos["advertencias"])
+
+
+def test_ficha_inexistente_devuelve_error(reg):
+    """F5.7b.1a: Ficha inexistente devuelve error."""
+    r, _, _ = reg
+    res = r.dispatch(
+        "consecuencia.resolver_caida",
+        ctx=None,
+        campaña_id=CAMP,
+        personaje_id="pj_inexistente",
+    )
+    assert res.ok is False
+    assert "No se pudo cargar la ficha" in res.errores[0]

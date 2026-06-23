@@ -11,8 +11,11 @@ from __future__ import annotations
 
 from typing import Any
 
+from dm_agent.esquemas.ficha import Ficha
 from dm_agent.esquemas.narrativa import crear_entrada
+from dm_agent.estado.gestor import ErrorEstado, GestorEstado
 from dm_agent.herramientas.base import Herramienta, ResultadoHerramienta
+from dm_agent.herramientas.hp_xp import estado_vital as _estado_vital
 from dm_agent.memoria.narrativa import GestorMemoriaNarrativa
 
 # -- Tipos de consecuencia -----------------------------------------------------
@@ -262,8 +265,10 @@ class _ToolResolverCaida:
     def __init__(
         self,
         gestor_memoria: GestorMemoriaNarrativa,
+        gestor_estado: GestorEstado,
     ) -> None:
         self.gestor_memoria = gestor_memoria
+        self.gestor_estado = gestor_estado
 
     def disponible(self, ctx: Any) -> tuple[bool, str]:
         return True, ""
@@ -299,10 +304,28 @@ class _ToolResolverCaida:
                 ],
             )
 
-        # Consultar estado vital del personaje
-        hp_actual = args.get("hp_actual", 0)
-        estado_vital = args.get("estado_vital", "caido")
-        nombre = args.get("nombre", personaje_id)
+        # Cargar la ficha para determinar el estado vital real (F5.7b.1a)
+        try:
+            ficha: Ficha = self.gestor_estado.cargar_ficha(campaña_id, personaje_id)
+        except ErrorEstado as e:
+            return ResultadoHerramienta(
+                ok=False,
+                errores=[f"No se pudo cargar la ficha de {personaje_id}: {e}"],
+            )
+
+        # Calcular estado_vital desde la ficha persistida (F5.7b.1a)
+        ev_real = _estado_vital(
+            ficha.hp_actual,
+            ficha.hp_max,
+            ficha.salvaciones_muerte_exitos,
+            ficha.salvaciones_muerte_fallos,
+            ficha.estabilizado,
+        )
+
+        # Consultar estado vital del personaje (override solo para tests manuales)
+        hp_actual = args.get("hp_actual", ficha.hp_actual)
+        estado_vital = args.get("estado_vital", ev_real)
+        nombre = args.get("nombre", ficha.nombre)
 
         # Determinar tipo final
         if tipo_preferido == "auto":
@@ -376,6 +399,7 @@ class _ToolResolverCaida:
 
 def crear_tool_consecuencia(
     gestor_memoria: GestorMemoriaNarrativa,
+    gestor_estado: GestorEstado,
 ) -> Herramienta:
     """Crea la tool consecuencia_resolver_caida."""
-    return _ToolResolverCaida(gestor_memoria)
+    return _ToolResolverCaida(gestor_memoria, gestor_estado)

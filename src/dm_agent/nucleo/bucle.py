@@ -138,7 +138,7 @@ def _crear_registro(
         registro.registrar(tool)
     for tool in crear_tools_combate(combate, registro_eventos, gestor):
         registro.registrar(tool)
-    registro.registrar(crear_tool_consecuencia(memoria_narrativa))
+    registro.registrar(crear_tool_consecuencia(memoria_narrativa, gestor))
     return registro
 
 
