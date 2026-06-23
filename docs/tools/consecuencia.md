@@ -1,6 +1,6 @@
-# Tools `consecuencia.*` (F5.7b.1)
+# Tools `consecuencia.*` (F5.7b.1 / F5.7b.2)
 
-> Módulo: `dm_agent.herramientas.consecuencia` · Fase: F5.7b.1
+> Módulo: `dm_agent.herramientas.consecuencia` · Fases: F5.7b.1 (tool), F5.7b.2 (narración)
 
 ## Propósito
 
@@ -102,6 +102,26 @@ palabras clave relacionadas con consecuencias tras caída:
 No se expone para acciones típicas de ficha ("muéstrame la ficha") ni ataque
 ("ataca a la rata").
 
+## Narración tras consecuencia (F5.7b.2)
+
+El prompt del DM incluye reglas de narración estrictas tras una consecuencia
+de caída para evitar que el modelo prometa mecánicas no implementadas:
+
+- **No prometa recuperación de HP por descansar** si no hay herramienta de
+  descanso o curación disponible.
+- **Opciones seguras sugeribles:** buscar refugio, esperar, pedir ayuda,
+  evaluar el entorno, comprobar si hay curación disponible, arrastrarse
+  con dificultad o aceptar la consecuencia.
+- **Inventario como comprobación, no como hecho:** "comprueba si tienes
+  una poción", nunca "bebe tu poción" sin haber verificado que existe.
+- **Curación requiere medios:** magia, poción, medicina, descanso reglado
+  o herramienta disponible.
+- **No mates definitivamente** al personaje.
+- **No cures automáticamente** al personaje.
+- **No apliques pérdida real de objetos ni cambios de inventario.**
+- **Usa explícitamente los campos de la tool:** `tipo`, `severidad`,
+  `resumen`, `nueva_escena`, `ganchos`, `efectos`, `advertencias`.
+
 ## Persistencia
 
 La consecuencia se registra en la bitácora narrativa mediante
@@ -122,3 +142,11 @@ advertencias.
 estados vitales, tipos explícitos y automáticos, severidad, advertencias,
 persistencia en bitácora, tags, validación de errores, plantillas completas,
 selección contextual (positiva y negativa).
+
+`tests/test_tool_discipline.py` (11 tests F5.7b.2): verificación de que el
+prompt contiene reglas de narración tras caída — prohíbe curación automática,
+no promete recuperación por descanso, indica 0 HP = incapacidad, exige usar
+campos de la tool, sugiere opciones seguras, prohíbe matar definitivamente,
+prohíbe pérdida de objetos, formula inventario como comprobación, menciona
+`consecuencia_resolver_caida`, menciona `despertar_malherido`, menciona
+`requiere_curacion_para_actuar`.

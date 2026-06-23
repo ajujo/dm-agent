@@ -73,6 +73,69 @@ def test_prompt_incluye_ambos_ejemplos_prohibidos():
     assert "texto falso" in _PROMPT
 
 
+# --- Parte F5.7b.2: reglas de narración tras consecuencia de caída -------------------------
+
+
+def test_prompt_prohibe_curacion_automatica_tras_caida():
+    """F5.7b.2: el prompt prohíbe curar automáticamente al personaje tras caída."""
+    assert "no cures automáticamente" in _PROMPT
+
+
+def test_prompt_prohibe_prometer_recuperacion_por_descanso():
+    """F5.7b.2: el prompt prohíbe prometer recuperación de HP por descansar sin tools."""
+    assert "no prometas recuperación de hp por descansar" in _PROMPT
+
+
+def test_prompt_indica_cero_hp_significa_no_actuar_normalmente():
+    """F5.7b.2: el prompt indica que 0 HP implica incapacidad para actuar con normalidad."""
+    assert "si `hp_actual` es 0" in _PROMPT
+    assert "no puedes luchar" in _PROMPT
+
+
+def test_prompt_exige_usar_campos_de_tool_tras_caida():
+    """F5.7b.2: el prompt exige usar explícitamente los campos de la tool."""
+    for campo in ["tipo", "severidad", "resumen", "nueva_escena", "ganchos", "efectos", "advertencias"]:
+        assert campo in _PROMPT
+
+
+def test_prompt_sugiere_opciones_seguras_tras_caida():
+    """F5.7b.2: el prompt sugiere opciones seguras tras caída."""
+    assert "puedes sugerir opciones seguras" in _PROMPT
+    for opcion in ["buscar refugio", "pedir ayuda"]:
+        assert opcion in _PROMPT
+
+
+def test_prompt_prohibe_matar_definitivamente_tras_caida():
+    """F5.7b.2: el prompt prohíbe matar definitivamente al personaje tras caída."""
+    assert "no mates definitivamente" in _PROMPT
+
+
+def test_prompt_prohibe_perdida_de_objetos_tras_caida():
+    """F5.7b.2: el prompt prohíbe pérdida real de objetos tras caída."""
+    assert "no apliques pérdida real de objetos" in _PROMPT
+
+
+def test_prompt_formula_inventario_como_comprobacion():
+    """F5.7b.2: el prompt indica formular inventario como comprobación, no como hecho."""
+    assert "comprueba si tienes" in _PROMPT
+    assert "nunca" in _PROMPT and "bebe tu poción" in _PROMPT
+
+
+def test_prompt_menciona_consecuencia_resolver_caida():
+    """F5.7b.2: el prompt menciona la herramienta consecuencia_resolver_caida."""
+    assert "consecuencia_resolver_caida" in _PROMPT
+
+
+def test_prompt_menciona_despertar_malherido():
+    """F5.7b.2: el prompt menciona despertar_malherido como tipo de consecuencia."""
+    assert "despertar_malherido" in _PROMPT
+
+
+def test_prompt_menciona_requiere_curacion_para_actuar():
+    """F5.7b.2: el prompt menciona requiere_curacion_para_actuar."""
+    assert "requiere_curacion_para_actuar" in _PROMPT
+
+
 # --- Parte F.4-5: el detector reconoce tool calls simuladas, no JSON narrativo normal -------
 
 
