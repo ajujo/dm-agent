@@ -22,6 +22,7 @@ class ResultadoHerramienta:
     datos: dict[str, Any] = field(default_factory=dict)
     eventos: list[Evento] = field(default_factory=list)
     errores: list[str] = field(default_factory=list)
+    avisos: list[str] = field(default_factory=list)
 
 
 @runtime_checkable

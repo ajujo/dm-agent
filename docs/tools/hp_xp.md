@@ -44,17 +44,31 @@ simple, compatible con teatro de la mente.
 resistencia/vulnerabilidad/inmunidad ni salvaciones. Cuando el daño baja a 0 HP,
 reinicia contadores de salvación de muerte y elimina la estabilización.
 
-### `hp_xp_aplicar_curacion`
+### `hp_xp_aplicar_curacion` (F5.8.1)
 ```json
 // in
-{"campaña_id":"campana_demo","personaje_id":"pj_tyr","cantidad":5,"motivo":"poción menor"}
+{"campaña_id":"campana_demo","personaje_id":"pj_tyr","cantidad":5,
+ "fuente":"poción menor de curación","motivo":"bebe la poción"}
 // out
-{"ok":true,"personaje_id":"pj_tyr","hp_antes":6,"hp_despues":11,
- "hp_max":20,"estado_vital":"herido"}
+{"ok":true,"personaje_id":"pj_tyr","curacion_solicitada":5,"curacion_aplicada":5,
+ "hp_antes":6,"hp_despues":11,"hp_max":20,"estado_vital_antes":"herido",
+ "estado_vital_despues":"herido","estabilizado":false,
+ "salvaciones_muerte":{"exitos":0,"fallos":0},"fuente":"poción menor de curación",
+ "motivo":"bebe la poción"}
 ```
 `cantidad` entero > 0. `hp_actual` sube hasta un máximo de `hp_max`. Sin curación
-con dados, estabilización ni condiciones. Cuando cura a HP > 0 desde 0 HP,
-reinicia contadores de salvación de muerte y elimina la estabilización.
+con dados, estabilización ni condiciones.
+
+**Recuperación desde 0 HP (F5.8.1):** Cuando el personaje tiene 0 HP, la curación
+lo levanta a `min(cantidad, hp_max)`, limpia `estabilizado` y reinicia salvaciones
+de muerte a 0/0.
+
+**Sin efecto en HP máximo:** Cuando el personaje ya está en `hp_max`, devuelve
+`ok=True` con `curacion_aplicada=0` y aviso `"ya estás en HP máximo"`.
+
+**Campos nuevos (F5.8.1):** `fuente` (origen narrativo de la curación), `motivo`
+(contexto narrativo), `curacion_solicitada`, `curacion_aplicada`,
+`estado_vital_antes`, `estado_vital_despues`, `estabilizado`, `salvaciones_muerte`.
 
 ### `hp_xp_otorgar_xp`
 ```json

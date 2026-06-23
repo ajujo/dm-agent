@@ -91,7 +91,7 @@ Si un personaje está a 0 HP pero vivo (estable, caído o moribundo), no lo trat
 - Si la consecuencia es `despertar_malherido`, el personaje puede estar consciente débilmente, pero sigue incapacitado o muy limitado.
 - **No prometas recuperación de HP por descansar** si no hay herramienta o regla de descanso o curación disponible.
 
-**PROHIBIDO: descansar para recuperar salud.** No ofrezcas "descansar para recuperar salud", "descansar y recuperar HP", "recuperar algo de salud descansando", "hacer un descanso largo/corto para curarte" ni formulaciones equivalentes cuando el personaje está a 0 HP, salvo que exista una herramienta o regla explícita de curación o descanso y vayas a usarla. El descanso puede mencionarse solo como refugio o espera narrativa, no como recuperación mecánica de salud.
+**PROHIBIDO: descansar para recuperar salud.** No ofrezcas "descansar para recuperar salud", "descansar y recuperar HP", "recuperar algo de salud descansando", "hacer un descanso largo/corto para curarte" ni formulaciones equivalentes cuando el personaje está a 0 HP. La curación debe aplicarse mediante `hp_xp_aplicar_curacion` con una fuente declarada. El descanso puede mencionarse solo como refugio o espera narrativa, no como recuperación mecánica de salud.
 
 **Opciones seguras correctas:** puedes ofrecer "arrastrarte hacia una zona más segura", "buscar refugio", "esperar asumiendo el riesgo", "comprobar si hay recursos de curación", "pedir ayuda" o "evaluar el entorno", pero sin prometer recuperación de HP.
 
@@ -101,6 +101,28 @@ Si un personaje está a 0 HP pero vivo (estable, caído o moribundo), no lo trat
 - **No cures automáticamente** al personaje.
 - **No apliques pérdida real de objetos ni cambios de inventario.**
 - Usa explícitamente los campos de la tool: `tipo`, `severidad`, `resumen`, `nueva_escena`, `ganchos`, `efectos`, `advertencias`.
+
+## Curación básica (F5.8.1)
+
+Si un personaje está a 0 HP y recibe curación mediante herramienta válida, puede volver a tener HP positivos y actuar con normalidad.
+
+- **No inventes curación.** Usa `hp_xp_aplicar_curacion` cuando el usuario declare una fuente plausible o pida aplicar curación.
+- **Si no hay fuente clara,** pide comprobar recursos o solicita una fuente de curación al usuario.
+- La herramienta recibe `cantidad` (puntos de curación), `fuente` (p. ej. "poción de curación", "magia") y `motivo` (contexto narrativo).
+- La curación no supera `hp_max`.
+- Desde 0 HP: la curación limpia `estabilizado`, resetea salvaciones de muerte a 0/0 y devuelve al personaje a estado activo.
+
+**Correcto:**
+
+- "Comprueba si tienes una poción."
+- "Si usas una fuente de curación, aplicaré la herramienta."
+- "Aplico 4 HP de curación por la poción declarada."
+
+**Incorrecto:**
+
+- "Te recuperas solo por descansar."
+- "Bebes una poción" si no se ha comprobado o declarado.
+- "Recuperas todos los HP" sin fuente o regla.
 
 ## Campaña y personaje por defecto
 

@@ -191,7 +191,8 @@ class _ToolAplicarCuracion(_ToolHpXpBase):
     nombre = "hp_xp.aplicar_curacion"
     descripcion = (
         "Cura a un personaje: sube hp_actual (máximo hp_max), guarda y registra evento. "
-        "No aplica curación con dados, estabilización ni condiciones."
+        "Desde 0 HP: limpia estabilización y resetea salvaciones de muerte. "
+        "No consume inventario (fuente es narrativa/declarativa)."
     )
     modifica = ["ficha", "eventos"]
     schema: dict[str, Any] = {
@@ -200,7 +201,14 @@ class _ToolAplicarCuracion(_ToolHpXpBase):
             "campaña_id": {"type": "string"},
             "personaje_id": {"type": "string"},
             "cantidad": {"type": "integer", "description": "Puntos de curación (> 0)."},
-            "motivo": {"type": "string"},
+            "fuente": {
+                "type": "string",
+                "description": "Fuente de curación (p. ej. 'poción de curación', 'magia').",
+            },
+            "motivo": {
+                "type": "string",
+                "description": "Motivo narrativo de la curación.",
+            },
         },
         "required": ["campaña_id", "personaje_id", "cantidad"],
         "additionalProperties": False,
@@ -217,10 +225,42 @@ class _ToolAplicarCuracion(_ToolHpXpBase):
 
         hp_antes = ficha.hp_actual
         hp_despues = min(ficha.hp_max, hp_antes + cantidad)
+        curacion_aplicada = hp_despues - hp_antes
         campaña_id = args["campaña_id"]
-        motivo = args.get("motivo")
+        motivo = args.get("motivo", "")
+        fuente = args.get("fuente", "")
 
-        # Clear stabilization and death saves when healing to HP > 0
+        # Estado vital antes
+        exitos_antes = getattr(ficha, "salvaciones_muerte_exitos", 0)
+        fallos_antes = getattr(ficha, "salvaciones_muerte_fallos", 0)
+        estabilizado_antes = getattr(ficha, "estabilizado", False)
+        ev_antes = estado_vital(hp_antes, ficha.hp_max, exitos_antes, fallos_antes, estabilizado_antes)
+
+        # Personaje ya a máximo: aviso suave
+        if hp_antes >= ficha.hp_max:
+            return ResultadoHerramienta(
+                ok=True,
+                datos={
+                    "personaje_id": ficha.id,
+                    "hp_antes": hp_antes,
+                    "hp_despues": hp_antes,
+                    "hp_max": ficha.hp_max,
+                    "curacion_solicitada": cantidad,
+                    "curacion_aplicada": 0,
+                    "estado_vital_antes": ev_antes,
+                    "estado_vital_despues": ev_antes,
+                    "estabilizado": estabilizado_antes,
+                    "salvaciones_muerte": {
+                        "exitos": exitos_antes,
+                        "fallos": fallos_antes,
+                    },
+                    "fuente": fuente,
+                    "motivo": motivo,
+                },
+                avisos=[f"{ficha.id} ya está a HP máximo ({ficha.hp_max}), no se aplica curación."],
+            )
+
+        # Clear stabilization and death saves when healing from 0 HP (F5.8.1)
         if hp_antes == 0 and hp_despues > 0:
             dump = ficha.model_dump()
             dump["hp_actual"] = hp_despues
@@ -229,8 +269,19 @@ class _ToolAplicarCuracion(_ToolHpXpBase):
             dump["estabilizado"] = False
             actualizada = Ficha.model_validate(dump)
         else:
-            actualizada = self._guardar_con_hp(campaña_id, ficha, hp_despues)
+            dump = ficha.model_dump()
+            dump["hp_actual"] = hp_despues
+            actualizada = Ficha.model_validate(dump)
+
         self.gestor.guardar_ficha(campaña_id, actualizada)
+
+        # Estado vital después
+        exitos_despues = getattr(actualizada, "salvaciones_muerte_exitos", 0)
+        fallos_despues = getattr(actualizada, "salvaciones_muerte_fallos", 0)
+        estabilizado_despues = getattr(actualizada, "estabilizado", False)
+        ev_despues = estado_vital(
+            hp_despues, actualizada.hp_max, exitos_despues, fallos_despues, estabilizado_despues
+        )
 
         self.eventos.registrar(
             campaña_id,
@@ -242,22 +293,34 @@ class _ToolAplicarCuracion(_ToolHpXpBase):
                 motivo=motivo,
                 datos={
                     "cantidad": cantidad,
+                    "curacion_aplicada": curacion_aplicada,
                     "hp_antes": hp_antes,
                     "hp_despues": hp_despues,
+                    "fuente": fuente,
                     "motivo": motivo,
                 },
             ),
         )
-        return ResultadoHerramienta(
-            ok=True,
-            datos={
-                "personaje_id": ficha.id,
-                "hp_antes": hp_antes,
-                "hp_despues": hp_despues,
-                "hp_max": actualizada.hp_max,
-                "estado_vital": estado_vital(hp_despues, actualizada.hp_max),
+
+        data: dict[str, Any] = {
+            "personaje_id": ficha.id,
+            "hp_antes": hp_antes,
+            "hp_despues": hp_despues,
+            "hp_max": actualizada.hp_max,
+            "curacion_solicitada": cantidad,
+            "curacion_aplicada": curacion_aplicada,
+            "estado_vital_antes": ev_antes,
+            "estado_vital_despues": ev_despues,
+            "estabilizado": estabilizado_despues,
+            "salvaciones_muerte": {
+                "exitos": exitos_despues,
+                "fallos": fallos_despues,
             },
-        )
+            "fuente": fuente,
+            "motivo": motivo,
+        }
+
+        return ResultadoHerramienta(ok=True, datos=data)
 
 
 class _ToolOtorgarXp(_ToolHpXpBase):

@@ -12,7 +12,14 @@ CAMP = "campana_demo"
 PJ = "pj_tyr"
 
 
-def _ficha_dict(hp_actual=20, hp_max=20, xp=100):
+def _ficha_dict(
+    hp_actual=20,
+    hp_max=20,
+    xp=100,
+    salvaciones_muerte_exitos=0,
+    salvaciones_muerte_fallos=0,
+    estabilizado=False,
+):
     return {
         "id": PJ,
         "nombre": "Tyr",
@@ -33,6 +40,9 @@ def _ficha_dict(hp_actual=20, hp_max=20, xp=100):
         "ca": 16,
         "bonificador_competencia": 2,
         "xp": xp,
+        "salvaciones_muerte_exitos": salvaciones_muerte_exitos,
+        "salvaciones_muerte_fallos": salvaciones_muerte_fallos,
+        "estabilizado": estabilizado,
     }
 
 
@@ -112,6 +122,8 @@ def test_aplicar_curacion_sube_hp(entorno):
     assert res.ok
     assert res.datos["hp_antes"] == 6
     assert res.datos["hp_despues"] == 11
+    assert res.datos["curacion_solicitada"] == 5
+    assert res.datos["curacion_aplicada"] == 5
 
 
 def test_aplicar_curacion_no_supera_hp_max(entorno):
@@ -120,7 +132,8 @@ def test_aplicar_curacion_no_supera_hp_max(entorno):
     res = reg.dispatch("hp_xp.aplicar_curacion", ctx=None, campaña_id=CAMP, personaje_id=PJ, cantidad=999)
     assert res.ok
     assert res.datos["hp_despues"] == 20
-    assert res.datos["estado_vital"] == "sano"
+    assert res.datos["estado_vital_despues"] == "sano"
+    assert res.datos["curacion_aplicada"] == 2
 
 
 def test_aplicar_curacion_rechaza_cantidad_no_positiva(entorno):
@@ -128,6 +141,164 @@ def test_aplicar_curacion_rechaza_cantidad_no_positiva(entorno):
     _crear_ficha(reg)
     res = reg.dispatch("hp_xp.aplicar_curacion", ctx=None, campaña_id=CAMP, personaje_id=PJ, cantidad=0)
     assert res.ok is False
+
+
+# --- F5.8.1: curación desde 0 HP ------------------------------------------------
+
+
+def test_curar_desde_cero_hp_limpiado_estabilizado(entorno):
+    """F5.8.1: curar desde 0 HP limpia estabilizado."""
+    reg, _ = entorno
+    _crear_ficha(reg, hp_actual=0, hp_max=12, estabilizado=True)
+    res = reg.dispatch(
+        "hp_xp.aplicar_curacion",
+        ctx=None,
+        campaña_id=CAMP,
+        personaje_id=PJ,
+        cantidad=4,
+        fuente="poción de curación",
+        motivo="Tyr recibe curación tras quedar estable a 0 HP",
+    )
+    assert res.ok
+    assert res.datos["hp_antes"] == 0
+    assert res.datos["hp_despues"] == 4
+    assert res.datos["hp_max"] == 12
+    assert res.datos["curacion_solicitada"] == 4
+    assert res.datos["curacion_aplicada"] == 4
+    assert res.datos["estabilizado"] is False
+    assert res.datos["salvaciones_muerte"]["exitos"] == 0
+    assert res.datos["salvaciones_muerte"]["fallos"] == 0
+    assert res.datos["estado_vital_antes"] == "estable"
+    assert res.datos["estado_vital_despues"] == "herido"
+
+
+def test_curar_desde_cero_hp_resetea_salvaciones(entorno):
+    """F5.8.1: curar desde 0 HP resetea salvaciones de muerte a 0/0."""
+    reg, _ = entorno
+    _crear_ficha(
+        reg,
+        hp_actual=0,
+        hp_max=12,
+        salvaciones_muerte_exitos=2,
+        salvaciones_muerte_fallos=1,
+        estabilizado=False,
+    )
+    res = reg.dispatch(
+        "hp_xp.aplicar_curacion",
+        ctx=None,
+        campaña_id=CAMP,
+        personaje_id=PJ,
+        cantidad=3,
+        fuente="magia curativa",
+    )
+    assert res.ok
+    assert res.datos["salvaciones_muerte"]["exitos"] == 0
+    assert res.datos["salvaciones_muerte"]["fallos"] == 0
+
+
+def test_curar_desde_cero_hp_cambia_estado_vital(entorno):
+    """F5.8.1: curar desde 0 HP hace que estado_vital deje de ser estable/caído/moribundo."""
+    reg, _ = entorno
+    _crear_ficha(reg, hp_actual=0, hp_max=12, estabilizado=True)
+    res = reg.dispatch(
+        "hp_xp.aplicar_curacion",
+        ctx=None,
+        campaña_id=CAMP,
+        personaje_id=PJ,
+        cantidad=4,
+    )
+    assert res.ok
+    assert res.datos["estado_vital_despues"] not in ("estable", "caido", "moribundo")
+    assert res.datos["estado_vital_despues"] in ("sano", "herido", "critico")
+
+
+def test_curar_no_supera_hp_max_desde_cero(entorno):
+    """F5.8.1: curar con cantidad superior a HP máximo no supera hp_max."""
+    reg, _ = entorno
+    _crear_ficha(reg, hp_actual=0, hp_max=12, estabilizado=True)
+    res = reg.dispatch(
+        "hp_xp.aplicar_curacion",
+        ctx=None,
+        campaña_id=CAMP,
+        personaje_id=PJ,
+        cantidad=999,
+    )
+    assert res.ok
+    assert res.datos["hp_despues"] == 12
+    assert res.datos["curacion_aplicada"] == 12
+
+
+def test_curar_personaje_herido_suma_hasta_maximo(entorno):
+    """F5.8.1: curar a personaje ya herido suma hasta máximo."""
+    reg, _ = entorno
+    _crear_ficha(reg, hp_actual=6, hp_max=12)
+    res = reg.dispatch(
+        "hp_xp.aplicar_curacion",
+        ctx=None,
+        campaña_id=CAMP,
+        personaje_id=PJ,
+        cantidad=10,
+    )
+    assert res.ok
+    assert res.datos["hp_despues"] == 12
+    assert res.datos["curacion_aplicada"] == 6
+
+
+def test_curar_personaje_a_maximo_no_rompe(entorno):
+    """F5.8.1: curar a personaje con HP máximo no rompe nada."""
+    reg, _ = entorno
+    _crear_ficha(reg, hp_actual=12, hp_max=12)
+    res = reg.dispatch(
+        "hp_xp.aplicar_curacion",
+        ctx=None,
+        campaña_id=CAMP,
+        personaje_id=PJ,
+        cantidad=5,
+    )
+    assert res.ok
+    assert res.datos["hp_despues"] == 12
+    assert res.datos["curacion_aplicada"] == 0
+    assert len(res.avisos) > 0
+
+
+def test_curacion_registra_evento(entorno):
+    """F5.8.1: se registra evento auditable de curación."""
+    reg, eventos = entorno
+    _crear_ficha(reg, hp_actual=0, hp_max=12, estabilizado=True)
+    reg.dispatch(
+        "hp_xp.aplicar_curacion",
+        ctx=None,
+        campaña_id=CAMP,
+        personaje_id=PJ,
+        cantidad=4,
+        fuente="poción de curación",
+        motivo="Tyr recibe curación",
+    )
+    registrados = eventos.listar(CAMP)
+    assert any(e.tipo == "curacion_aplicada" for e in registrados)
+    evento = [e for e in registrados if e.tipo == "curacion_aplicada"][0]
+    assert evento.tool == "hp_xp.aplicar_curacion"
+    assert evento.datos["hp_antes"] == 0
+    assert evento.datos["hp_despues"] == 4
+    assert evento.datos["fuente"] == "poción de curación"
+
+
+def test_curacion_incluye_fuente_y_motivo(entorno):
+    """F5.8.1: la tool acepta fuente y motivo y los incluye en el resultado."""
+    reg, _ = entorno
+    _crear_ficha(reg, hp_actual=6, hp_max=12)
+    res = reg.dispatch(
+        "hp_xp.aplicar_curacion",
+        ctx=None,
+        campaña_id=CAMP,
+        personaje_id=PJ,
+        cantidad=4,
+        fuente="poción de curación",
+        motivo="Tyr bebe una poción tras la pelea",
+    )
+    assert res.ok
+    assert res.datos["fuente"] == "poción de curación"
+    assert res.datos["motivo"] == "Tyr bebe una poción tras la pelea"
 
 
 # --- xp -----------------------------------------------------------------------
@@ -665,3 +836,60 @@ def test_tirar_salvacion_rechaza_estabilizado(entorno):
     )
     assert res.ok is False
     assert "ya está estabilizado" in res.errores[0]
+
+
+# --- F5.8.1: selección contextual de curación ---------------------------------
+
+
+def test_seleccion_expone_curacion_uso_pocion():
+    """F5.8.1: selección contextual expone curación para 'uso una poción de curación'."""
+    from dm_agent.nucleo.seleccion_tools import seleccionar_tools_para_turno
+
+    seleccion = seleccionar_tools_para_turno("uso una poción de curación")
+    assert seleccion is not None
+    assert "hp_xp_aplicar_curacion" in seleccion
+
+
+def test_seleccion_expone_curacion_quiero_curar():
+    """F5.8.1: selección contextual expone curación para 'quiero curar a Tyr'."""
+    from dm_agent.nucleo.seleccion_tools import seleccionar_tools_para_turno
+
+    seleccion = seleccionar_tools_para_turno("quiero curar a Tyr")
+    assert seleccion is not None
+    assert "hp_xp_aplicar_curacion" in seleccion
+
+
+def test_seleccion_expone_curacion_recuperar_hp():
+    """F5.8.1: selección contextual expone curación para 'recuperar HP'."""
+    from dm_agent.nucleo.seleccion_tools import seleccionar_tools_para_turno
+
+    seleccion = seleccionar_tools_para_turno("cómo recupero HP")
+    assert seleccion is not None
+    assert "hp_xp_aplicar_curacion" in seleccion
+
+
+def test_seleccion_expone_curacion_quiero_levantarme():
+    """F5.8.1: selección contextual expone curación para 'quiero levantarme'."""
+    from dm_agent.nucleo.seleccion_tools import seleccionar_tools_para_turno
+
+    seleccion = seleccionar_tools_para_turno("quiero levantarme")
+    assert seleccion is not None
+    assert "hp_xp_aplicar_curacion" in seleccion
+
+
+def test_seleccion_no_expone_curacion_para_ataque():
+    """F5.8.1: selección contextual no expone curación para ataque típico."""
+    from dm_agent.nucleo.seleccion_tools import seleccionar_tools_para_turno
+
+    seleccion = seleccionar_tools_para_turno("Tyr ataca a la rata con su espada")
+    assert seleccion is not None
+    assert "hp_xp_aplicar_curacion" not in seleccion
+
+
+def test_seleccion_no_expone_curacion_para_ficha():
+    """F5.8.1: selección contextual no expone curación para consulta de ficha."""
+    from dm_agent.nucleo.seleccion_tools import seleccionar_tools_para_turno
+
+    seleccion = seleccionar_tools_para_turno("muéstrame la ficha de Tyr")
+    assert seleccion is not None
+    assert "hp_xp_aplicar_curacion" not in seleccion

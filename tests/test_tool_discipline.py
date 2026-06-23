@@ -191,6 +191,39 @@ def test_prompt_mantiene_consecuencia_resolver_caida():
     assert "consecuencia_resolver_caida" in _PROMPT
 
 
+# --- Parte F5.8.1: curación básica en el prompt -------------------------------------------
+
+
+def test_prompt_menciona_hp_xp_aplicar_curacion():
+    """F5.8.1: el prompt menciona la herramienta hp_xp_aplicar_curacion."""
+    assert "hp_xp_aplicar_curacion" in _PROMPT
+
+
+def test_prompt_prohibe_inventar_curacion():
+    """F5.8.1: el prompt prohíbe inventar curación."""
+    assert "no inventes curación" in _PROMPT or "no inventes curacion" in _PROMPT
+
+
+def test_prompt_indica_curacion_no_supera_hp_max():
+    """F5.8.1: el prompt indica que la curación no supera hp_max."""
+    assert "no supera" in _PROMPT and "hp_max" in _PROMPT
+
+
+def test_prompt_indica_curacion_limpiado_estabilizado():
+    """F5.8.1: el prompt indica que la curación desde 0 HP limpia estabilizado."""
+    assert "limpia" in _PROMPT and "estabilizado" in _PROMPT
+
+
+def test_prompt_ejemplo_correcto_comprueba_pocion():
+    """F5.8.1: el prompt contiene ejemplo correcto de comprobar poción."""
+    assert "comprueba si tienes una poción" in _PROMPT
+
+
+def test_prompt_ejemplo_incorrecto_recuperas_solo():
+    """F5.8.1: el prompt contiene ejemplo incorrecto de recuperación automática."""
+    assert "te recuperas solo por descansar" in _PROMPT
+
+
 # --- Parte F.4-5: el detector reconoce tool calls simuladas, no JSON narrativo normal -------
 
 
