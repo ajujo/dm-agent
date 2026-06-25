@@ -224,6 +224,46 @@ def test_prompt_ejemplo_incorrecto_recuperas_solo():
     assert "te recuperas solo por descansar" in _PROMPT
 
 
+# --- Parte F5.8.1b: política de curación declarativa vs inventario -----------
+
+
+def test_prompt_contiene_politica_curacion_declarativa():
+    """F5.8.1b: el prompt contiene la política de curación declarativa vs inventario."""
+    assert "curación directa" in _PROMPT or "curacion directa" in _PROMPT
+    assert "declarativa" in _PROMPT
+
+
+def test_prompt_indica_fuente_cantidad_usar_hp_xp_aplicar_curacion():
+    """F5.8.1b: el prompt indica que fuente + cantidad concreta deben usar hp_xp_aplicar_curacion."""
+    assert "cantidad concreta" in _PROMPT or ("cantidad" in _PROMPT and "fuente" in _PROMPT)
+    assert "hp_xp_aplicar_curacion" in _PROMPT
+
+
+def test_prompt_prohibe_bloquear_curacion_por_inventario_vacio():
+    """F5.8.1b: el prompt prohíbe bloquear curación declarada por inventario vacío."""
+    assert "bloquees por inventario vacío" in _PROMPT or (
+        "bloquear" in _PROMPT and "inventario vacío" in _PROMPT
+    )
+
+
+def test_prompt_indica_inventario_solo_si_usuario_lo_pide():
+    """F5.8.1b: el prompt indica que inventario solo se consulta si el usuario lo pide explícitamente."""
+    assert "solo consulta inventario" in _PROMPT or "consulta inventario" in _PROMPT
+    assert "explícitamente" in _PROMPT or "explicitamente" in _PROMPT
+
+
+def test_prompt_documenta_consumo_real_pendiente():
+    """F5.8.1b: el prompt documenta que consumo real de inventario queda pendiente."""
+    assert "consumo real" in _PROMPT
+    assert "pendiente" in _PROMPT
+
+
+def test_prompt_mantiene_prohibicion_descanso_como_recuperacion_f581b():
+    """F5.8.1b: el prompt mantiene la prohibición de descanso como recuperación de salud."""
+    assert "descansar para recuperar salud" in _PROMPT
+    assert "prohibido" in _PROMPT
+
+
 # --- Parte F.4-5: el detector reconoce tool calls simuladas, no JSON narrativo normal -------
 
 

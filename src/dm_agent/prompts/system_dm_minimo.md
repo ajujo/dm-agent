@@ -124,6 +124,33 @@ Si un personaje está a 0 HP y recibe curación mediante herramienta válida, pu
 - "Bebes una poción" si no se ha comprobado o declarado.
 - "Recuperas todos los HP" sin fuente o regla.
 
+### Política de curación declarativa vs inventario (F5.8.1b)
+
+Mientras no exista un sistema de consumibles curativos reales, `hp_xp_aplicar_curacion` representa **curación directa/declarativa**. No consume inventario.
+
+**Si el usuario declara una fuente y una cantidad concreta de curación**, usa `hp_xp_aplicar_curacion` directamente:
+
+- "Uso una poción de curación sobre Tyr y recupera 4 HP." → `hp_xp_aplicar_curacion` con cantidad=4, fuente="poción de curación".
+- "Curo a Tyr 4 HP con magia curativa." → `hp_xp_aplicar_curacion` con cantidad=4, fuente="magia curativa".
+- "Aplico 6 HP de curación a Tyr." → `hp_xp_aplicar_curacion` con cantidad=6.
+
+**No consultes ni bloquees por inventario vacío** cuando el usuario declara curación directamente. El usuario está autorizando una curación manual/narrativa para esta fase.
+
+**Solo consulta inventario** cuando el usuario pide explícitamente comprobar inventario o usar/consumir un recurso inventariado:
+
+- "¿Tengo alguna poción?" → consultar inventario.
+- "Mira si Tyr tiene pociones." → consultar inventario.
+- "Uso una poción de mi inventario." → consultar inventario (pero explica que el consumo real queda pendiente).
+
+**Incorrecto:**
+
+- Consultar inventario primero y rechazar la curación porque no hay poción listada.
+- Bloquear la curación declarativa por inventario vacío.
+
+El consumo real de pociones e inventario curativo queda pendiente de una fase futura.
+
+**PROHIBIDO: descansar para recuperar salud.** No ofrezcas "descansar para recuperar salud", "descansar y recuperar HP", "recuperar algo de salud descansando", "hacer un descanso largo/corto para curarte" ni formulaciones equivalentes. La curación debe aplicarse mediante `hp_xp_aplicar_curacion` con una fuente declarada. El descanso puede mencionarse solo como refugio o espera narrativa, no como recuperación mecánica de salud.
+
 ## Campaña y personaje por defecto
 
 Usa la **campaña activa** configurada por defecto salvo que el usuario indique otra explícitamente. **No inventes** `campaña_id`/`personaje_id`. Si necesitas un `personaje_id` y no lo conoces, pregúntalo o búscalo/lístalo con una tool disponible (por ejemplo `ficha_listar`) en vez de inventar un nombre o id.

@@ -893,3 +893,155 @@ def test_seleccion_no_expone_curacion_para_ficha():
     seleccion = seleccionar_tools_para_turno("muéstrame la ficha de Tyr")
     assert seleccion is not None
     assert "hp_xp_aplicar_curacion" not in seleccion
+
+
+# --- F5.8.1b: selección contextual curación declarativa vs inventario ---------
+
+
+def test_f581b_seleccion_expone_curacion_uso_pocion_recupera_4_hp():
+    """F5.8.1b: 'Uso una poción de curación sobre Tyr y recupera 4 HP' expone curación."""
+    from dm_agent.nucleo.seleccion_tools import seleccionar_tools_para_turno
+
+    seleccion = seleccionar_tools_para_turno(
+        "Uso una poción de curación sobre Tyr y recupera 4 HP."
+    )
+    assert seleccion is not None
+    assert "hp_xp_aplicar_curacion" in seleccion
+
+
+def test_f581b_seleccion_expone_curacion_curo_con_magia():
+    """F5.8.1b: 'Curo a Tyr 4 HP con magia curativa' expone curación."""
+    from dm_agent.nucleo.seleccion_tools import seleccionar_tools_para_turno
+
+    seleccion = seleccionar_tools_para_turno("Curo a Tyr 4 HP con magia curativa.")
+    assert seleccion is not None
+    assert "hp_xp_aplicar_curacion" in seleccion
+
+
+def test_f581b_seleccion_no_expone_inventario_para_curacion_declarativa():
+    """F5.8.1b: 'Uso una poción de curación...' NO expone inventario (curación declarativa)."""
+    from dm_agent.nucleo.seleccion_tools import seleccionar_tools_para_turno
+
+    seleccion = seleccionar_tools_para_turno(
+        "Uso una poción de curación sobre Tyr y recupera 4 HP."
+    )
+    assert seleccion is not None
+    assert "hp_xp_aplicar_curacion" in seleccion
+    # No debe exponer inventario para curación declarativa
+    assert "inventario_listar" not in seleccion
+
+
+def test_f581b_seleccion_expone_inventario_consulta_pocion():
+    """F5.8.1b: '¿Tengo alguna poción en el inventario?' expone inventario."""
+    from dm_agent.nucleo.seleccion_tools import seleccionar_tools_para_turno
+
+    seleccion = seleccionar_tools_para_turno("¿Tengo alguna poción en el inventario?")
+    assert seleccion is not None
+    assert "inventario_listar" in seleccion
+
+
+def test_f581b_seleccion_expone_inventario_comprueba_inventario():
+    """F5.8.1b: 'Comprueba mi inventario' expone inventario."""
+    from dm_agent.nucleo.seleccion_tools import seleccionar_tools_para_turno
+
+    seleccion = seleccionar_tools_para_turno("Comprueba mi inventario.")
+    assert seleccion is not None
+    assert "inventario_listar" in seleccion
+
+
+def test_f581b_seleccion_no_rompe_ataque_tipico():
+    """F5.8.1b: 'Tyr ataca a la rata con su espada' sigue funcionando."""
+    from dm_agent.nucleo.seleccion_tools import seleccionar_tools_para_turno
+
+    seleccion = seleccionar_tools_para_turno("Tyr ataca a la rata con su espada.")
+    assert seleccion is not None
+    assert "combate_atacar_enemigo" in seleccion
+
+
+def test_f581b_seleccion_no_rompe_consecuencia_resolver_caida():
+    """F5.8.1b: 'resuelve la derrota' sigue exponiendo consecuencia_resolver_caida."""
+    from dm_agent.nucleo.seleccion_tools import seleccionar_tools_para_turno
+
+    seleccion = seleccionar_tools_para_turno("resuelve la derrota")
+    assert seleccion is not None
+    assert "consecuencia_resolver_caida" in seleccion
+
+
+# --- F5.8.1b: regresión de mecánicas de curación -----------------------------
+
+
+def test_f581b_curar_desde_cero_hp_sigue_funcionando(entorno):
+    """F5.8.1b: hp_xp_aplicar_curacion sigue curando desde 0 HP a Tyr estable."""
+    reg, _ = entorno
+    _crear_ficha(reg, hp_actual=0, hp_max=12, estabilizado=True)
+    res = reg.dispatch(
+        "hp_xp.aplicar_curacion",
+        ctx=None,
+        campaña_id=CAMP,
+        personaje_id=PJ,
+        cantidad=4,
+        fuente="poción de curación",
+        motivo="Tyr recibe curación tras quedar estable a 0 HP",
+    )
+    assert res.ok
+    assert res.datos["hp_antes"] == 0
+    assert res.datos["hp_despues"] == 4
+    assert res.datos["curacion_aplicada"] == 4
+
+
+def test_f581b_curar_desde_cero_hp_sigue_limpiando_estabilizado(entorno):
+    """F5.8.1b: curar desde 0 HP sigue limpiando estabilizado."""
+    reg, _ = entorno
+    _crear_ficha(reg, hp_actual=0, hp_max=12, estabilizado=True)
+    res = reg.dispatch(
+        "hp_xp.aplicar_curacion",
+        ctx=None,
+        campaña_id=CAMP,
+        personaje_id=PJ,
+        cantidad=4,
+    )
+    assert res.ok
+    assert res.datos["estabilizado"] is False
+
+
+def test_f581b_curar_desde_cero_hp_sigue_reseteando_salvaciones(entorno):
+    """F5.8.1b: curar desde 0 HP sigue reseteando salvaciones de muerte a 0/0."""
+    reg, _ = entorno
+    _crear_ficha(
+        reg,
+        hp_actual=0,
+        hp_max=12,
+        salvaciones_muerte_exitos=2,
+        salvaciones_muerte_fallos=1,
+        estabilizado=False,
+    )
+    res = reg.dispatch(
+        "hp_xp.aplicar_curacion",
+        ctx=None,
+        campaña_id=CAMP,
+        personaje_id=PJ,
+        cantidad=3,
+    )
+    assert res.ok
+    assert res.datos["salvaciones_muerte"]["exitos"] == 0
+    assert res.datos["salvaciones_muerte"]["fallos"] == 0
+
+
+def test_f581b_estado_tras_curacion_muestra_hp_positivo(entorno):
+    """F5.8.1b: /estado tras curación muestra HP positivo y no estado estable."""
+    reg, _ = entorno
+    _crear_ficha(reg, hp_actual=0, hp_max=12, estabilizado=True)
+    reg.dispatch(
+        "hp_xp.aplicar_curacion",
+        ctx=None,
+        campaña_id=CAMP,
+        personaje_id=PJ,
+        cantidad=4,
+    )
+    res = reg.dispatch(
+        "hp_xp.consultar_estado_vital", ctx=None, campaña_id=CAMP, personaje_id=PJ
+    )
+    assert res.ok
+    assert res.datos["hp_actual"] == 4
+    assert res.datos["estado_vital"] not in ("estable", "caido", "moribundo")
+    assert res.datos["puede_actuar_normalmente"] is True

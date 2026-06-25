@@ -309,7 +309,8 @@ _PATRON_ACCION_FICHA_EXPLICITA = re.compile(
 
 _PATRON_ACCION_INVENTARIO_EXPLICITA = re.compile(
     r"\b(?:añade|añadir|quita|quitar|equipa|equipar|desequipa|desequipar"
-    r"|inventario|objeto|botín|lootea|looteo|item|recoge|recoger|saca|meter)\b"
+    r"|inventario|objeto|botín|lootea|looteo|item|recoge|recoger|saca|meter"
+    r"|mochila|bolsa|comprueba|busca|tengo|tenemos|consumir|gasto|gasta)\b"
 )
 
 
@@ -409,6 +410,11 @@ def seleccionar_tools_para_turno(
     if coincide_inventario:
         if coincide_ataque and not accion_inventario_explicita:
             pass  # ataque activo, sin petición explícita de inventario → se omite
+        elif coincide_curacion and not accion_inventario_explicita:
+            # F5.8.1b: curación declarativa ("uso una poción... recupera 4 HP")
+            # no debe exponer inventario; el usuario está autorizando curación
+            # narrativa, no consultando recursos inventariados.
+            pass
         else:
             seleccion |= TOOLS_INVENTARIO
     if coincide_memoria:

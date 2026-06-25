@@ -70,6 +70,17 @@ de muerte a 0/0.
 (contexto narrativo), `curacion_solicitada`, `curacion_aplicada`,
 `estado_vital_antes`, `estado_vital_despues`, `estabilizado`, `salvaciones_muerte`.
 
+**Política de curación declarativa (F5.8.1b):** Mientras no exista un sistema de
+consumibles curativos reales, `hp_xp_aplicar_curacion` representa curación
+directa/declarativa. No consume inventario. Si el usuario declara una fuente y
+una cantidad concreta de curación, la herramienta se invoca directamente sin
+consultar inventario. El inventario solo se consulta cuando el usuario pide
+explícitamente comprobar inventario o usar/consumir un recurso inventariado.
+El consumo real de pociones e inventario curativo queda pendiente de una fase
+futura. La selección contextual expone `hp_xp_aplicar_curacion` para frases
+declarativas de curación y no expone inventario a menos que haya una acción
+explícita de inventario ("comprueba mi inventario", "¿tengo alguna poción?").
+
 ### `hp_xp_otorgar_xp`
 ```json
 // in
