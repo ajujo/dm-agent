@@ -555,6 +555,142 @@ class _ToolTirarSalvacionMuerte(_ToolHpXpBase):
         return ResultadoHerramienta(ok=True, datos=data)
 
 
+class _ToolAplicarDescanso(_ToolHpXpBase):
+    nombre = "hp_xp.aplicar_descanso"
+    descripcion = (
+        "Registra un descanso para un personaje. "
+        "Descanso corto: no recupera HP (dados de golpe pendientes). "
+        "Descanso largo: recupera HP al máximo, limpia estabilización y resetea salvaciones de muerte."
+    )
+    modifica = ["ficha", "eventos"]
+    schema: dict[str, Any] = {
+        "type": "object",
+        "properties": {
+            "campaña_id": {"type": "string"},
+            "personaje_id": {"type": "string"},
+            "tipo": {
+                "type": "string",
+                "enum": ["corto", "largo"],
+                "description": "Tipo de descanso: 'corto' o 'largo'.",
+            },
+            "lugar_seguro": {
+                "type": "boolean",
+                "description": "True si hay refugio seguro. False por defecto.",
+            },
+            "motivo": {
+                "type": "string",
+                "description": "Motivo narrativo del descanso.",
+            },
+        },
+        "required": ["campaña_id", "personaje_id", "tipo"],
+        "additionalProperties": False,
+    }
+
+    def ejecutar(self, ctx: Any, **args: Any) -> ResultadoHerramienta:
+        tipo = args.get("tipo")
+        if tipo not in ("corto", "largo"):
+            return ResultadoHerramienta(
+                ok=False, errores=["'tipo' debe ser 'corto' o 'largo'"]
+            )
+        ficha, err = self._cargar(args.get("campaña_id"), args.get("personaje_id"))
+        if err:
+            return err
+        assert ficha is not None
+
+        lugar_seguro = bool(args.get("lugar_seguro", False))
+        motivo = args.get("motivo", "")
+        campaña_id = args["campaña_id"]
+
+        hp_antes = ficha.hp_actual
+        exitos_antes = getattr(ficha, "salvaciones_muerte_exitos", 0)
+        fallos_antes = getattr(ficha, "salvaciones_muerte_fallos", 0)
+        estabilizado_antes = getattr(ficha, "estabilizado", False)
+        ev_antes = estado_vital(hp_antes, ficha.hp_max, exitos_antes, fallos_antes, estabilizado_antes)
+
+        avisos: list[str] = []
+
+        if tipo == "corto":
+            # Descanso corto: no recupera HP (dados de golpe pendientes)
+            hp_despues = hp_antes
+            curacion_aplicada = 0
+            exitos_despues = exitos_antes
+            fallos_despues = fallos_antes
+            estabilizado_despues = estabilizado_antes
+
+            avisos.append(
+                "El descanso corto no recupera HP automáticamente en F5.8.2; "
+                "los dados de golpe quedan pendientes."
+            )
+
+            # No modificamos la ficha, solo registramos el evento
+            ev_despues = ev_antes
+
+        else:
+            # Descanso largo: recupera HP al máximo
+            hp_despues = ficha.hp_max
+            curacion_aplicada = hp_despues - hp_antes
+
+            # Limpiar estabilización y resetear salvaciones
+            dump = ficha.model_dump()
+            dump["hp_actual"] = hp_despues
+            dump["salvaciones_muerte_exitos"] = 0
+            dump["salvaciones_muerte_fallos"] = 0
+            dump["estabilizado"] = False
+            actualizada = Ficha.model_validate(dump)
+            self.gestor.guardar_ficha(campaña_id, actualizada)
+
+            exitos_despues = 0
+            fallos_despues = 0
+            estabilizado_despues = False
+            ev_despues = estado_vital(hp_despues, ficha.hp_max)
+
+            # Aviso de riesgo si no hay lugar seguro
+            if not lugar_seguro:
+                avisos.append(
+                    "El descanso largo se aplica sin refugio seguro; "
+                    "el personaje podría ser interrumpido."
+                )
+
+        self.eventos.registrar(
+            campaña_id,
+            crear_evento(
+                "descanso_aplicado",
+                actor=_ACTOR_DM,
+                objetivo=ficha.id,
+                tool=self.nombre,
+                motivo=motivo,
+                datos={
+                    "tipo": tipo,
+                    "lugar_seguro": lugar_seguro,
+                    "hp_antes": hp_antes,
+                    "hp_despues": hp_despues,
+                    "curacion_aplicada": curacion_aplicada,
+                    "motivo": motivo,
+                },
+            ),
+        )
+
+        data: dict[str, Any] = {
+            "personaje_id": ficha.id,
+            "tipo": tipo,
+            "hp_antes": hp_antes,
+            "hp_despues": hp_despues,
+            "hp_max": ficha.hp_max,
+            "curacion_aplicada": curacion_aplicada,
+            "estado_vital_antes": ev_antes,
+            "estado_vital_despues": ev_despues,
+            "estabilizado": estabilizado_despues,
+            "salvaciones_muerte": {
+                "exitos": exitos_despues,
+                "fallos": fallos_despues,
+            },
+            "lugar_seguro": lugar_seguro,
+            "motivo": motivo,
+        }
+
+        return ResultadoHerramienta(ok=True, datos=data, avisos=avisos)
+
+
 class _ToolEstabilizarPersonaje(_ToolHpXpBase):
     nombre = "hp_xp.estabilizar_personaje"
     descripcion = (
@@ -639,7 +775,7 @@ class _ToolEstabilizarPersonaje(_ToolHpXpBase):
 def crear_tools_hp_xp(
     gestor: GestorEstado, registro_eventos: RegistroEventosEstado
 ) -> list[Any]:
-    """Crea las seis tools de HP/XP enlazadas a `GestorEstado` y al registro de eventos."""
+    """Crea las siete tools de HP/XP enlazadas a `GestorEstado` y al registro de eventos."""
     return [
         _ToolAplicarDaño(gestor, registro_eventos),
         _ToolAplicarCuracion(gestor, registro_eventos),
@@ -647,4 +783,5 @@ def crear_tools_hp_xp(
         _ToolConsultarEstadoVital(gestor, registro_eventos),
         _ToolTirarSalvacionMuerte(gestor, registro_eventos),
         _ToolEstabilizarPersonaje(gestor, registro_eventos),
+        _ToolAplicarDescanso(gestor, registro_eventos),
     ]

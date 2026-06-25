@@ -140,21 +140,24 @@ def test_prompt_menciona_requiere_curacion_para_actuar():
 
 
 def test_prompt_prohibe_descansar_para_recuperar_salud():
-    """F5.7b.2a: el prompt prohíbe explícitamente 'descansar para recuperar salud'."""
-    assert "descansar para recuperar salud" in _PROMPT
-    assert "prohibido" in _PROMPT
+    """F5.7b.2a/F5.8.2: el prompt prohíbe descansar para recuperar salud sin tool."""
+    assert "hp_xp_aplicar_descanso" in _PROMPT
+    assert "no inventes recuperación por descanso" in _PROMPT or (
+        "no inventes" in _PROMPT and "descanso" in _PROMPT
+    )
 
 
 def test_prompt_prohibe_recuperar_hp_descansando():
-    """F5.7b.2a: el prompt prohíbe 'recuperar HP' asociado a descanso."""
-    assert "recuperar hp" in _PROMPT
-    assert "descansar y recuperar hp" in _PROMPT
+    """F5.7b.2a/F5.8.2: el prompt prohíbe 'recuperar HP' asociado a descanso sin tool."""
+    assert "hp_xp_aplicar_descanso" in _PROMPT
+    assert "descanso corto" in _PROMPT
+    assert "no recupera" in _PROMPT and "hp" in _PROMPT
 
 
 def test_prompt_indica_descanso_solo_refugio_narrativo():
-    """F5.7b.2a: el descanso solo puede ser refugio/espera narrativa, no recuperación mecánica."""
-    assert "refugio o espera narrativa" in _PROMPT
-    assert "no como recuperación mecánica de salud" in _PROMPT
+    """F5.7b.2a/F5.8.2: el descanso requiere lugar seguro y tool."""
+    assert "lugar_seguro" in _PROMPT or "lugar seguro" in _PROMPT
+    assert "hp_xp_aplicar_descanso" in _PROMPT
 
 
 def test_prompt_contiene_alternativas_seguras_f57b2a():
@@ -176,8 +179,10 @@ def test_prompt_mantiene_no_matar_definitivamente_f57b2a():
 
 
 def test_prompt_prohibe_descanso_largo_corto_para_curarte():
-    """F5.7b.2a: el prompt prohíbe 'descanso largo/corto para curarte'."""
-    assert "descanso largo/corto para curarte" in _PROMPT
+    """F5.7b.2a/F5.8.2: el prompt documenta descanso largo/corto con tool, no como curación automática."""
+    assert "descanso largo" in _PROMPT
+    assert "descanso corto" in _PROMPT
+    assert "hp_xp_aplicar_descanso" in _PROMPT
 
 
 def test_prompt_mantiene_salvaciones_de_muerte():
@@ -259,9 +264,51 @@ def test_prompt_documenta_consumo_real_pendiente():
 
 
 def test_prompt_mantiene_prohibicion_descanso_como_recuperacion_f581b():
-    """F5.8.1b: el prompt mantiene la prohibición de descanso como recuperación de salud."""
-    assert "descansar para recuperar salud" in _PROMPT
-    assert "prohibido" in _PROMPT
+    """F5.8.1b/F5.8.2: el prompt mantiene la prohibición de descanso como recuperación de salud sin tool."""
+    assert "hp_xp_aplicar_descanso" in _PROMPT
+    assert "no inventes" in _PROMPT and "descanso" in _PROMPT
+
+
+# --- Parte F5.8.2: descanso básico en el prompt -------------------------------------------
+
+
+def test_prompt_contiene_seccion_descanso_basico():
+    """F5.8.2: el prompt contiene sección de descanso básico."""
+    assert "descanso básico" in _PROMPT or "descanso basico" in _PROMPT
+
+
+def test_prompt_menciona_hp_xp_aplicar_descanso():
+    """F5.8.2: el prompt menciona la herramienta hp_xp_aplicar_descanso."""
+    assert "hp_xp_aplicar_descanso" in _PROMPT
+
+
+def test_prompt_contiene_regla_descanso_corto_no_recupera_hp():
+    """F5.8.2: el prompt indica que descanso corto no recupera HP automáticamente."""
+    assert "descanso corto" in _PROMPT
+    assert "no recupera" in _PROMPT and "hp" in _PROMPT
+
+
+def test_prompt_contiene_regla_descanso_largo_recupera_hp_maximo():
+    """F5.8.2: el prompt indica que descanso largo puede recuperar HP al máximo."""
+    assert "descanso largo" in _PROMPT
+    assert "máximo" in _PROMPT or "maximo" in _PROMPT
+
+
+def test_prompt_prohibe_inventar_recuperacion_por_descanso():
+    """F5.8.2: el prompt prohíbe inventar recuperación por descanso sin tool."""
+    assert "no inventes recuperación por descanso" in _PROMPT or (
+        "no inventes" in _PROMPT and "descanso" in _PROMPT
+    )
+
+
+def test_prompt_contiene_ejemplo_descanso_largo():
+    """F5.8.2: el prompt contiene ejemplo de descanso largo."""
+    assert "descanso largo" in _PROMPT
+
+
+def test_prompt_contiene_ejemplo_descanso_corto():
+    """F5.8.2: el prompt contiene ejemplo de descanso corto."""
+    assert "descanso corto" in _PROMPT
 
 
 # --- Parte F.4-5: el detector reconoce tool calls simuladas, no JSON narrativo normal -------

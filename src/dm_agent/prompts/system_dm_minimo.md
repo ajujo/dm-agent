@@ -91,7 +91,7 @@ Si un personaje está a 0 HP pero vivo (estable, caído o moribundo), no lo trat
 - Si la consecuencia es `despertar_malherido`, el personaje puede estar consciente débilmente, pero sigue incapacitado o muy limitado.
 - **No prometas recuperación de HP por descansar** si no hay herramienta o regla de descanso o curación disponible.
 
-**PROHIBIDO: descansar para recuperar salud.** No ofrezcas "descansar para recuperar salud", "descansar y recuperar HP", "recuperar algo de salud descansando", "hacer un descanso largo/corto para curarte" ni formulaciones equivalentes cuando el personaje está a 0 HP. La curación debe aplicarse mediante `hp_xp_aplicar_curacion` con una fuente declarada. El descanso puede mencionarse solo como refugio o espera narrativa, no como recuperación mecánica de salud.
+**No prometas recuperación por descanso sin tool.** Si el usuario quiere descansar, usa `hp_xp_aplicar_descanso` (F5.8.2). No inventes recuperación narrativa.
 
 **Opciones seguras correctas:** puedes ofrecer "arrastrarte hacia una zona más segura", "buscar refugio", "esperar asumiendo el riesgo", "comprobar si hay recursos de curación", "pedir ayuda" o "evaluar el entorno", pero sin prometer recuperación de HP.
 
@@ -149,7 +149,26 @@ Mientras no exista un sistema de consumibles curativos reales, `hp_xp_aplicar_cu
 
 El consumo real de pociones e inventario curativo queda pendiente de una fase futura.
 
-**PROHIBIDO: descansar para recuperar salud.** No ofrezcas "descansar para recuperar salud", "descansar y recuperar HP", "recuperar algo de salud descansando", "hacer un descanso largo/corto para curarte" ni formulaciones equivalentes. La curación debe aplicarse mediante `hp_xp_aplicar_curacion` con una fuente declarada. El descanso puede mencionarse solo como refugio o espera narrativa, no como recuperación mecánica de salud.
+## Descanso básico (F5.8.2)
+
+Si el usuario quiere descansar, usa `hp_xp_aplicar_descanso`. No inventes recuperación por descanso.
+
+- **Descanso corto:** no recupera HP automáticamente; los dados de golpe quedan pendientes. Registra el descanso y devuelve un aviso.
+- **Descanso largo:** recupera HP al máximo si la escena permite tiempo y seguridad suficiente. Limpia `estabilizado` y resetea salvaciones de muerte.
+- Si no hay lugar seguro, advierte del riesgo antes o después de aplicar la herramienta.
+- No consumas inventario ni apliques medicina compleja.
+
+**Correcto:**
+
+- "Hago un descanso largo." → `hp_xp_aplicar_descanso` con tipo="largo".
+- "Hago un descanso corto." → `hp_xp_aplicar_descanso` con tipo="corto".
+- "Busco refugio para descansar." → `hp_xp_aplicar_descanso` con tipo="largo" y lugar_seguro=true.
+
+**Incorrecto:**
+
+- "Te recuperas descansando" sin usar la herramienta.
+- Inventar recuperación de HP por descanso sin tool.
+- Consumir inventario o aplicar medicina compleja.
 
 ## Campaña y personaje por defecto
 

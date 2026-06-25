@@ -1045,3 +1045,270 @@ def test_f581b_estado_tras_curacion_muestra_hp_positivo(entorno):
     assert res.datos["hp_actual"] == 4
     assert res.datos["estado_vital"] not in ("estable", "caido", "moribundo")
     assert res.datos["puede_actuar_normalmente"] is True
+
+
+# --- F5.8.2: descanso básico mínimo -----------------------------------------
+
+
+def test_f582_descanso_existe_y_registrado(tmp_path):
+    """F5.8.2: la tool hp_xp.aplicar_descanso existe y está registrada."""
+    gestor = GestorEstado(tmp_path)
+    eventos = RegistroEventosEstado(tmp_path)
+    reg = RegistroHerramientas()
+    for tool in crear_tools_hp_xp(gestor, eventos):
+        reg.registrar(tool)
+    assert "hp_xp.aplicar_descanso" in reg._herramientas
+
+
+def test_f582_descanso_corto_no_cambia_hp(entorno):
+    """F5.8.2: descanso corto con Tyr HP 4/12 no cambia HP."""
+    reg, _ = entorno
+    _crear_ficha(reg, hp_actual=4, hp_max=12)
+    res = reg.dispatch(
+        "hp_xp.aplicar_descanso",
+        ctx=None,
+        campaña_id=CAMP,
+        personaje_id=PJ,
+        tipo="corto",
+        motivo="Tyr descansa tras el combate",
+    )
+    assert res.ok
+    assert res.datos["hp_antes"] == 4
+    assert res.datos["hp_despues"] == 4
+    assert res.datos["curacion_aplicada"] == 0
+
+
+def test_f582_descanso_corto_devuelve_aviso_dados_golpe(entorno):
+    """F5.8.2: descanso corto devuelve aviso de dados de golpe pendientes."""
+    reg, _ = entorno
+    _crear_ficha(reg, hp_actual=4, hp_max=12)
+    res = reg.dispatch(
+        "hp_xp.aplicar_descanso",
+        ctx=None,
+        campaña_id=CAMP,
+        personaje_id=PJ,
+        tipo="corto",
+    )
+    assert res.ok
+    assert len(res.avisos) >= 1
+    assert "dados de golpe" in res.avisos[0].lower() or "dados" in res.avisos[0].lower()
+
+
+def test_f582_descanso_largo_recupera_hp_maximo(entorno):
+    """F5.8.2: descanso largo con Tyr HP 4/12 recupera a HP máximo."""
+    reg, _ = entorno
+    _crear_ficha(reg, hp_actual=4, hp_max=12)
+    res = reg.dispatch(
+        "hp_xp.aplicar_descanso",
+        ctx=None,
+        campaña_id=CAMP,
+        personaje_id=PJ,
+        tipo="largo",
+        lugar_seguro=True,
+    )
+    assert res.ok
+    assert res.datos["hp_antes"] == 4
+    assert res.datos["hp_despues"] == 12
+    assert res.datos["curacion_aplicada"] == 8
+
+
+def test_f582_descanso_largo_limpiado_estabilizado(entorno):
+    """F5.8.2: descanso largo limpia estabilizado."""
+    reg, _ = entorno
+    _crear_ficha(reg, hp_actual=0, hp_max=12, estabilizado=True)
+    res = reg.dispatch(
+        "hp_xp.aplicar_descanso",
+        ctx=None,
+        campaña_id=CAMP,
+        personaje_id=PJ,
+        tipo="largo",
+        lugar_seguro=True,
+    )
+    assert res.ok
+    assert res.datos["estabilizado"] is False
+
+
+def test_f582_descanso_largo_resetea_salvaciones(entorno):
+    """F5.8.2: descanso largo resetea salvaciones de muerte a 0/0."""
+    reg, _ = entorno
+    _crear_ficha(
+        reg,
+        hp_actual=4,
+        hp_max=12,
+        salvaciones_muerte_exitos=2,
+        salvaciones_muerte_fallos=1,
+    )
+    res = reg.dispatch(
+        "hp_xp.aplicar_descanso",
+        ctx=None,
+        campaña_id=CAMP,
+        personaje_id=PJ,
+        tipo="largo",
+        lugar_seguro=True,
+    )
+    assert res.ok
+    assert res.datos["salvaciones_muerte"]["exitos"] == 0
+    assert res.datos["salvaciones_muerte"]["fallos"] == 0
+
+
+def test_f582_descanso_largo_sin_lugar_seguro_devuelve_aviso(entorno):
+    """F5.8.2: descanso largo con lugar_seguro=false devuelve aviso de riesgo."""
+    reg, _ = entorno
+    _crear_ficha(reg, hp_actual=4, hp_max=12)
+    res = reg.dispatch(
+        "hp_xp.aplicar_descanso",
+        ctx=None,
+        campaña_id=CAMP,
+        personaje_id=PJ,
+        tipo="largo",
+        lugar_seguro=False,
+    )
+    assert res.ok
+    assert len(res.avisos) >= 1
+    assert any("seguro" in a.lower() or "riesgo" in a.lower() or "interrumpido" in a.lower() for a in res.avisos)
+
+
+def test_f582_descanso_largo_con_lugar_seguro_sin_aviso_riesgo(entorno):
+    """F5.8.2: descanso largo con lugar_seguro=true no devuelve aviso de riesgo."""
+    reg, _ = entorno
+    _crear_ficha(reg, hp_actual=4, hp_max=12)
+    res = reg.dispatch(
+        "hp_xp.aplicar_descanso",
+        ctx=None,
+        campaña_id=CAMP,
+        personaje_id=PJ,
+        tipo="largo",
+        lugar_seguro=True,
+    )
+    assert res.ok
+    assert not any("seguro" in a.lower() or "riesgo" in a.lower() or "interrumpido" in a.lower() for a in res.avisos)
+
+
+def test_f582_tipo_invalido_devuelve_error(entorno):
+    """F5.8.2: tipo inválido devuelve error."""
+    reg, _ = entorno
+    _crear_ficha(reg, hp_actual=4, hp_max=12)
+    res = reg.dispatch(
+        "hp_xp.aplicar_descanso",
+        ctx=None,
+        campaña_id=CAMP,
+        personaje_id=PJ,
+        tipo="medio",
+    )
+    assert not res.ok
+    assert any("corto" in e or "largo" in e for e in res.errores)
+
+
+def test_f582_descanso_largo_desde_cero_estable(entorno):
+    """F5.8.2: descanso largo desde HP 0 estable recupera HP máximo y deja de estar estable."""
+    reg, _ = entorno
+    _crear_ficha(reg, hp_actual=0, hp_max=12, estabilizado=True)
+    res = reg.dispatch(
+        "hp_xp.aplicar_descanso",
+        ctx=None,
+        campaña_id=CAMP,
+        personaje_id=PJ,
+        tipo="largo",
+        lugar_seguro=True,
+    )
+    assert res.ok
+    assert res.datos["hp_antes"] == 0
+    assert res.datos["hp_despues"] == 12
+    assert res.datos["estabilizado"] is False
+    assert res.datos["estado_vital_despues"] == "sano"
+
+
+def test_f582_descanso_registra_evento(entorno):
+    """F5.8.2: evento auditable de descanso se registra."""
+    reg, eventos = entorno
+    _crear_ficha(reg, hp_actual=4, hp_max=12)
+    res = reg.dispatch(
+        "hp_xp.aplicar_descanso",
+        ctx=None,
+        campaña_id=CAMP,
+        personaje_id=PJ,
+        tipo="largo",
+        lugar_seguro=True,
+    )
+    assert res.ok
+    registrados = eventos.listar(CAMP)
+    assert len(registrados) == 1
+    assert registrados[0].tipo == "descanso_aplicado"
+    assert registrados[0].datos["tipo"] == "largo"
+
+
+def test_f582_estado_tras_descanso_largo_muestra_hp_maximo(entorno):
+    """F5.8.2: /estado tras descanso largo muestra HP máximo."""
+    reg, _ = entorno
+    _crear_ficha(reg, hp_actual=4, hp_max=12)
+    reg.dispatch(
+        "hp_xp.aplicar_descanso",
+        ctx=None,
+        campaña_id=CAMP,
+        personaje_id=PJ,
+        tipo="largo",
+        lugar_seguro=True,
+    )
+    res = reg.dispatch(
+        "hp_xp.consultar_estado_vital", ctx=None, campaña_id=CAMP, personaje_id=PJ
+    )
+    assert res.ok
+    assert res.datos["hp_actual"] == 12
+    assert res.datos["estado_vital"] == "sano"
+
+
+# --- F5.8.2: selección contextual -------------------------------------------
+
+
+def test_f582_seleccion_expone_descanso_para_descanso_corto():
+    """F5.8.2: 'hago un descanso corto' expone hp_xp_aplicar_descanso."""
+    from dm_agent.nucleo.seleccion_tools import seleccionar_tools_para_turno
+
+    seleccion = seleccionar_tools_para_turno("hago un descanso corto")
+    assert seleccion is not None
+    assert "hp_xp_aplicar_descanso" in seleccion
+
+
+def test_f582_seleccion_expone_descanso_para_descanso_largo():
+    """F5.8.2: 'hago un descanso largo' expone hp_xp_aplicar_descanso."""
+    from dm_agent.nucleo.seleccion_tools import seleccionar_tools_para_turno
+
+    seleccion = seleccionar_tools_para_turno("hago un descanso largo")
+    assert seleccion is not None
+    assert "hp_xp_aplicar_descanso" in seleccion
+
+
+def test_f582_seleccion_expone_descanso_para_quiero_descansar():
+    """F5.8.2: 'quiero descansar para recuperar fuerzas' expone hp_xp_aplicar_descanso."""
+    from dm_agent.nucleo.seleccion_tools import seleccionar_tools_para_turno
+
+    seleccion = seleccionar_tools_para_turno("quiero descansar para recuperar fuerzas")
+    assert seleccion is not None
+    assert "hp_xp_aplicar_descanso" in seleccion
+
+
+def test_f582_seleccion_no_rompe_curacion_declarativa():
+    """F5.8.2: 'Uso una poción y recupera 4 HP' sigue exponiendo curación."""
+    from dm_agent.nucleo.seleccion_tools import seleccionar_tools_para_turno
+
+    seleccion = seleccionar_tools_para_turno("Uso una poción y recupera 4 HP.")
+    assert seleccion is not None
+    assert "hp_xp_aplicar_curacion" in seleccion
+
+
+def test_f582_seleccion_no_rompe_inventario():
+    """F5.8.2: '¿Tengo una poción?' sigue exponiendo inventario."""
+    from dm_agent.nucleo.seleccion_tools import seleccionar_tools_para_turno
+
+    seleccion = seleccionar_tools_para_turno("¿Tengo una poción?")
+    assert seleccion is not None
+    assert "inventario_listar" in seleccion
+
+
+def test_f582_seleccion_no_rompe_ataque():
+    """F5.8.2: ataque típico sigue funcionando."""
+    from dm_agent.nucleo.seleccion_tools import seleccionar_tools_para_turno
+
+    seleccion = seleccionar_tools_para_turno("Tyr ataca a la rata con su espada.")
+    assert seleccion is not None
+    assert "combate_atacar_enemigo" in seleccion
