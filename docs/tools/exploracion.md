@@ -91,3 +91,30 @@ Cada habilidad tiene textos narrativos que reflejan su naturaleza:
 ### Selección contextual refinada
 
 Frases como "busco una salida del sótano", "por dónde puedo salir" o "encuentro alguna salida" exponen preferentemente `exploracion_resolver_accion` y no todo el catálogo de tools.
+
+---
+
+## F5.9.2b — Evitar daño narrativo implícito en fallos de exploración
+
+Los fallos y fallos críticos de `exploracion_tirada_habilidad` no causan daño mecánico ni heridas narrativas por sí solos.
+
+### Regla de no daño automático
+
+Una tirada fallida puede narrar ruido, pérdida de posición, tropiezos aparatosos, bloqueo, exposición, pérdida de tiempo o complicaciones futuras, pero nunca dice que el personaje sufre daño, queda herido o siente dolor.
+
+Si una consecuencia debe causar daño real, primero debe usarse `hp_xp_aplicar_dano`.
+
+### Plantillas de fallo seguras
+
+Las plantillas de fallo y fallo crítico han sido revisadas para eliminar lenguaje que implique daño:
+
+- **Atletismo:** "pierde el apoyo y cae de rodillas con estruendo, delatando su posición"
+- **Sigilo:** "pisa algo que cruja con fuerza, delatando su posición por completo"
+- **Acrobacias:** "calcula mal el apoyo y debe retroceder, perdiendo la oportunidad de avanzar"
+- **Percepción:** "se distrae con un sonido falso y pierde por completo la noción del entorno"
+- **Investigación:** "interpreta mal las señales y llega a una conclusión completamente errónea"
+- **Supervivencia:** "interpreta mal las señales del terreno y se dirige en la dirección equivocada"
+
+### Selección contextual adicional
+
+Frases como "me acerco en silencio al túnel", "me acerco sigilosamente", "me aproximo en silencio" y "voy en silencio hacia" exponen preferentemente `exploracion_tirada_habilidad`.

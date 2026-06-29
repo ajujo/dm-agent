@@ -560,10 +560,10 @@ PLANTILLAS_TIRADA_HABILIDAD: dict[str, dict[str, list[dict[str, Any]]]] = {
         ],
         "fallo_critico": [
             {
-                "resumen": "¡Desastre! {nombre} se desequilibra al intentar {accion} y cae estrepitosamente.",
+                "resumen": "¡Desastre! {nombre} pierde el apoyo y cae de rodillas con estruendo, delatando su posición.",
                 "detalles": [
-                    "El esfuerzo se convierte en desastre; {nombre} pierde el equilibrio y se estrella contra el suelo.",
-                    "No solo falla, sino que se hace daño en el intento. Los músculos se contraen de golpe.",
+                    "El esfuerzo se convierte en desastre; {nombre} pierde el equilibrio y cae con ruido, sin sufrir daño mecánico.",
+                    "No solo falla, sino que el estruendo atrae la atención de todo lo que haya cerca.",
                 ],
             },
         ],
@@ -636,10 +636,10 @@ PLANTILLAS_TIRADA_HABILIDAD: dict[str, dict[str, list[dict[str, Any]]]] = {
         ],
         "fallo_critico": [
             {
-                "resumen": "¡Desastre! {nombre} pierde el equilibrio por completo y cae en una posición comprometida.",
+                "resumen": "¡Desastre! {nombre} calcula mal el apoyo y debe retroceder, perdiendo la oportunidad de avanzar.",
                 "detalles": [
-                    "Los brazos se agitan en el aire; {nombre} no encuentra ningún apoyo y se estrella contra el suelo.",
-                    "No solo cae, sino que se enreda en una posición incómoda de la que cuesta salir.",
+                    "Los brazos se agitan en el aire; {nombre} no encuentra ningún apoyo y se ve obligado a retroceder con prisas.",
+                    "No solo pierde el avance, sino que el movimiento brusco hace ruido y llama la atención.",
                 ],
             },
         ],

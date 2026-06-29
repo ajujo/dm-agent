@@ -138,7 +138,7 @@ Subfases:
 
 **Tests.** `tests/test_combate_narrativo.py`, `tests/test_tools_combate.py` ✅ F5.1 / F5.1.1 / F5.2 / F5.3 / F5.4 / F5.5; `tests/test_iniciativa_turnos.py` ✅ F5.2; `tests/test_ataques_combate.py` ✅ F5.3 / F5.4; `tests/test_reacciones_combate.py` ✅ F5.5; `tests/test_combate_integrado_f5.py` ✅ F5.6; `tests/test_tools_hp_xp.py` ✅ F5.7a (salvaciones de muerte, estabilización, daño → 0 HP), ✅ F5.8.1 (curación desde 0 HP, limpieza de estabilizado, reseteo de salvaciones, selección contextual), ✅ F5.8.1b (política de curación declarativa vs inventario, selección contextual sin inventario para curación declarativa, regresión de mecánicas); `tests/test_tools_consecuencia.py` ✅ F5.7b.1 (28 tests: registro, ejecución, tipos, severidad, advertencias, persistencia, selección contextual); `tests/test_tool_discipline.py` ✅ F5.7b.2 (11 tests: reglas de narración tras caída en el prompt), ✅ F5.8.1 (6 tests: reglas de curación en el prompt), ✅ F5.8.1b (6 tests: política de curación declarativa vs inventario en el prompt); `tests/test_tools_inventario.py` ✅ F5.8.3 (20 tests: consumibles curativos desde inventario, consumo de pociones, curación, eventos, validaciones); `tests/test_tool_selection.py` ✅ F5.8.3 (9 tests: selección contextual consumible vs curación declarativa).
 
-**Definición de hecho (F5.1 / F5.1.1 / F5.2 / F5.3 / F5.4 / F5.5 / F5.6 / F5.7a / F5.7b.1 / F5.7b.2 / F5.8.1 / F5.8.1b / F5.8.3 / F5.9.2 / F5.9.2a).**
+**Definición de hecho (F5.1 / F5.1.1 / F5.2 / F5.3 / F5.4 / F5.5 / F5.6 / F5.7a / F5.7b.1 / F5.7b.2 / F5.8.1 / F5.8.1b / F5.8.3 / F5.9.2 / F5.9.2a / F5.9.2b).**
 El agente ya puede gestionar combates narrativos mínimos con enemigos
 simples y daño auditable, con vocabulario y distancias alineadas al estilo
 D&D narrativo sin grid; ya puede **tirar iniciativa clásica y avanzar
@@ -189,7 +189,19 @@ F5.9.2 completado: tiradas simples de habilidad en exploración con 6 habilidade
 
 **No cambia la mecánica de tiradas.** No cambia HP. No consume inventario. No inicia combate automáticamente.
 
-## F6.1 — Disciplina de uso de tools y refuerzo del prompt (robustez del agente)
+---
+
+## F5.9.2b — Evitar daño narrativo implícito en fallos de exploración
+
+**Objetivo.** ✅ **Implementada** — Microfix narrativo tras F5.9.2a:
+
+1. **Plantillas de fallo sin daño:** se eliminan frases que implican daño mecánico o heridas narrativas ("se hace daño", "dolor", "herido"). Se sustituyen por complicaciones no lesivas: ruido, pérdida de posición, bloqueo, exposición, pérdida de tiempo.
+2. **Regla de prompt explícita:** "Fallos de exploración sin daño automático" — el DM no narra daño sin usar `hp_xp_aplicar_dano`.
+3. **Selección contextual refinada:** frases como "me acerco en silencio al túnel", "me acerco sigilosamente", "me aproximo en silencio" exponen preferentemente `exploracion_tirada_habilidad`.
+
+**Tests:** 40 tests nuevos (plantillas sin daño, prompt, selección contextual, no-regresión).
+
+**No cambia la mecánica de tiradas.** No cambia HP. No consume inventario. No inicia combate automáticamente.
 
 > No es parte de la "Fase 6" de creación de mundo (más abajo): es una
 > corrección de robustez del agente, descubierta durante la prueba manual de
