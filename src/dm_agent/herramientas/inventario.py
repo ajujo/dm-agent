@@ -1,13 +1,18 @@
-"""Tools deterministas de inventario simple (F3.6).
+"""Tools deterministas de inventario simple (F3.6, F5.8.3).
 
 `inventario.listar`, `inventario.añadir`, `inventario.quitar`,
-`inventario.equipar`, `inventario.desequipar`.
+`inventario.equipar`, `inventario.desequipar`,
+`inventario.usar_consumible_curacion`.
 
 Operan solo sobre `Ficha.inventario` (lista de `ObjetoInventario`). Toda mutación
 pasa por validación con `Ficha`, se guarda de forma atómica con `GestorEstado` y
 registra un `Evento` canónico en `eventos.jsonl`. Desde F3.6, los cambios
 semánticos de inventario deben hacerse con estas tools, no con `ficha.actualizar`
 (que es genérica/administrativa).
+
+F5.8.3: `inventario.usar_consumible_curacion` consume una poción de curación
+del inventario y aplica curación al personaje. No implementa fórmulas 2d4+2
+ni economía; usa curación determinista por defecto (4 HP).
 
 Coherente con D17 (D&D 5.5 narrativo en solitario): inventario simple y narrativo
 (objetos de aventura, llaves, pociones, armas…). NO hay peso/carga, oro/economía,
@@ -16,6 +21,7 @@ rareza, attunement, slots ni propiedades complejas.
 
 from __future__ import annotations
 
+import unicodedata
 from typing import Any
 
 from pydantic import ValidationError
@@ -25,6 +31,7 @@ from dm_agent.esquemas.ficha import Ficha, ObjetoInventario
 from dm_agent.estado.eventos import RegistroEventosEstado
 from dm_agent.estado.gestor import ErrorEstado, ErrorEstadoNoEncontrado, GestorEstado
 from dm_agent.herramientas.base import ResultadoHerramienta
+from dm_agent.herramientas.hp_xp import estado_vital
 
 _ACTOR_DM = "dm"
 
@@ -314,14 +321,232 @@ class _ToolInventarioDesequipar(_ToolInventarioEquipar):
     _tipo_evento = "objeto_desequipado"
 
 
+def _normalizar_nombre(texto: str) -> str:
+    """Translitera a ASCII y baja a minúsculas para comparación de nombres."""
+    nfkd = unicodedata.normalize("NFKD", texto)
+    ascii_text = "".join(c for c in nfkd if not unicodedata.combining(c))
+    return ascii_text.lower().strip()
+
+
+# Nombres aceptados para poción de curación (normalizados).
+_POCIONES_CURACION = frozenset(
+    {
+        "pocion de curacion",
+        "pocion",
+        "pocion curativa",
+    }
+)
+
+
+def _es_pocion_curacion(nombre: str) -> bool:
+    """Devuelve True si el nombre del objeto coincide con una poción de curación."""
+    return _normalizar_nombre(nombre) in _POCIONES_CURACION
+
+
+class _ToolUsarConsumibleCuracion(_ToolInventarioBase):
+    """F5.8.3: consume una poción de curación del inventario y aplica curación.
+
+    Busca por nombre (insensible a mayúsculas/acentos), consume 1 unidad,
+    aplica curación (por defecto 4 HP si no se especifica), no supera hp_max,
+    limpia estabilizado y resetea salvaciones si cura desde 0 HP.
+
+    No implementa fórmulas 2d4+2 ni economía.
+    """
+
+    nombre = "inventario.usar_consumible_curacion"
+    descripcion = (
+        "Usa un consumible curativo del inventario (poción de curación). "
+        "Busca el objeto por nombre, consume 1 unidad y aplica curación. "
+        "Si no se especifica cantidad_curacion, usa 4 HP por defecto. "
+        "No supera hp_max. Desde 0 HP: limpia estabilización y resetea salvaciones de muerte."
+    )
+    modifica = ["ficha", "eventos"]
+    schema: dict[str, Any] = {
+        "type": "object",
+        "properties": {
+            "campaña_id": {"type": "string"},
+            "personaje_id": {"type": "string"},
+            "item_nombre": {
+                "type": "string",
+                "description": "Nombre del consumible (p. ej. 'poción de curación').",
+            },
+            "cantidad_curacion": {
+                "type": "integer",
+                "description": "Puntos de curación. Si no se proporciona, usa 4 por defecto.",
+            },
+            "motivo": {
+                "type": "string",
+                "description": "Motivo narrativo del uso del consumible.",
+            },
+        },
+        "required": ["campaña_id", "personaje_id"],
+        "additionalProperties": False,
+    }
+
+    def ejecutar(self, ctx: Any, **args: Any) -> ResultadoHerramienta:
+        campaña_id = args.get("campaña_id")
+        personaje_id = args.get("personaje_id")
+        if not campaña_id or not personaje_id:
+            return ResultadoHerramienta(
+                ok=False, errores=["faltan 'campaña_id' y/o 'personaje_id'"]
+            )
+
+        item_nombre = args.get("item_nombre", "poción de curación")
+        cantidad_curacion = args.get("cantidad_curacion", 4)
+        motivo = args.get("motivo", "")
+
+        # Validar cantidad_curacion
+        if isinstance(cantidad_curacion, bool) or not isinstance(cantidad_curacion, int):
+            return ResultadoHerramienta(
+                ok=False, errores=["'cantidad_curacion' debe ser un entero"]
+            )
+        if cantidad_curacion <= 0:
+            return ResultadoHerramienta(
+                ok=False, errores=["'cantidad_curacion' debe ser > 0"]
+            )
+
+        ficha, err = self._cargar(campaña_id, personaje_id)
+        if err:
+            return err
+        assert ficha is not None
+
+        # Buscar poción en inventario por nombre (insensible a acentos/case)
+        inventario = [o.model_dump() for o in ficha.inventario]
+        obj_idx = None
+        nombre_busqueda = _normalizar_nombre(item_nombre)
+        for i, o in enumerate(inventario):
+            if _es_pocion_curacion(o["nombre"]):
+                # Si se proporcionó un nombre específico, intentar coincidencia exacta primero
+                if nombre_busqueda and _normalizar_nombre(o["nombre"]) == nombre_busqueda:
+                    obj_idx = i
+                    break
+                # De lo contrario, usar la primera poción encontrada
+                if obj_idx is None:
+                    obj_idx = i
+
+        if obj_idx is None:
+            return ResultadoHerramienta(
+                ok=False,
+                errores=[
+                    f"No se encontró una poción de curación en el inventario de {ficha.id}."
+                ],
+            )
+
+        obj = inventario[obj_idx]
+        cantidad_antes = obj["cantidad"]
+
+        # Consumir 1 unidad
+        if cantidad_antes <= 1:
+            inventario.pop(obj_idx)
+        else:
+            inventario[obj_idx]["cantidad"] -= 1
+        cantidad_despues = cantidad_antes - 1
+
+        # Aplicar curación
+        hp_antes = ficha.hp_actual
+        hp_despues = min(ficha.hp_max, hp_antes + cantidad_curacion)
+        curacion_aplicada = hp_despues - hp_antes
+
+        # Estado vital antes
+        exitos_antes = getattr(ficha, "salvaciones_muerte_exitos", 0)
+        fallos_antes = getattr(ficha, "salvaciones_muerte_fallos", 0)
+        estabilizado_antes = getattr(ficha, "estabilizado", False)
+        ev_antes = estado_vital(
+            hp_antes, ficha.hp_max, exitos_antes, fallos_antes, estabilizado_antes
+        )
+
+        # Construir nueva ficha con HP e inventario actualizados
+        dump = ficha.model_dump()
+        dump["hp_actual"] = hp_despues
+        dump["inventario"] = inventario
+
+        # Limpiar estabilización y resetear salvaciones si cura desde 0 HP
+        if hp_antes == 0 and hp_despues > 0:
+            dump["salvaciones_muerte_exitos"] = 0
+            dump["salvaciones_muerte_fallos"] = 0
+            dump["estabilizado"] = False
+
+        actualizada = Ficha.model_validate(dump)
+        self.gestor.guardar_ficha(campaña_id, actualizada)
+
+        # Estado vital después
+        exitos_despues = getattr(actualizada, "salvaciones_muerte_exitos", 0)
+        fallos_despues = getattr(actualizada, "salvaciones_muerte_fallos", 0)
+        estabilizado_despues = getattr(actualizada, "estabilizado", False)
+        ev_despues = estado_vital(
+            hp_despues, actualizada.hp_max, exitos_despues, fallos_despues, estabilizado_despues
+        )
+
+        # Registrar evento de consumo
+        self._registrar(
+            campaña_id,
+            "consumible_usado",
+            self.nombre,
+            {
+                "personaje_id": ficha.id,
+                "objeto_id": obj["id"],
+                "item_nombre": obj["nombre"],
+                "cantidad_consumida": 1,
+                "cantidad_antes": cantidad_antes,
+                "cantidad_despues": cantidad_despues,
+                "motivo": motivo,
+            },
+        )
+
+        # Registrar evento de curación
+        self.eventos.registrar(
+            campaña_id,
+            crear_evento(
+                "curacion_aplicada",
+                actor=_ACTOR_DM,
+                objetivo=ficha.id,
+                tool=self.nombre,
+                motivo=motivo,
+                datos={
+                    "cantidad": cantidad_curacion,
+                    "curacion_aplicada": curacion_aplicada,
+                    "hp_antes": hp_antes,
+                    "hp_despues": hp_despues,
+                    "fuente": obj["nombre"],
+                    "motivo": motivo,
+                },
+            ),
+        )
+
+        data: dict[str, Any] = {
+            "personaje_id": ficha.id,
+            "item_nombre": obj["nombre"],
+            "consumido": True,
+            "cantidad_consumida": 1,
+            "hp_antes": hp_antes,
+            "hp_despues": hp_despues,
+            "hp_max": actualizada.hp_max,
+            "curacion_solicitada": cantidad_curacion,
+            "curacion_aplicada": curacion_aplicada,
+            "fuente": obj["nombre"],
+            "inventario_actualizado": True,
+            "estado_vital_antes": ev_antes,
+            "estado_vital_despues": ev_despues,
+            "estabilizado": estabilizado_despues,
+            "salvaciones_muerte": {
+                "exitos": exitos_despues,
+                "fallos": fallos_despues,
+            },
+            "motivo": motivo,
+        }
+
+        return ResultadoHerramienta(ok=True, datos=data)
+
+
 def crear_tools_inventario(
     gestor: GestorEstado, registro_eventos: RegistroEventosEstado
 ) -> list[Any]:
-    """Crea las cinco tools de inventario enlazadas a `GestorEstado` y al registro de eventos."""
+    """Crea las seis tools de inventario enlazadas a `GestorEstado` y al registro de eventos."""
     return [
         _ToolInventarioListar(gestor, registro_eventos),
         _ToolInventarioAñadir(gestor, registro_eventos),
         _ToolInventarioQuitar(gestor, registro_eventos),
         _ToolInventarioEquipar(gestor, registro_eventos),
         _ToolInventarioDesequipar(gestor, registro_eventos),
+        _ToolUsarConsumibleCuracion(gestor, registro_eventos),
     ]

@@ -230,5 +230,301 @@ def test_schemas_disponibles_incluyen_inventario(entorno):
         "inventario_quitar",
         "inventario_equipar",
         "inventario_desequipar",
+        "inventario_usar_consumible_curacion",
     ):
         assert esperado in nombres
+
+
+# --- F5.8.3: usar_consumible_curacion ----------------------------------------
+
+
+def _ficha_dict_hp(hp_actual=10, hp_max=20, salvaciones_exitos=0, salvaciones_fallos=0, estabilizado=False):
+    return {
+        "id": PJ,
+        "nombre": "Tyr",
+        "clase": "Guerrero",
+        "nivel": 2,
+        "raza": "Humano",
+        "trasfondo": "Soldado",
+        "atributos": {
+            "fuerza": 16, "destreza": 12, "constitucion": 14,
+            "inteligencia": 10, "sabiduria": 11, "carisma": 8,
+        },
+        "hp_max": hp_max,
+        "hp_actual": hp_actual,
+        "ca": 16,
+        "bonificador_competencia": 2,
+        "xp": 0,
+        "salvaciones_muerte_exitos": salvaciones_exitos,
+        "salvaciones_muerte_fallos": salvaciones_fallos,
+        "estabilizado": estabilizado,
+        "inventario": [],
+    }
+
+
+def _pocion(nombre="Poción de curación", cantidad=1):
+    return {
+        "id": "obj_pocion", "nombre": nombre, "cantidad": cantidad,
+        "descripcion": "Restaura HP", "equipado": False,
+    }
+
+
+def _crear_ficha_hp(gestor, hp_actual=10, hp_max=20, inventario=None, **kwargs):
+    ficha_data = _ficha_dict_hp(hp_actual=hp_actual, hp_max=hp_max, **kwargs)
+    ficha_data["inventario"] = inventario or []
+    gestor.guardar_ficha(CAMP, Ficha.model_validate(ficha_data))
+
+
+def test_usar_consumible_curacion_existoso(entorno):
+    """Happy path: consume 1 potion, apply healing."""
+    reg, eventos, gestor = entorno
+    _crear_ficha_hp(gestor, hp_actual=10, hp_max=20, inventario=[_pocion(cantidad=2)])
+    res = reg.dispatch(
+        "inventario.usar_consumible_curacion", ctx=None,
+        campaña_id=CAMP, personaje_id=PJ,
+        item_nombre="poción de curación",
+    )
+    assert res.ok
+    assert res.datos["hp_antes"] == 10
+    assert res.datos["hp_despues"] == 14
+    assert res.datos["curacion_aplicada"] == 4
+    assert res.datos["cantidad_consumida"] == 1
+    # inventory should have 1 potion left
+    assert res.datos["inventario_actualizado"] is True
+
+
+def test_usar_consumible_curacion_consumes_ultima_unidad(entorno):
+    """When last potion is consumed, it's removed from inventory."""
+    reg, _, gestor = entorno
+    _crear_ficha_hp(gestor, hp_actual=10, hp_max=20, inventario=[_pocion(cantidad=1)])
+    res = reg.dispatch(
+        "inventario.usar_consumible_curacion", ctx=None,
+        campaña_id=CAMP, personaje_id=PJ,
+    )
+    assert res.ok
+    # Verify potion is gone from persisted ficha
+    ficha = gestor.cargar_ficha(CAMP, PJ)
+    assert len(ficha.inventario) == 0
+
+
+def test_usar_consumible_curacion_no_supera_hp_max(entorno):
+    """Healing doesn't exceed hp_max."""
+    reg, _, gestor = entorno
+    _crear_ficha_hp(gestor, hp_actual=18, hp_max=20, inventario=[_pocion()])
+    res = reg.dispatch(
+        "inventario.usar_consumible_curacion", ctx=None,
+        campaña_id=CAMP, personaje_id=PJ,
+        cantidad_curacion=10,
+    )
+    assert res.ok
+    assert res.datos["hp_despues"] == 20
+    assert res.datos["curacion_aplicada"] == 2
+
+
+def test_usar_consumible_curacion_desde_0_hp(entorno):
+    """Healing from 0 HP clears stabilized and resets death saves."""
+    reg, _, gestor = entorno
+    _crear_ficha_hp(
+        gestor, hp_actual=0, hp_max=20,
+        salvaciones_exitos=2, salvaciones_fallos=1, estabilizado=True,
+        inventario=[_pocion()],
+    )
+    res = reg.dispatch(
+        "inventario.usar_consumible_curacion", ctx=None,
+        campaña_id=CAMP, personaje_id=PJ,
+    )
+    assert res.ok
+    assert res.datos["hp_despues"] == 4
+    assert res.datos["salvaciones_muerte"]["exitos"] == 0
+    assert res.datos["salvaciones_muerte"]["fallos"] == 0
+    assert res.datos["estabilizado"] is False
+
+
+def test_usar_consumible_curacion_sin_pocion(entorno):
+    """Fails when no potion in inventory."""
+    reg, _, gestor = entorno
+    _crear_ficha_hp(gestor, hp_actual=10, hp_max=20, inventario=[])
+    res = reg.dispatch(
+        "inventario.usar_consumible_curacion", ctx=None,
+        campaña_id=CAMP, personaje_id=PJ,
+    )
+    assert res.ok is False
+    assert "No se encontró" in res.errores[0]
+
+
+def test_usar_consumible_curacion_coincide_nombre_sin_acentos(entorno):
+    """Name matching is accent-insensitive."""
+    reg, _, gestor = entorno
+    _crear_ficha_hp(gestor, hp_actual=10, hp_max=20, inventario=[_pocion(nombre="Pocion de curacion")])
+    res = reg.dispatch(
+        "inventario.usar_consumible_curacion", ctx=None,
+        campaña_id=CAMP, personaje_id=PJ,
+        item_nombre="poción de curación",
+    )
+    assert res.ok
+
+
+def test_usar_consumible_curacion_coincide_nombre_corto(entorno):
+    """Short name 'pocion' matches."""
+    reg, _, gestor = entorno
+    _crear_ficha_hp(gestor, hp_actual=10, hp_max=20, inventario=[_pocion(nombre="Pocion")])
+    res = reg.dispatch(
+        "inventario.usar_consumible_curacion", ctx=None,
+        campaña_id=CAMP, personaje_id=PJ,
+    )
+    assert res.ok
+
+
+def test_usar_consumible_curacion_coincide_nombre_curativa(entorno):
+    """Name 'pocion curativa' matches."""
+    reg, _, gestor = entorno
+    _crear_ficha_hp(gestor, hp_actual=10, hp_max=20, inventario=[_pocion(nombre="Poción curativa")])
+    res = reg.dispatch(
+        "inventario.usar_consumible_curacion", ctx=None,
+        campaña_id=CAMP, personaje_id=PJ,
+    )
+    assert res.ok
+
+
+def test_usar_consumible_curacion_rechaza_objeto_no_pocion(entorno):
+    """Non-potion items don't match."""
+    reg, _, gestor = entorno
+    _crear_ficha_hp(gestor, hp_actual=10, hp_max=20, inventario=[_obj(nombre="Espada")])
+    res = reg.dispatch(
+        "inventario.usar_consumible_curacion", ctx=None,
+        campaña_id=CAMP, personaje_id=PJ,
+    )
+    assert res.ok is False
+
+
+def test_usar_consumible_curacion_cantidad_curacion_personalizada(entorno):
+    """Custom healing amount is respected."""
+    reg, _, gestor = entorno
+    _crear_ficha_hp(gestor, hp_actual=10, hp_max=20, inventario=[_pocion()])
+    res = reg.dispatch(
+        "inventario.usar_consumible_curacion", ctx=None,
+        campaña_id=CAMP, personaje_id=PJ,
+        cantidad_curacion=6,
+    )
+    assert res.ok
+    assert res.datos["hp_despues"] == 16
+    assert res.datos["curacion_solicitada"] == 6
+
+
+def test_usar_consumible_curacion_rechaza_cantidad_no_positiva(entorno):
+    """Negative or zero healing amount is rejected."""
+    reg, _, gestor = entorno
+    _crear_ficha_hp(gestor, hp_actual=10, hp_max=20, inventario=[_pocion()])
+    for mala in (0, -1):
+        res = reg.dispatch(
+            "inventario.usar_consumible_curacion", ctx=None,
+            campaña_id=CAMP, personaje_id=PJ,
+            cantidad_curacion=mala,
+        )
+        assert res.ok is False
+
+
+def test_usar_consumible_curacion_rechaza_cantidad_booleana(entorno):
+    """Boolean healing amount is rejected."""
+    reg, _, gestor = entorno
+    _crear_ficha_hp(gestor, hp_actual=10, hp_max=20, inventario=[_pocion()])
+    res = reg.dispatch(
+        "inventario.usar_consumible_curacion", ctx=None,
+        campaña_id=CAMP, personaje_id=PJ,
+        cantidad_curacion=True,
+    )
+    assert res.ok is False
+
+
+def test_usar_consumible_curacion_falta_parametros(entorno):
+    """Missing required parameters."""
+    reg, _, gestor = entorno
+    _crear_ficha_hp(gestor, hp_actual=10, hp_max=20, inventario=[_pocion()])
+    res = reg.dispatch(
+        "inventario.usar_consumible_curacion", ctx=None,
+        campaña_id=None, personaje_id=PJ,
+    )
+    assert res.ok is False
+
+
+def test_usar_consumible_curacion_registra_eventos(entorno):
+    """Two events are registered: consumible_usado + curacion_aplicada."""
+    reg, eventos, gestor = entorno
+    _crear_ficha_hp(gestor, hp_actual=10, hp_max=20, inventario=[_pocion()])
+    reg.dispatch(
+        "inventario.usar_consumible_curacion", ctx=None,
+        campaña_id=CAMP, personaje_id=PJ,
+    )
+    tipos = [e.tipo for e in eventos.listar(CAMP)]
+    assert tipos == ["consumible_usado", "curacion_aplicada"]
+
+
+def test_usar_consumible_curacion_evento_consumible_datos(entorno):
+    """consumible_usado event contains correct data."""
+    reg, eventos, gestor = entorno
+    _crear_ficha_hp(gestor, hp_actual=10, hp_max=20, inventario=[_pocion(cantidad=3)])
+    reg.dispatch(
+        "inventario.usar_consumible_curacion", ctx=None,
+        campaña_id=CAMP, personaje_id=PJ,
+        motivo="prueba",
+    )
+    ev = eventos.listar(CAMP)[0]
+    assert ev.tipo == "consumible_usado"
+    assert ev.datos["cantidad_antes"] == 3
+    assert ev.datos["cantidad_despues"] == 2
+    assert ev.datos["cantidad_consumida"] == 1
+    assert ev.datos["motivo"] == "prueba"
+
+
+def test_usar_consumible_curacion_evento_curacion_datos(entorno):
+    """curacion_aplicada event contains correct data."""
+    reg, eventos, gestor = entorno
+    _crear_ficha_hp(gestor, hp_actual=10, hp_max=20, inventario=[_pocion()])
+    reg.dispatch(
+        "inventario.usar_consumible_curacion", ctx=None,
+        campaña_id=CAMP, personaje_id=PJ,
+        cantidad_curacion=5,
+    )
+    ev = eventos.listar(CAMP)[1]
+    assert ev.tipo == "curacion_aplicada"
+    assert ev.datos["cantidad"] == 5
+    assert ev.datos["hp_antes"] == 10
+    assert ev.datos["hp_despues"] == 15
+
+
+def test_usar_consumible_curacion_dispatch_api(entorno):
+    """API dispatch works."""
+    reg, _, gestor = entorno
+    _crear_ficha_hp(gestor, hp_actual=10, hp_max=20, inventario=[_pocion()])
+    res = reg.dispatch_api(
+        "inventario_usar_consumible_curacion", ctx=None,
+        campaña_id=CAMP, personaje_id=PJ,
+    )
+    assert res.ok
+
+
+def test_usar_consumible_curacion_estado_vital_incluido(entorno):
+    """Result includes estado_vital before and after."""
+    reg, _, gestor = entorno
+    _crear_ficha_hp(gestor, hp_actual=10, hp_max=20, inventario=[_pocion()])
+    res = reg.dispatch(
+        "inventario.usar_consumible_curacion", ctx=None,
+        campaña_id=CAMP, personaje_id=PJ,
+    )
+    assert res.ok
+    assert "estado_vital_antes" in res.datos
+    assert "estado_vital_despues" in res.datos
+    assert res.datos["estado_vital_antes"] == "herido"  # 10/20 = 50%
+    assert res.datos["estado_vital_despues"] == "herido"  # 14/20 = 70%
+
+
+def test_usar_consumible_curacion_default_item_nombre(entorno):
+    """Default item_nombre is 'poción de curación'."""
+    reg, _, gestor = entorno
+    _crear_ficha_hp(gestor, hp_actual=10, hp_max=20, inventario=[_pocion()])
+    res = reg.dispatch(
+        "inventario.usar_consumible_curacion", ctx=None,
+        campaña_id=CAMP, personaje_id=PJ,
+        # no item_nombre provided
+    )
+    assert res.ok

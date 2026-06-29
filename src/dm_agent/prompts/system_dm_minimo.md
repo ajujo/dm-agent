@@ -140,14 +140,38 @@ Mientras no exista un sistema de consumibles curativos reales, `hp_xp_aplicar_cu
 
 - "¿Tengo alguna poción?" → consultar inventario.
 - "Mira si Tyr tiene pociones." → consultar inventario.
-- "Uso una poción de mi inventario." → consultar inventario (pero explica que el consumo real queda pendiente).
+- "Uso una poción de mi inventario." → `inventario_usar_consumible_curacion`.
 
 **Incorrecto:**
 
 - Consultar inventario primero y rechazar la curación porque no hay poción listada.
 - Bloquear la curación declarativa por inventario vacío.
 
-El consumo real de pociones e inventario curativo queda pendiente de una fase futura.
+## Consumibles curativos desde inventario (F5.8.3)
+
+Cuando el usuario quiere usar un consumible curativo **desde su inventario**, usa `inventario_usar_consumible_curacion`. Esta herramienta busca el objeto por nombre, consume 1 unidad y aplica curación.
+
+- **Curación declarativa** ("uso una poción de curación sobre Tyr y recupera 4 HP") → `hp_xp_aplicar_curacion` (no consume inventario).
+- **Consumible inventariado** ("uso una poción de mi inventario", "gasto una poción de mi mochila") → `inventario_usar_consumible_curacion` (consume 1 unidad, aplica curación).
+
+La herramienta recibe:
+- `campaña_id`, `personaje_id` (obligatorios).
+- `item_nombre` (por defecto "poción de curación").
+- `cantidad_curacion` (por defecto 4 HP).
+- `motivo` (contexto narrativo, opcional).
+
+**Correcto:**
+
+- "Uso una poción de mi inventario." → `inventario_usar_consumible_curacion`.
+- "Gasto una poción de mi mochila." → `inventario_usar_consumible_curacion`.
+- "Uso una poción de curación sobre Tyr y recupera 4 HP." → `hp_xp_aplicar_curacion` con cantidad=4.
+
+**Incorrecto:**
+
+- "Uso una poción de mi inventario" → `hp_xp_aplicar_curacion` (debería consumir inventario).
+- "Uso una poción de curación sobre Tyr" → `inventario_usar_consumible_curacion` (es curación declarativa).
+- Inventar que el personaje tiene pociones sin consultar inventario.
+- Consumir más de 1 unidad por llamada.
 
 ## Descanso básico (F5.8.2)
 

@@ -1,6 +1,6 @@
-# Tools `inventario.*` (F3.6)
+# Tools `inventario.*` (F3.6, F5.8.3)
 
-> Módulo: `dm_agent.herramientas.inventario` · Fase: F3.6
+> Módulo: `dm_agent.herramientas.inventario` · Fases: F3.6, F5.8.3
 
 ## Propósito
 
@@ -22,6 +22,7 @@ narrativo (llaves, pociones, pistas, armas…), sin simulador táctico.
 | `inventario.quitar` | `inventario_quitar` | sí | `objeto_quitado` |
 | `inventario.equipar` | `inventario_equipar` | sí | `objeto_equipado` |
 | `inventario.desequipar` | `inventario_desequipar` | sí | `objeto_desequipado` |
+| `inventario.usar_consumible_curacion` | `inventario_usar_consumible_curacion` | sí | `consumible_usado`, `curacion_aplicada` |
 
 > El nombre interno usa español (`añadir`); el nombre API translitera a ASCII
 > (`ñ→n`) por compatibilidad OpenAI: `inventario_anadir`.
@@ -94,3 +95,71 @@ errores=[...])`. Nunca se propaga un traceback al LLM.
 
 Esto es la base para **exploración, recompensas/loot y combate** futuros. D17
 permitirá adaptar carga, economía y loot a un estilo narrativo más adelante.
+
+## F5.8.3: Consumibles curativos desde inventario
+
+### `inventario_usar_consumible_curacion`
+
+Usa un consumible curativo del inventario (poción de curación). Busca el objeto
+por nombre, consume 1 unidad y aplica curación.
+
+**Inputs:**
+```json
+{
+  "campaña_id": "...",
+  "personaje_id": "...",
+  "item_nombre": "poción de curación",  // opcional, default: "poción de curación"
+  "cantidad_curacion": 4,               // opcional, default: 4
+  "motivo": "..."                       // opcional
+}
+```
+
+**Comportamiento:**
+- Busca en el inventario un objeto cuyo nombre coincida con una poción de curación
+  (insensible a acentos/mayúsculas)
+- Nombres reconocidos: "poción de curación", "pocion de curacion", "poción",
+  "pocion", "poción curativa", "pocion curativa"
+- Consume 1 unidad (si queda 0, elimina el objeto)
+- Aplica curación (por defecto 4 HP), no supera `hp_max`
+- Desde 0 HP: limpia `estabilizado`, resetea salvaciones de muerte a 0/0
+- Registra dos eventos: `consumible_usado` (inventario) + `curacion_aplicada` (curación)
+
+**Output (éxito):**
+```json
+{
+  "ok": true,
+  "personaje_id": "pj_tyr",
+  "item_nombre": "Poción de curación",
+  "consumido": true,
+  "cantidad_consumida": 1,
+  "hp_antes": 10,
+  "hp_despues": 14,
+  "hp_max": 20,
+  "curacion_solicitada": 4,
+  "curacion_aplicada": 4,
+  "fuente": "Poción de curación",
+  "inventario_actualizado": true,
+  "estado_vital_antes": "herido",
+  "estado_vital_despues": "herido",
+  "estabilizado": false,
+  "salvaciones_muerte": {"exitos": 0, "fallos": 0},
+  "motivo": "..."
+}
+```
+
+**Errores:**
+- No se encontró poción en el inventario
+- `cantidad_curacion` no es entero positivo
+- Faltan `campaña_id` o `personaje_id`
+
+**Selección contextual:**
+- "uso una poción de mi inventario" → `inventario_usar_consumible_curacion`
+- "gasto una poción de mi mochila" → `inventario_usar_consumible_curacion`
+- "bebo una poción de mi bolsa" → `inventario_usar_consumible_curacion`
+- "uso una poción de curación sobre Tyr y recupera 4 HP" → `hp_xp_aplicar_curacion` (declarativa)
+
+**Límites (F5.8.3):**
+- Sin fórmulas 2d4+2 (curación determinista)
+- Sin pociones superiores
+- Sin economía, rareza, peso/capacidad
+- Sin medicina, heridas persistentes, descanso adicional

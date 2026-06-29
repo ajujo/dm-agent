@@ -48,7 +48,16 @@ TOOLS_INVENTARIO = frozenset(
         "inventario_quitar",
         "inventario_equipar",
         "inventario_desequipar",
+        "inventario_usar_consumible_curacion",
         "ficha_leer",
+    }
+)
+
+# F5.8.3: herramientas de consumible curativo desde inventario.
+TOOLS_CONSUMIBLE_CURACION = frozenset(
+    {
+        "inventario_usar_consumible_curacion",
+        "inventario_listar",
     }
 )
 
@@ -338,6 +347,16 @@ _PATRON_ACCION_INVENTARIO_EXPLICITA = re.compile(
     r"|mochila|bolsa|comprueba|busca|tengo|tenemos|consumir|gasto|gasta)\b"
 )
 
+# F5.8.3: patrones para distinguir consumible inventariado de curación declarativa.
+# "uso una poción de mi inventario" → consumible inventariado.
+# "uso una poción de curación sobre Tyr y recupera 4 HP" → curación declarativa.
+
+_PATRON_CONSUMIBLE_INVENTARIADO = re.compile(
+    r"\b(?:de mi inventario|de la mochila|de mi bolsa|del inventario"
+    r"|consume una|gasto una|gasta una|bebo una|beber una|consumir una"
+    r"|usar.*de mi|usar.*de la mochila|usar.*del inventario)\b"
+)
+
 
 def _sin_acentos(texto: str) -> str:
     """Translitera a ASCII quitando diacríticos, para que la detección de
@@ -452,7 +471,14 @@ def seleccionar_tools_para_turno(
     if coincide_consecuencia:
         seleccion |= TOOLS_CONSECUENCIA
     if coincide_curacion:
-        seleccion |= TOOLS_CURACION
+        # F5.8.3: distinguir consumible inventariado de curación declarativa.
+        # "uso una poción de mi inventario" → consumible (exponer tool de inventario).
+        # "uso una poción de curación sobre Tyr y recupera 4 HP" → declarativa.
+        coincide_consumible = bool(_PATRON_CONSUMIBLE_INVENTARIADO.search(texto_norm))
+        if coincide_consumible:
+            seleccion |= TOOLS_CONSUMIBLE_CURACION
+        else:
+            seleccion |= TOOLS_CURACION
     if coincide_descanso:
         seleccion |= TOOLS_DESCANSO
 

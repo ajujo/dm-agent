@@ -396,3 +396,71 @@ def test_f57a1_ataque_tipico_no_expone_salvaciones_muerte():
     assert sel is not None
     assert "hp_xp_tirar_salvacion_muerte" not in sel
     assert "hp_xp_estabilizar_personaje" not in sel
+
+
+# --- F5.8.3: consumible curativo desde inventario ----------------------------
+
+
+def test_f583_consumible_inventariado_expone_tool_consumible():
+    """F5.8.3: 'uso una poción de mi inventario' expone inventario_usar_consumible_curacion."""
+    sel = seleccionar_tools_para_turno("Uso una poción de mi inventario.")
+    assert sel is not None
+    assert "inventario_usar_consumible_curacion" in sel
+    assert "inventario_listar" in sel
+
+
+def test_f583_consumible_de_mochila_expone_tool_consumible():
+    """F5.8.3: 'gasto una poción de mi mochila' expone inventario_usar_consumible_curacion."""
+    sel = seleccionar_tools_para_turno("Gasto una poción de mi mochila.")
+    assert sel is not None
+    assert "inventario_usar_consumible_curacion" in sel
+
+
+def test_f583_consumible_bebo_expone_tool_consumible():
+    """F5.8.3: 'bebo una poción' expone inventario_usar_consumible_curacion."""
+    sel = seleccionar_tools_para_turno("Bebo una poción de mi bolsa.")
+    assert sel is not None
+    assert "inventario_usar_consumible_curacion" in sel
+
+
+def test_f583_curacion_declarativa_no_expone_consumible():
+    """F5.8.3: 'uso una poción de curación sobre Tyr' expone curación declarativa, no consumible."""
+    sel = seleccionar_tools_para_turno("Uso una poción de curación sobre Tyr y recupera 4 HP.")
+    assert sel is not None
+    assert "hp_xp_aplicar_curacion" in sel
+    assert "hp_xp_consultar_estado_vital" in sel
+
+
+def test_f583_curacion_con_magia_no_expone_consumible():
+    """F5.8.3: 'curo con magia' expone curación declarativa, no consumible."""
+    sel = seleccionar_tools_para_turno("Curo a Tyr 4 HP con magia curativa.")
+    assert sel is not None
+    assert "hp_xp_aplicar_curacion" in sel
+
+
+def test_f583_consumible_con_acentos():
+    """F5.8.3: Consumible con acentos funciona correctamente."""
+    sel = seleccionar_tools_para_turno("Uso una poción de mi inventario.")
+    assert sel is not None
+    assert "inventario_usar_consumible_curacion" in sel
+
+
+def test_f583_consumible_sin_acentos():
+    """F5.8.3: Consumible sin acentos funciona correctamente."""
+    sel = seleccionar_tools_para_turno("Uso una pocion de mi inventario.")
+    assert sel is not None
+    assert "inventario_usar_consumible_curacion" in sel
+
+
+def test_f583_consumible_consume_una():
+    """F5.8.3: 'consume una poción' expone inventario_usar_consumible_curacion."""
+    sel = seleccionar_tools_para_turno("Consume una poción de curación.")
+    assert sel is not None
+    assert "inventario_usar_consumible_curacion" in sel
+
+
+def test_f583_consumible_gasta_una():
+    """F5.8.3: 'gasta una poción' expone inventario_usar_consumible_curacion."""
+    sel = seleccionar_tools_para_turno("Gasta una poción del inventario.")
+    assert sel is not None
+    assert "inventario_usar_consumible_curacion" in sel

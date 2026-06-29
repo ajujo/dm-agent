@@ -258,9 +258,9 @@ def test_prompt_indica_inventario_solo_si_usuario_lo_pide():
 
 
 def test_prompt_documenta_consumo_real_pendiente():
-    """F5.8.1b: el prompt documenta que consumo real de inventario queda pendiente."""
-    assert "consumo real" in _PROMPT
-    assert "pendiente" in _PROMPT
+    """F5.8.3: el prompt documenta consumibles curativos desde inventario."""
+    assert "consumible" in _PROMPT
+    assert "inventario_usar_consumible_curacion" in _PROMPT
 
 
 def test_prompt_mantiene_prohibicion_descanso_como_recuperacion_f581b():
