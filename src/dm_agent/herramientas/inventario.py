@@ -1,4 +1,4 @@
-"""Tools deterministas de inventario simple (F3.6, F5.8.3).
+"""Tools deterministas de inventario simple (F3.6, F5.8.3, F5.8.3a).
 
 `inventario.listar`, `inventario.añadir`, `inventario.quitar`,
 `inventario.equipar`, `inventario.desequipar`,
@@ -11,8 +11,11 @@ semánticos de inventario deben hacerse con estas tools, no con `ficha.actualiza
 (que es genérica/administrativa).
 
 F5.8.3: `inventario.usar_consumible_curacion` consume una poción de curación
-del inventario y aplica curación al personaje. No implementa fórmulas 2d4+2
-ni economía; usa curación determinista por defecto (4 HP).
+del inventario y aplica curación al personaje.
+
+F5.8.3a: La poción básica de curación usa la fórmula 2d4+2 cuando no se
+proporciona una cantidad explícita. Si el usuario da cantidad_curacion, se
+respeta ese valor como curación manual.
 
 Coherente con D17 (D&D 5.5 narrativo en solitario): inventario simple y narrativo
 (objetos de aventura, llaves, pociones, armas…). NO hay peso/carga, oro/economía,
@@ -31,6 +34,7 @@ from dm_agent.esquemas.ficha import Ficha, ObjetoInventario
 from dm_agent.estado.eventos import RegistroEventosEstado
 from dm_agent.estado.gestor import ErrorEstado, ErrorEstadoNoEncontrado, GestorEstado
 from dm_agent.herramientas.base import ResultadoHerramienta
+from dm_agent.herramientas.dados import tirar as tirar_dados
 from dm_agent.herramientas.hp_xp import estado_vital
 
 _ACTOR_DM = "dm"
@@ -344,20 +348,20 @@ def _es_pocion_curacion(nombre: str) -> bool:
 
 
 class _ToolUsarConsumibleCuracion(_ToolInventarioBase):
-    """F5.8.3: consume una poción de curación del inventario y aplica curación.
+    """F5.8.3/F5.8.3a: consume una poción de curación del inventario y aplica curación.
 
     Busca por nombre (insensible a mayúsculas/acentos), consume 1 unidad,
-    aplica curación (por defecto 4 HP si no se especifica), no supera hp_max,
+    aplica curación (2d4+2 si no se especifica cantidad_curacion), no supera hp_max,
     limpia estabilizado y resetea salvaciones si cura desde 0 HP.
 
-    No implementa fórmulas 2d4+2 ni economía.
+    Si cantidad_curacion viene explícitamente, se respeta ese valor.
     """
 
     nombre = "inventario.usar_consumible_curacion"
     descripcion = (
         "Usa un consumible curativo del inventario (poción de curación). "
         "Busca el objeto por nombre, consume 1 unidad y aplica curación. "
-        "Si no se especifica cantidad_curacion, usa 4 HP por defecto. "
+        "Si no se especifica cantidad_curacion, tira 2d4+2. "
         "No supera hp_max. Desde 0 HP: limpia estabilización y resetea salvaciones de muerte."
     )
     modifica = ["ficha", "eventos"]
@@ -372,7 +376,7 @@ class _ToolUsarConsumibleCuracion(_ToolInventarioBase):
             },
             "cantidad_curacion": {
                 "type": "integer",
-                "description": "Puntos de curación. Si no se proporciona, usa 4 por defecto.",
+                "description": "Puntos de curación. Si no se proporciona, tira 2d4+2.",
             },
             "motivo": {
                 "type": "string",
@@ -392,18 +396,19 @@ class _ToolUsarConsumibleCuracion(_ToolInventarioBase):
             )
 
         item_nombre = args.get("item_nombre", "poción de curación")
-        cantidad_curacion = args.get("cantidad_curacion", 4)
+        cantidad_curacion = args.get("cantidad_curacion")
         motivo = args.get("motivo", "")
 
-        # Validar cantidad_curacion
-        if isinstance(cantidad_curacion, bool) or not isinstance(cantidad_curacion, int):
-            return ResultadoHerramienta(
-                ok=False, errores=["'cantidad_curacion' debe ser un entero"]
-            )
-        if cantidad_curacion <= 0:
-            return ResultadoHerramienta(
-                ok=False, errores=["'cantidad_curacion' debe ser > 0"]
-            )
+        # Validar cantidad_curacion si viene explícitamente
+        if cantidad_curacion is not None:
+            if isinstance(cantidad_curacion, bool) or not isinstance(cantidad_curacion, int):
+                return ResultadoHerramienta(
+                    ok=False, errores=["'cantidad_curacion' debe ser un entero"]
+                )
+            if cantidad_curacion <= 0:
+                return ResultadoHerramienta(
+                    ok=False, errores=["'cantidad_curacion' debe ser > 0"]
+                )
 
         ficha, err = self._cargar(campaña_id, personaje_id)
         if err:
@@ -434,6 +439,19 @@ class _ToolUsarConsumibleCuracion(_ToolInventarioBase):
 
         obj = inventario[obj_idx]
         cantidad_antes = obj["cantidad"]
+
+        # Determinar curación: explícita o 2d4+2
+        curacion_formula = None
+        curacion_tirada = None
+        if cantidad_curacion is None:
+            tirada = tirar_dados("2d4+2")
+            cantidad_curacion = tirada.total
+            curacion_formula = "2d4+2"
+            curacion_tirada = {
+                "dados": tirada.dados,
+                "modificador": tirada.modificador,
+                "total": tirada.total,
+            }
 
         # Consumir 1 unidad
         if cantidad_antes <= 1:
@@ -508,6 +526,7 @@ class _ToolUsarConsumibleCuracion(_ToolInventarioBase):
                     "hp_antes": hp_antes,
                     "hp_despues": hp_despues,
                     "fuente": obj["nombre"],
+                    "formula": curacion_formula,
                     "motivo": motivo,
                 },
             ),
@@ -534,6 +553,10 @@ class _ToolUsarConsumibleCuracion(_ToolInventarioBase):
             },
             "motivo": motivo,
         }
+
+        if curacion_formula is not None:
+            data["curacion_formula"] = curacion_formula
+            data["curacion_tirada"] = curacion_tirada
 
         return ResultadoHerramienta(ok=True, datos=data)
 

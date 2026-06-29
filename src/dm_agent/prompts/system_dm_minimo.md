@@ -147,7 +147,7 @@ Mientras no exista un sistema de consumibles curativos reales, `hp_xp_aplicar_cu
 - Consultar inventario primero y rechazar la curación porque no hay poción listada.
 - Bloquear la curación declarativa por inventario vacío.
 
-## Consumibles curativos desde inventario (F5.8.3)
+## Consumibles curativos desde inventario (F5.8.3/F5.8.3a)
 
 Cuando el usuario quiere usar un consumible curativo **desde su inventario**, usa `inventario_usar_consumible_curacion`. Esta herramienta busca el objeto por nombre, consume 1 unidad y aplica curación.
 
@@ -157,8 +157,10 @@ Cuando el usuario quiere usar un consumible curativo **desde su inventario**, us
 La herramienta recibe:
 - `campaña_id`, `personaje_id` (obligatorios).
 - `item_nombre` (por defecto "poción de curación").
-- `cantidad_curacion` (por defecto 4 HP).
+- `cantidad_curacion` (opcional; si no se proporciona, la poción básica cura 2d4+2).
 - `motivo` (contexto narrativo, opcional).
+
+**Fórmula de la poción básica de curación:** 2d4+2 (rango 4-10). Si el usuario usa una poción desde inventario y no da cantidad concreta, usa `inventario_usar_consumible_curacion`; no inventes un valor fijo.
 
 **Correcto:**
 

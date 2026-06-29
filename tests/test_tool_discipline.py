@@ -263,6 +263,16 @@ def test_prompt_documenta_consumo_real_pendiente():
     assert "inventario_usar_consumible_curacion" in _PROMPT
 
 
+def test_prompt_contiene_formula_2d4_mas_2():
+    """F5.8.3a: el prompt contiene la fórmula 2d4+2 para pociones básicas."""
+    assert "2d4+2" in _PROMPT
+
+
+def test_prompt_no_contiene_formula_2d4_mas_1():
+    """F5.8.3a: el prompt no contiene 2d4+1 como regla de poción básica."""
+    assert "2d4+1" not in _PROMPT
+
+
 def test_prompt_mantiene_prohibicion_descanso_como_recuperacion_f581b():
     """F5.8.1b/F5.8.2: el prompt mantiene la prohibición de descanso como recuperación de salud sin tool."""
     assert "hp_xp_aplicar_descanso" in _PROMPT

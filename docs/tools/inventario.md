@@ -96,7 +96,7 @@ errores=[...])`. Nunca se propaga un traceback al LLM.
 Esto es la base para **exploración, recompensas/loot y combate** futuros. D17
 permitirá adaptar carga, economía y loot a un estilo narrativo más adelante.
 
-## F5.8.3: Consumibles curativos desde inventario
+## F5.8.3/F5.8.3a: Consumibles curativos desde inventario
 
 ### `inventario_usar_consumible_curacion`
 
@@ -109,7 +109,7 @@ por nombre, consume 1 unidad y aplica curación.
   "campaña_id": "...",
   "personaje_id": "...",
   "item_nombre": "poción de curación",  // opcional, default: "poción de curación"
-  "cantidad_curacion": 4,               // opcional, default: 4
+  "cantidad_curacion": null,            // opcional, default: 2d4+2
   "motivo": "..."                       // opcional
 }
 ```
@@ -120,11 +120,38 @@ por nombre, consume 1 unidad y aplica curación.
 - Nombres reconocidos: "poción de curación", "pocion de curacion", "poción",
   "pocion", "poción curativa", "pocion curativa"
 - Consume 1 unidad (si queda 0, elimina el objeto)
-- Aplica curación (por defecto 4 HP), no supera `hp_max`
+- **F5.8.3a:** Si `cantidad_curacion` no se proporciona, tira **2d4+2** (rango 4-10).
+  Si se proporciona, se respeta ese valor como curación manual.
+- No supera `hp_max`
 - Desde 0 HP: limpia `estabilizado`, resetea salvaciones de muerte a 0/0
 - Registra dos eventos: `consumible_usado` (inventario) + `curacion_aplicada` (curación)
 
-**Output (éxito):**
+**Output (éxito, con fórmula 2d4+2):**
+```json
+{
+  "ok": true,
+  "personaje_id": "pj_tyr",
+  "item_nombre": "Poción de curación",
+  "consumido": true,
+  "cantidad_consumida": 1,
+  "hp_antes": 10,
+  "hp_despues": 16,
+  "hp_max": 20,
+  "curacion_solicitada": 6,
+  "curacion_aplicada": 6,
+  "curacion_formula": "2d4+2",
+  "curacion_tirada": {"dados": [3, 3], "modificador": 2, "total": 8},
+  "fuente": "Poción de curación",
+  "inventario_actualizado": true,
+  "estado_vital_antes": "herido",
+  "estado_vital_despues": "herido",
+  "estabilizado": false,
+  "salvaciones_muerte": {"exitos": 0, "fallos": 0},
+  "motivo": "..."
+}
+```
+
+**Output (éxito, cantidad explícita):**
 ```json
 {
   "ok": true,
@@ -158,8 +185,7 @@ por nombre, consume 1 unidad y aplica curación.
 - "bebo una poción de mi bolsa" → `inventario_usar_consumible_curacion`
 - "uso una poción de curación sobre Tyr y recupera 4 HP" → `hp_xp_aplicar_curacion` (declarativa)
 
-**Límites (F5.8.3):**
-- Sin fórmulas 2d4+2 (curación determinista)
+**Límites (F5.8.3/F5.8.3a):**
 - Sin pociones superiores
 - Sin economía, rareza, peso/capacidad
 - Sin medicina, heridas persistentes, descanso adicional
