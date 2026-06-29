@@ -338,6 +338,15 @@ Cada issue: contexto → tareas → archivos → criterios de aceptación → te
 ### #F9-03 — Adaptador llama.cpp server
 ### #F9-04 — Adaptador LM Studio
 ### #F9-05 — Adaptador Open WebUI
+### #F5.10.1 — Transición básica de escena y elección de ruta
+- **Contexto.** Necesitamos una tool mínima para registrar y resolver transiciones de escena cuando el jugador elige explícitamente una ruta o entra en una nueva zona.
+- **Tareas.** Crear `escena.transicionar`, definir 5 escenas, aliases de destino, registro narrativo, selección contextual, reglas de prompt.
+- **Archivos.** `src/dm_agent/herramientas/escena.py`, `src/dm_agent/nucleo/seleccion_tools.py`, `src/dm_agent/prompts/system_dm_minimo.md`, `docs/tools/escena.md`.
+- **Aceptación.** 68 tests pasando, no cambia HP/inventario/combate/daño, prompt distingue transición de exploración.
+- **Tests.** `tests/test_escena_transicionar_f5101.py`.
+- **Dep.** F5.9.2b.
+- **P.** P1.
+
 ### #F9-06 — Selector de perfil en runtime
 - **P.** P2.
 

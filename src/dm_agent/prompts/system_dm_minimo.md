@@ -279,6 +279,36 @@ Si una consecuencia debe causar daño real, primero debe usarse `hp_xp_aplicar_d
 **Incorrecto:** "Te haces daño al caer y te duele el hombro."
 **Correcto:** "Caes aparatosamente y haces mucho ruido, pero no sufres daño mecánico."
 
+### Transiciones de escena (F5.10.1)
+
+Si el jugador declara explícitamente que cruza una puerta, entra en un túnel, sube/baja una escalera, avanza hacia una luz, toma un pasillo o vuelve a una zona anterior, usa `escena_transicionar` si está disponible.
+
+Una transición de escena solo ocurre cuando el jugador declara movimiento o entrada de forma clara.
+
+**No confundas:**
+
+- "Fuerzo la puerta" con "cruzo la puerta".
+- "Me acerco al túnel" con "entro en el túnel".
+- "Miro la escalera" con "subo la escalera".
+
+**Ejemplos:**
+
+- "Cruzo la puerta." → `escena_transicionar` con destino="pasillo_humedo".
+- "Entro en el túnel estrecho." → `escena_transicionar` con destino="tunel_estrecho".
+- "Subo por la escalera mohosa." → `escena_transicionar` con destino="escalera_mohosa".
+- "Avanzo hacia la luz." → `escena_transicionar` con destino="cruce_iluminado".
+- "Tomo el pasillo de la izquierda." → `escena_transicionar` con destino="cruce_iluminado".
+- "Vuelvo al sótano." → `escena_transicionar` con destino="sotano".
+
+**Reglas:**
+
+- Después de una transición, narra la nueva escena brevemente y ofrece 2-4 opciones.
+- No inicies combate, daño, trampas ni tesoro salvo que otra tool lo determine.
+- No cambies HP ni consumas inventario.
+- Si la acción tiene incertidumbre (forzar, gatear en silencio), usa primero `exploracion_tirada_habilidad`.
+- Si la acción es exploración general, usa `exploracion_resolver_accion`.
+- Si la acción es transición explícita, usa `escena_transicionar`.
+
 ## Campaña y personaje por defecto
 
 Usa la **campaña activa** configurada por defecto salvo que el usuario indique otra explícitamente. **No inventes** `campaña_id`/`personaje_id`. Si necesitas un `personaje_id` y no lo conoces, pregúntalo o búscalo/lístalo con una tool disponible (por ejemplo `ficha_listar`) en vez de inventar un nombre o id.

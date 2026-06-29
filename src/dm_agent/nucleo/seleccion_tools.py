@@ -166,6 +166,13 @@ TOOLS_EXPLORACION_TIRADA = frozenset(
     }
 )
 
+# F5.10.1: herramientas de transición de escena.
+TOOLS_TRANSICION = frozenset(
+    {
+        "escena_transicionar",
+    }
+)
+
 # -- Palabras clave por categoría --------------------------------------------
 
 _PALABRAS_FICHA = {
@@ -441,6 +448,40 @@ _PALABRAS_EXPLORACION_TIRADA = {
     "tirada de investigacion",
 }
 
+# F5.10.1: palabras clave para transición de escena.
+# Se activan cuando el usuario declara movimiento explícito hacia una nueva zona:
+# cruzar puerta, entrar en túnel, subir/bajar escalera, avanzar hacia luz,
+# tomar pasillo, volver a zona anterior.
+_PALABRAS_TRANSICION = {
+    "cruzo la puerta",
+    "cruzo el umbral",
+    "cruzo por la puerta",
+    "entro por la puerta",
+    "entro en el túnel",
+    "entro en el tunel",
+    "me meto en el túnel",
+    "me meto en el tunel",
+    "gateo por el túnel",
+    "gateo por el tunel",
+    "subo la escalera",
+    "subo por la escalera",
+    "bajo la escalera",
+    "bajo por la escalera",
+    "avanzo hacia la luz",
+    "voy hacia la luz",
+    "avanzo por el pasillo",
+    "tomo el pasillo de la izquierda",
+    "tomo el pasillo de la derecha",
+    "tomo el pasillo izquierdo",
+    "tomo el pasillo derecho",
+    "vuelvo al sótano",
+    "vuelvo al sotano",
+    "regreso al sótano",
+    "regreso al sotano",
+    "vuelvo atrás",
+    "regreso atrás",
+}
+
 # F6.5.2b: patrones de acción explícita para ficha e inventario.
 # Permiten distinguir "lee la ficha de Tyr" (explícito) de "Tyr ataca" (nombre).
 # Y "equipa la espada" (explícito) de "ataca con espada" (arma como objeto).
@@ -495,6 +536,7 @@ _PATRON_CURACION = _compilar_patron(_PALABRAS_CURACION)
 _PATRON_DESCANSO = _compilar_patron(_PALABRAS_DESCANSO)
 _PATRON_EXPLORACION = _compilar_patron(_PALABRAS_EXPLORACION)
 _PATRON_EXPLORACION_TIRADA = _compilar_patron(_PALABRAS_EXPLORACION_TIRADA)
+_PATRON_TRANSICION = _compilar_patron(_PALABRAS_TRANSICION)
 
 
 def seleccionar_tools_para_turno(
@@ -531,6 +573,7 @@ def seleccionar_tools_para_turno(
     coincide_descanso = bool(_PATRON_DESCANSO.search(texto_norm))
     coincide_exploracion = bool(_PATRON_EXPLORACION.search(texto_norm))
     coincide_exploracion_tirada = bool(_PATRON_EXPLORACION_TIRADA.search(texto_norm))
+    coincide_transicion = bool(_PATRON_TRANSICION.search(texto_norm))
 
     # F6.5.2b: detección de acción explícita para ficha e inventario.
     # "lee la ficha de Tyr" → acción explícita de ficha.
@@ -556,6 +599,7 @@ def seleccionar_tools_para_turno(
             coincide_descanso,
             coincide_exploracion,
             coincide_exploracion_tirada,
+            coincide_transicion,
         )
     ):
         return None
@@ -601,6 +645,8 @@ def seleccionar_tools_para_turno(
         seleccion |= TOOLS_EXPLORACION
     if coincide_exploracion_tirada:
         seleccion |= TOOLS_EXPLORACION_TIRADA
+    if coincide_transicion:
+        seleccion |= TOOLS_TRANSICION
 
     # Las categorías de combate específicas (ataque/iniciativa/reacción) son
     # subconjuntos deliberadamente pequeños: si alguna coincide, no se cae al

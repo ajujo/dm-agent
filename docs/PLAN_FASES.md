@@ -138,7 +138,7 @@ Subfases:
 
 **Tests.** `tests/test_combate_narrativo.py`, `tests/test_tools_combate.py` ✅ F5.1 / F5.1.1 / F5.2 / F5.3 / F5.4 / F5.5; `tests/test_iniciativa_turnos.py` ✅ F5.2; `tests/test_ataques_combate.py` ✅ F5.3 / F5.4; `tests/test_reacciones_combate.py` ✅ F5.5; `tests/test_combate_integrado_f5.py` ✅ F5.6; `tests/test_tools_hp_xp.py` ✅ F5.7a (salvaciones de muerte, estabilización, daño → 0 HP), ✅ F5.8.1 (curación desde 0 HP, limpieza de estabilizado, reseteo de salvaciones, selección contextual), ✅ F5.8.1b (política de curación declarativa vs inventario, selección contextual sin inventario para curación declarativa, regresión de mecánicas); `tests/test_tools_consecuencia.py` ✅ F5.7b.1 (28 tests: registro, ejecución, tipos, severidad, advertencias, persistencia, selección contextual); `tests/test_tool_discipline.py` ✅ F5.7b.2 (11 tests: reglas de narración tras caída en el prompt), ✅ F5.8.1 (6 tests: reglas de curación en el prompt), ✅ F5.8.1b (6 tests: política de curación declarativa vs inventario en el prompt); `tests/test_tools_inventario.py` ✅ F5.8.3 (20 tests: consumibles curativos desde inventario, consumo de pociones, curación, eventos, validaciones); `tests/test_tool_selection.py` ✅ F5.8.3 (9 tests: selección contextual consumible vs curación declarativa).
 
-**Definición de hecho (F5.1 / F5.1.1 / F5.2 / F5.3 / F5.4 / F5.5 / F5.6 / F5.7a / F5.7b.1 / F5.7b.2 / F5.8.1 / F5.8.1b / F5.8.3 / F5.9.2 / F5.9.2a / F5.9.2b).**
+**Definición de hecho (F5.1 / F5.1.1 / F5.2 / F5.3 / F5.4 / F5.5 / F5.6 / F5.7a / F5.7b.1 / F5.7b.2 / F5.8.1 / F5.8.1b / F5.8.3 / F5.9.2 / F5.9.2a / F5.9.2b / F5.10.1).**
 El agente ya puede gestionar combates narrativos mínimos con enemigos
 simples y daño auditable, con vocabulario y distancias alineadas al estilo
 D&D narrativo sin grid; ya puede **tirar iniciativa clásica y avanzar
@@ -203,9 +203,23 @@ F5.9.2 completado: tiradas simples de habilidad en exploración con 6 habilidade
 
 **No cambia la mecánica de tiradas.** No cambia HP. No consume inventario. No inicia combate automáticamente.
 
-> No es parte de la "Fase 6" de creación de mundo (más abajo): es una
-> corrección de robustez del agente, descubierta durante la prueba manual de
-> F5.6 con un endpoint real (vLLM, perfil `rapido`).
+## F5.10.1 — Transición básica de escena y elección de ruta
+
+**Objetivo.** ✅ **Implementada** — Tool mínima para registrar y resolver transiciones de escena cuando el jugador elige explícitamente una ruta o entra en una nueva zona.
+
+1. **Tool `escena.transicionar`:** registra y resuelve transiciones de escena. No cambia HP, no consume inventario, no inicia combate automáticamente. Registra la transición en la bitácora narrativa con tipo `transicion_escena`.
+2. **Escenas definidas:** 5 escenas (sotano, pasillo_humedo, tunel_estrecho, escalera_mohosa, cruce_iluminado), cada una con nombre, descripción, opciones (4 cada una) y riesgos.
+3. **Aliases de destino:** ~35 frases comunes mapeadas a IDs de escena canónicos (puerta/luz → pasillo_humedo, túnel → tunel_estrecho, escalera → escalera_mohosa, cruce → cruce_iluminado, sótano → sotano).
+4. **Destinos desconocidos:** escena genérica pero ok=True con opciones de exploración.
+5. **Validación HP=0:** personajes inconscientes no pueden transicionar.
+6. **Selección contextual:** 28 frases clave para distinguir transición explícita de exploración con incertidumbre.
+7. **Prompt:** sección "Transiciones de escena" con reglas de distinción ("fuerzo la puerta" vs "cruzo la puerta", "me acerco al túnel" vs "entro en el túnel").
+
+**Archivos:** `src/dm_agent/herramientas/escena.py`, `src/dm_agent/nucleo/seleccion_tools.py`, `src/dm_agent/prompts/system_dm_minimo.md`, `docs/tools/escena.md`.
+
+**Tests:** 68 tests (existencia, 5 destinos, destino desconocido, aliases, registro narrativo, no HP/inventario/combate/daño, validación, prompt, selección contextual positiva y no-regresión).
+
+**No implementa:** mapa completo, navegación compleja, encuentros aleatorios, trampas mecánicas, daño automático, economía, tesoro, movimiento táctico.
 
 **Objetivo.** ✅ **Implementada** (commit `fix: enforce tool use discipline`).
 Durante la prueba manual real, el modelo respondió a veces con un bloque de
