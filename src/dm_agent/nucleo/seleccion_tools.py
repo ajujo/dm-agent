@@ -366,7 +366,9 @@ _PALABRAS_EXPLORACION = {
     "busco rastros",
     "busco pistas",
     "busco la salida",
+    "busco una salida",
     "buscar salida",
+    "buscar una salida",
     "escucho",
     "escuchar",
     "avanzo con cuidado",
@@ -381,6 +383,8 @@ _PALABRAS_EXPLORACION = {
     "que oigo",
     "por dónde puedo salir",
     "por donde puedo salir",
+    "encuentro alguna salida",
+    "busco salidas",
 }
 
 # F5.9.2: palabras clave para tiradas de habilidad en exploración.

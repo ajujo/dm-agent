@@ -526,80 +526,238 @@ _ALIAS_HABILIDAD: dict[str, str] = {
     "acrobacia": "acrobacias",
 }
 
-# Plantillas narrativas para resultados de tirada de habilidad
-PLANTILLAS_TIRADA_HABILIDAD: dict[str, list[dict[str, Any]]] = {
-    "exito_critico": [
-        {
-            "resumen": "¡Éxito rotundo! {nombre} logra {accion} de forma impecable.",
-            "detalles": [
-                "La habilidad de {nombre} brilla en este momento.",
-                "No solo lo logra, sino que lo hace con elegancia.",
-                "El resultado es mejor de lo esperado.",
-            ],
-        },
-        {
-            "resumen": "¡Impresionante! {nombre} supera con creces el desafío.",
-            "detalles": [
-                "La experiencia de {nombre} se hace evidente.",
-                "Cada movimiento fue preciso y calculado.",
-                "El éxito parece casi sobrenatural.",
-            ],
-        },
-    ],
-    "exito": [
-        {
-            "resumen": "{nombre} logra {accion} con esfuerzo.",
-            "detalles": [
-                "No fue fácil, pero {nombre} lo consigue.",
-                "Con determinación, el objetivo se alcanza.",
-                "El esfuerzo vale la pena.",
-            ],
-        },
-        {
-            "resumen": "Con trabajo duro, {nombre} completa la tarea.",
-            "detalles": [
-                "Sudor y concentración, pero el resultado es positivo.",
-                "{nombre} demuestra perseverancia.",
-                "La tarea se completa, aunque por poco.",
-            ],
-        },
-    ],
-    "fallo": [
-        {
-            "resumen": "{nombre} falla al intentar {accion}.",
-            "detalles": [
-                "El intento no tiene éxito.",
-                "La tarea resulta más difícil de lo previsto.",
-                "{nombre} necesita otro enfoque.",
-            ],
-        },
-        {
-            "resumen": "El esfuerzo de {nombre} no basta para {accion}.",
-            "detalles": [
-                "Se acerca al éxito pero no lo alcanza.",
-                "La situación requiere más habilidad o suerte.",
-                "Quizás con más práctica lo lograría.",
-            ],
-        },
-    ],
-    "fallo_critico": [
-        {
-            "resumen": "¡Desastre! {nombre} falla estrepitosamente al intentar {accion}.",
-            "detalles": [
-                "Todo sale mal de forma inesperada.",
-                "La situación empeora considerablemente.",
-                "{nombre} necesita recuperarse de este contratiempo.",
-            ],
-        },
-        {
-            "resumen": "{nombre} pifia de forma espectacular.",
-            "detalles": [
-                "No solo falla, sino que causa problemas adicionales.",
-                "La suerte está en contra de {nombre}.",
-                "Las consecuencias serán inmediatas.",
-            ],
-        },
-    ],
+# Plantillas narrativas para resultados de tirada de habilidad (F5.9.2a)
+# Estructura: {habilidad: {resultado: [plantillas]}}
+# Cada habilidad tiene textos específicos que reflejan su naturaleza.
+PLANTILLAS_TIRADA_HABILIDAD: dict[str, dict[str, list[dict[str, Any]]]] = {
+    "atletismo": {
+        "exito_critico": [
+            {
+                "resumen": "¡Impresionante! {nombre} logra {accion} con una exhibición de fuerza bruta.",
+                "detalles": [
+                    "Los músculos de {nombre} se tensan y la resistencia cede sin oposición.",
+                    "Fuerza pura y controlado; el resultado supera cualquier expectativa.",
+                ],
+            },
+        ],
+        "exito": [
+            {
+                "resumen": "{nombre} empuja con el hombro, tensando piernas y espalda hasta que la resistencia cede.",
+                "detalles": [
+                    "Venas marcadas y respiración entrecortada, pero {nombre} lo logra con pura fuerza.",
+                    "Cada fibra muscular se esfuerza; la madera cruje pero finalmente cede.",
+                ],
+            },
+        ],
+        "fallo": [
+            {
+                "resumen": "{nombre} empuja con todas sus fuerzas, pero la resistencia no cede.",
+                "detalles": [
+                    "Los músculos arden y el sudor cae, pero el obstáculo permanece firme.",
+                    "{nombre} se queda sin aliento; la fuerza no fue suficiente esta vez.",
+                ],
+            },
+        ],
+        "fallo_critico": [
+            {
+                "resumen": "¡Desastre! {nombre} se desequilibra al intentar {accion} y cae estrepitosamente.",
+                "detalles": [
+                    "El esfuerzo se convierte en desastre; {nombre} pierde el equilibrio y se estrella contra el suelo.",
+                    "No solo falla, sino que se hace daño en el intento. Los músculos se contraen de golpe.",
+                ],
+            },
+        ],
+    },
+    "sigilo": {
+        "exito_critico": [
+            {
+                "resumen": "¡Impresionante! {nombre} se desliza como una sombra, completamente indetectable.",
+                "detalles": [
+                    "Cada paso es calculado; ni una piedra suelta traiciona su presencia.",
+                    "El silencio es su aliado; {nombre} se mueve como si no existiera.",
+                ],
+            },
+        ],
+        "exito": [
+            {
+                "resumen": "{nombre} avanza conteniendo la respiración, evitando piedras sueltas y apoyando el peso en las zonas más firmes.",
+                "detalles": [
+                    "Cada paso es medido; {nombre} controla el ritmo de su respiración para no delatar su presencia.",
+                    "El peso se distribuye con cuidado; el suelo no cruje bajo sus pies.",
+                ],
+            },
+        ],
+        "fallo": [
+            {
+                "resumen": "{nombre} intenta avanzar en silencio, pero un crujido traiciona su posición.",
+                "detalles": [
+                    "Una piedra suelta o un paso mal calculado delatan a {nombre}.",
+                    "El silencio se rompe; {nombre} se queda inmóvil, esperando que nadie haya oído.",
+                ],
+            },
+        ],
+        "fallo_critico": [
+            {
+                "resumen": "¡Desastre! {nombre} pisa algo que cruja con fuerza, delatando su posición por completo.",
+                "detalles": [
+                    "Un crujido estruendoso resuena en el silencio; {nombre} se queda paralizado.",
+                    "No solo hace ruido, sino que el eco delatara su presencia a kilómetros de distancia.",
+                ],
+            },
+        ],
+    },
+    "acrobacias": {
+        "exito_critico": [
+            {
+                "resumen": "¡Impresionante! {nombre} se mueve con una agilidad sobrenatural, como si la gravedad no existiera.",
+                "detalles": [
+                    "Cada movimiento es fluido y preciso; {nombre} parece bailar sobre el obstáculo.",
+                    "Equilibrio perfecto y coordinación impecable; el resultado es digno de un artista.",
+                ],
+            },
+        ],
+        "exito": [
+            {
+                "resumen": "{nombre} distribuye el peso con cuidado, tanteando cada apoyo antes de avanzar.",
+                "detalles": [
+                    "Brazos extendidos y mirada fija, {nombre} encuentra el equilibrio justo para superar el obstáculo.",
+                    "Coordinación y reflejos rápidos; cada movimiento es preciso y controlado.",
+                ],
+            },
+        ],
+        "fallo": [
+            {
+                "resumen": "{nombre} pierde el equilibrio al intentar {accion} y se agarra por poco.",
+                "detalles": [
+                    "Un apoyo cede bajo su peso; {nombre} se recupera a duras penas.",
+                    "La coordinación falla en el momento clave; {nombre} se queda colgado, sin avanzar.",
+                ],
+            },
+        ],
+        "fallo_critico": [
+            {
+                "resumen": "¡Desastre! {nombre} pierde el equilibrio por completo y cae en una posición comprometida.",
+                "detalles": [
+                    "Los brazos se agitan en el aire; {nombre} no encuentra ningún apoyo y se estrella contra el suelo.",
+                    "No solo cae, sino que se enreda en una posición incómoda de la que cuesta salir.",
+                ],
+            },
+        ],
+    },
+    "percepcion": {
+        "exito_critico": [
+            {
+                "resumen": "¡Impresionante! {nombre} capta cada detalle del entorno, desde el más tenue sonido hasta la más leve corriente de aire.",
+                "detalles": [
+                    "Los sentidos de {nombre} están afilados como cuchillas; nada escapa a su atención.",
+                    "Observación extraordinaria; {nombre} percibe lo que otros pasarían por alto.",
+                ],
+            },
+        ],
+        "exito": [
+            {
+                "resumen": "{nombre} se queda inmóvil, filtrando el ruido del entorno y buscando señales fuera de lugar.",
+                "detalles": [
+                    "Con los sentidos alerta, {nombre} detecta detalles que pasan desapercibidos para la mayoría.",
+                    "Escucha con atención y observa cada rincón; la paciencia da sus frutos.",
+                ],
+            },
+        ],
+        "fallo": [
+            {
+                "resumen": "{nombre} escucha y observa con atención, pero no detecta nada fuera de lo común.",
+                "detalles": [
+                    "El entorno parece normal; {nombre} no logra distinguir ninguna señal oculta.",
+                    "Los sentidos están alerta, pero el secreto permanece escondido.",
+                ],
+            },
+        ],
+        "fallo_critico": [
+            {
+                "resumen": "¡Desastre! {nombre} se distrae con un sonido falso y pierde por completo la noción del entorno.",
+                "detalles": [
+                    "Un eco o una sombra engañan a {nombre}; los sentidos fallan en el momento equivocado.",
+                    "No solo pasa por alto la señal, sino que se fija en algo irrelevante y pierde el rastro.",
+                ],
+            },
+        ],
+    },
+    "investigacion": {
+        "exito_critico": [
+            {
+                "resumen": "¡Impresionante! {nombre} descubre conexiones y detalles que nadie habría imaginado.",
+                "detalles": [
+                    "La mente analítica de {nombre} encaja las piezas del rompecabezas con precisión quirúrgica.",
+                    "Cada detalle examinado revela una nueva pista; la deducción es impecable.",
+                ],
+            },
+        ],
+        "exito": [
+            {
+                "resumen": "{nombre} examina la superficie, las juntas y los pequeños detalles que no encajan a simple vista.",
+                "detalles": [
+                    "Con paciencia y método, {nombre} descubre patrones ocultos tras una inspección minuciosa.",
+                    "Las marcas, los rasguños y las irregularidades cuentan una historia que {nombre} sabe leer.",
+                ],
+            },
+        ],
+        "fallo": [
+            {
+                "resumen": "{nombre} examina con detalle, pero no encuentra nada concluyente.",
+                "detalles": [
+                    "Las marcas y los detalles parecen aleatorios; {nombre} no logra descifrar el patrón.",
+                    "La investigación es minuciosa, pero el secreto permanece oculto tras capas de confusión.",
+                ],
+            },
+        ],
+        "fallo_critico": [
+            {
+                "resumen": "¡Desastre! {nombre} interpreta mal las señales y llega a una conclusión completamente errónea.",
+                "detalles": [
+                    "Las pistas parecen claras, pero {nombre} las encaja mal; la deducción lleva por mal camino.",
+                    "No solo falla, sino que la interpretación equivocada podría tener consecuencias graves.",
+                ],
+            },
+        ],
+    },
+    "supervivencia": {
+        "exito_critico": [
+            {
+                "resumen": "¡Impresionante! {nombre} lee el terreno como un libro abierto, interpretando cada señal con maestría.",
+                "detalles": [
+                    "Humedad, olores, marcas y viento; {nombre} combina todas las señales en un cuadro completo.",
+                    "La experiencia en el terreno se hace evidente; cada detalle cuenta una historia.",
+                ],
+            },
+        ],
+        "exito": [
+            {
+                "resumen": "{nombre} interpreta marcas, humedad, olor y señales del terreno para deducir qué ocurrió.",
+                "detalles": [
+                    "Las huellas, la vegetación y el viento cuentan una historia que {nombre} sabe leer.",
+                    "Con experiencia y paciencia, {nombre} reconstruye los eventos a partir de las señales naturales.",
+                ],
+            },
+        ],
+        "fallo": [
+            {
+                "resumen": "{nombre} examina el terreno, pero las señales son ambiguas o contradictorias.",
+                "detalles": [
+                    "Las marcas del terreno son confusas; {nombre} no logra distinguir un patrón claro.",
+                    "El viento, la humedad y las huellas se mezclan; la lectura del terreno no da resultados concluyentes.",
+                ],
+            },
+        ],
+        "fallo_critico": [
+            {
+                "resumen": "¡Desastre! {nombre} interpreta mal las señales del terreno y se dirige en la dirección equivocada.",
+                "detalles": [
+                    "Las marcas parecen claras, pero {nombre} las lee al revés; el rastro lleva por mal camino.",
+                    "No solo falla, sino que la interpretación errónea podría alejar a {nombre} de su objetivo.",
+                ],
+            },
+        ],
+    },
 }
 
 
@@ -679,8 +837,11 @@ def _es_competente(ficha: Ficha, habilidad: str) -> bool:
 
 
 def _seleccionar_plantilla_tirada(habilidad: str, resultado: str) -> dict[str, Any]:
-    """Selecciona una plantilla narrativa para el resultado de la tirada."""
-    plantillas = PLANTILLAS_TIRADA_HABILIDAD.get(resultado, PLANTILLAS_TIRADA_HABILIDAD["fallo"])
+    """Selecciona una plantilla narrativa específica por habilidad y resultado."""
+    habilidad_templates = PLANTILLAS_TIRADA_HABILIDAD.get(
+        habilidad, PLANTILLAS_TIRADA_HABILIDAD["atletismo"]
+    )
+    plantillas = habilidad_templates.get(resultado, habilidad_templates["fallo"])
     semilla = f"{habilidad}:{resultado}"
     idx = int(hashlib.md5(semilla.encode()).hexdigest(), 16) % len(plantillas)
     return plantillas[idx]
