@@ -138,7 +138,7 @@ Subfases:
 
 **Tests.** `tests/test_combate_narrativo.py`, `tests/test_tools_combate.py` ✅ F5.1 / F5.1.1 / F5.2 / F5.3 / F5.4 / F5.5; `tests/test_iniciativa_turnos.py` ✅ F5.2; `tests/test_ataques_combate.py` ✅ F5.3 / F5.4; `tests/test_reacciones_combate.py` ✅ F5.5; `tests/test_combate_integrado_f5.py` ✅ F5.6; `tests/test_tools_hp_xp.py` ✅ F5.7a (salvaciones de muerte, estabilización, daño → 0 HP), ✅ F5.8.1 (curación desde 0 HP, limpieza de estabilizado, reseteo de salvaciones, selección contextual), ✅ F5.8.1b (política de curación declarativa vs inventario, selección contextual sin inventario para curación declarativa, regresión de mecánicas); `tests/test_tools_consecuencia.py` ✅ F5.7b.1 (28 tests: registro, ejecución, tipos, severidad, advertencias, persistencia, selección contextual); `tests/test_tool_discipline.py` ✅ F5.7b.2 (11 tests: reglas de narración tras caída en el prompt), ✅ F5.8.1 (6 tests: reglas de curación en el prompt), ✅ F5.8.1b (6 tests: política de curación declarativa vs inventario en el prompt); `tests/test_tools_inventario.py` ✅ F5.8.3 (20 tests: consumibles curativos desde inventario, consumo de pociones, curación, eventos, validaciones); `tests/test_tool_selection.py` ✅ F5.8.3 (9 tests: selección contextual consumible vs curación declarativa).
 
-**Definición de hecho (F5.1 / F5.1.1 / F5.2 / F5.3 / F5.4 / F5.5 / F5.6 / F5.7a / F5.7b.1 / F5.7b.2 / F5.8.1 / F5.8.1b / F5.8.3).**
+**Definición de hecho (F5.1 / F5.1.1 / F5.2 / F5.3 / F5.4 / F5.5 / F5.6 / F5.7a / F5.7b.1 / F5.7b.2 / F5.8.1 / F5.8.1b / F5.8.3 / F5.9.2).**
 El agente ya puede gestionar combates narrativos mínimos con enemigos
 simples y daño auditable, con vocabulario y distancias alineadas al estilo
 D&D narrativo sin grid; ya puede **tirar iniciativa clásica y avanzar
@@ -162,6 +162,18 @@ demasiado); aplicar de verdad una reacción confirmada de forma más fluida
 (hoy requiere una llamada aparte explícita); flanqueo/cobertura calculados
 automáticamente; IA enemiga simple; más adelante, condiciones, si el diseño
 narrativo lo justifica.
+
+---
+
+## F5.9.2 — Tiradas simples de habilidad en exploración
+
+**Objetivo.** ✅ **Implementada** — Tiradas simples de habilidad para escenas
+de exploración: 6 habilidades (Atletismo, Acrobacias, Sigilo, Percepción,
+Investigación, Supervivencia), DC configurable, ventaja/desventaja,
+competencia, alias por habilidad, registro narrativo automático, selección
+contextual y 87 tests.
+
+F5.9.2 completado: tiradas simples de habilidad en exploración con 6 habilidades, DC, ventaja/desventaja, competencia, alias, registro narrativo, selección contextual y 87 tests.
 
 ---
 

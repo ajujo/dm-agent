@@ -1,8 +1,12 @@
-"""Exploración básica fuera de combate (F5.9.1).
+"""Exploración fuera de combate (F5.9.1 + F5.9.2).
 
-Tool determinista que resuelve acciones de exploración: escuchar, buscar
-rastros, inspeccionar zona, buscar salida, investigar objetos, moverse con
-cautela y explorar direcciones.
+F5.9.1 — Tool determinista que resuelve acciones de exploración: escuchar,
+buscar rastros, inspeccionar zona, buscar salida, investigar objetos, moverse
+con cautela y explorar direcciones.
+
+F5.9.2 — Tiradas simples de habilidad (d20 + modificador + competencia vs DC)
+para acciones con incertidumbre clara: forzar puerta, gatear por túnel,
+subir escalera peligrosa, moverse en silencio, investigar mecanismos.
 
 No usa LLM, no cambia HP, no consume inventario, no inicia combate
 automáticamente, no resuelve trampas complejas ni genera tesoros.
@@ -18,6 +22,7 @@ from dm_agent.esquemas.ficha import Ficha
 from dm_agent.esquemas.narrativa import crear_entrada
 from dm_agent.estado.gestor import ErrorEstado, GestorEstado
 from dm_agent.herramientas.base import Herramienta, ResultadoHerramienta
+from dm_agent.herramientas.dados import tirar, tirar_desventaja, tirar_ventaja
 from dm_agent.memoria.narrativa import GestorMemoriaNarrativa
 
 # -- Acciones soportadas -------------------------------------------------------
@@ -491,6 +496,196 @@ def _seleccionar_plantilla(
     return plantillas[idx]
 
 
+# -- F5.9.2: Tiradas simples de habilidad --------------------------------------
+
+HABILIDADES = frozenset(
+    {"percepcion", "investigacion", "supervivencia", "sigilo", "atletismo", "acrobacias"}
+)
+
+HABILIDAD_A_ATRIBUTO: dict[str, str] = {
+    "percepcion": "sabiduria",
+    "investigacion": "inteligencia",
+    "supervivencia": "sabiduria",
+    "sigilo": "destreza",
+    "acrobacias": "destreza",
+    "atletismo": "fuerza",
+}
+
+DC_MAP: dict[str, int] = {
+    "facil": 10,
+    "normal": 15,
+    "dificil": 20,
+    "muy_dificil": 25,
+}
+
+# Aliases de habilidades (normalización de nombres)
+_ALIAS_HABILIDAD: dict[str, str] = {
+    "percepción": "percepcion",
+    "investigación": "investigacion",
+    "investigar": "investigacion",
+    "acrobacia": "acrobacias",
+}
+
+# Plantillas narrativas para resultados de tirada de habilidad
+PLANTILLAS_TIRADA_HABILIDAD: dict[str, list[dict[str, Any]]] = {
+    "exito_critico": [
+        {
+            "resumen": "¡Éxito rotundo! {nombre} logra {accion} de forma impecable.",
+            "detalles": [
+                "La habilidad de {nombre} brilla en este momento.",
+                "No solo lo logra, sino que lo hace con elegancia.",
+                "El resultado es mejor de lo esperado.",
+            ],
+        },
+        {
+            "resumen": "¡Impresionante! {nombre} supera con creces el desafío.",
+            "detalles": [
+                "La experiencia de {nombre} se hace evidente.",
+                "Cada movimiento fue preciso y calculado.",
+                "El éxito parece casi sobrenatural.",
+            ],
+        },
+    ],
+    "exito": [
+        {
+            "resumen": "{nombre} logra {accion} con esfuerzo.",
+            "detalles": [
+                "No fue fácil, pero {nombre} lo consigue.",
+                "Con determinación, el objetivo se alcanza.",
+                "El esfuerzo vale la pena.",
+            ],
+        },
+        {
+            "resumen": "Con trabajo duro, {nombre} completa la tarea.",
+            "detalles": [
+                "Sudor y concentración, pero el resultado es positivo.",
+                "{nombre} demuestra perseverancia.",
+                "La tarea se completa, aunque por poco.",
+            ],
+        },
+    ],
+    "fallo": [
+        {
+            "resumen": "{nombre} falla al intentar {accion}.",
+            "detalles": [
+                "El intento no tiene éxito.",
+                "La tarea resulta más difícil de lo previsto.",
+                "{nombre} necesita otro enfoque.",
+            ],
+        },
+        {
+            "resumen": "El esfuerzo de {nombre} no basta para {accion}.",
+            "detalles": [
+                "Se acerca al éxito pero no lo alcanza.",
+                "La situación requiere más habilidad o suerte.",
+                "Quizás con más práctica lo lograría.",
+            ],
+        },
+    ],
+    "fallo_critico": [
+        {
+            "resumen": "¡Desastre! {nombre} falla estrepitosamente al intentar {accion}.",
+            "detalles": [
+                "Todo sale mal de forma inesperada.",
+                "La situación empeora considerablemente.",
+                "{nombre} necesita recuperarse de este contratiempo.",
+            ],
+        },
+        {
+            "resumen": "{nombre} pifia de forma espectacular.",
+            "detalles": [
+                "No solo falla, sino que causa problemas adicionales.",
+                "La suerte está en contra de {nombre}.",
+                "Las consecuencias serán inmediatas.",
+            ],
+        },
+    ],
+}
+
+
+def _normalizar_habilidad(habilidad: str) -> str:
+    """Normaliza el nombre de la habilidad: quita acentos y aplica alias."""
+    h = habilidad.lower().strip()
+    h = h.replace("á", "a").replace("é", "e").replace("í", "i").replace("ó", "o").replace("ú", "u")
+    return _ALIAS_HABILIDAD.get(h, h)
+
+
+def _calcular_modificador(valor: int) -> int:
+    """Calcula el modificador de característica: (valor - 10) // 2."""
+    return (valor - 10) // 2
+
+
+def _tirar_d20_con_modificador(
+    modificador: int,
+    ventaja: bool = False,
+    desventaja: bool = False,
+    semilla: int | None = None,
+) -> dict[str, Any]:
+    """Tira 1d20 con modificador y devuelve los resultados."""
+    # Construir expresión: 1d20+3, 1d20, 1d20-2
+    if modificador >= 0:
+        expr = f"1d20+{modificador}" if modificador != 0 else "1d20"
+    else:
+        expr = f"1d20{modificador}"  # modificador ya es negativo: "1d20-2"
+
+    if ventaja and desventaja:
+        # Se cancelan
+        r = tirar(expr, semilla=semilla)
+    elif ventaja:
+        r = tirar_ventaja(expr, semilla=semilla)
+    elif desventaja:
+        r = tirar_desventaja(expr, semilla=semilla)
+    else:
+        r = tirar(expr, semilla=semilla)
+
+    dado_base = r.dados[0]
+    total = dado_base + modificador
+
+    return {
+        "dado_base": dado_base,
+        "modificador": modificador,
+        "total": total,
+        "ventaja": ventaja and not desventaja,
+        "desventaja": desventaja and not ventaja,
+        "critico": r.critico,
+        "pifia": r.pifia,
+    }
+
+
+def _calcular_resultado(tirada: dict[str, Any], dc: int) -> str:
+    """Determina el resultado de la tirada según el dado base y el DC."""
+    dado_base = tirada["dado_base"]
+    total = tirada["total"]
+
+    if dado_base == 20:
+        return "exito_critico"
+    if dado_base == 1:
+        return "fallo_critico"
+    if total >= dc:
+        return "exito"
+    return "fallo"
+
+
+def _es_competente(ficha: Ficha, habilidad: str) -> bool:
+    """Verifica si la ficha es competente en la habilidad."""
+    competencias = getattr(ficha, "competencias", None)
+    if competencias is None:
+        return False
+    if isinstance(competencias, list):
+        return habilidad in competencias
+    if isinstance(competencias, dict):
+        return habilidad in competencias
+    return False
+
+
+def _seleccionar_plantilla_tirada(habilidad: str, resultado: str) -> dict[str, Any]:
+    """Selecciona una plantilla narrativa para el resultado de la tirada."""
+    plantillas = PLANTILLAS_TIRADA_HABILIDAD.get(resultado, PLANTILLAS_TIRADA_HABILIDAD["fallo"])
+    semilla = f"{habilidad}:{resultado}"
+    idx = int(hashlib.md5(semilla.encode()).hexdigest(), 16) % len(plantillas)
+    return plantillas[idx]
+
+
 class _ToolResolverExploracion:
     """Tool: exploracion_resolver_accion.
 
@@ -679,3 +874,210 @@ def crear_tool_exploracion(
 ) -> Herramienta:
     """Crea la tool exploracion_resolver_accion."""
     return _ToolResolverExploracion(gestor_memoria, gestor_estado)
+
+
+# -- F5.9.2: Tool de tirada de habilidad --------------------------------------
+
+
+class _ToolTiradaHabilidad:
+    """Tool: exploracion.tirada_habilidad.
+
+    Resuelve tiradas simples de habilidad para exploración: d20 + modificador
+    de característica + bonificador de competencia (si aplica) vs DC.
+
+    Soporta 6 habilidades: percepcion, investigacion, supervivencia, sigilo,
+    atletismo, acrobacias.
+
+    No cambia HP, no consume inventario, no inicia combate automáticamente.
+    Registra el resultado en la bitácora narrativa.
+    """
+
+    nombre = "exploracion.tirada_habilidad"
+    descripcion = (
+        "Resuelve una tirada simple de habilidad para exploración. "
+        "Habilidades: percepcion, investigacion, supervivencia, sigilo, atletismo, acrobacias. "
+        "Dificultad: facil (DC 10), normal (DC 15), dificil (DC 20), muy_dificil (DC 25). "
+        "Soporta ventaja y desventaja. No cambia HP ni consume inventario."
+    )
+    schema: dict[str, Any] = {
+        "type": "object",
+        "properties": {
+            "campaña_id": {
+                "type": "string",
+                "description": "ID de la campaña activa.",
+            },
+            "personaje_id": {
+                "type": "string",
+                "description": "ID del personaje que realiza la tirada.",
+            },
+            "habilidad": {
+                "type": "string",
+                "enum": [
+                    "percepcion",
+                    "investigacion",
+                    "supervivencia",
+                    "sigilo",
+                    "atletismo",
+                    "acrobacias",
+                ],
+                "description": (
+                    "Habilidad a usar. Aliases soportados: percepción→percepcion, "
+                    "investigación→investigacion, investigar→investigacion, acrobacia→acrobacias."
+                ),
+            },
+            "dificultad": {
+                "type": "string",
+                "enum": ["facil", "normal", "dificil", "muy_dificil"],
+                "default": "normal",
+                "description": "Dificultad de la prueba (DC: facil=10, normal=15, dificil=20, muy_dificil=25).",
+            },
+            "ventaja": {
+                "type": "boolean",
+                "default": False,
+                "description": "¿Tiene ventaja? (tira 2d20, toma el mayor).",
+            },
+            "desventaja": {
+                "type": "boolean",
+                "default": False,
+                "description": "¿Tiene desventaja? (tira 2d20, toma el menor).",
+            },
+            "accion": {
+                "type": "string",
+                "description": "Descripción de la acción (ej. 'forzar la puerta', 'buscar trampas').",
+            },
+            "semilla": {
+                "type": "integer",
+                "description": "Semilla opcional para reproducibilidad.",
+            },
+        },
+        "required": ["campaña_id", "personaje_id", "habilidad", "accion"],
+        "additionalProperties": False,
+    }
+    requiere: list[str] = []
+    modifica: list[str] = ["log_eventos"]
+
+    def __init__(
+        self,
+        gestor_memoria: GestorMemoriaNarrativa,
+        gestor_estado: GestorEstado,
+    ) -> None:
+        self.gestor_memoria = gestor_memoria
+        self.gestor_estado = gestor_estado
+
+    def disponible(self, ctx: Any) -> tuple[bool, str]:
+        return True, ""
+
+    def ejecutar(self, ctx: Any, **args: Any) -> ResultadoHerramienta:
+        campaña_id = args.get("campaña_id")
+        personaje_id = args.get("personaje_id")
+        habilidad = args.get("habilidad")
+        dificultad = args.get("dificultad", "normal")
+        ventaja = bool(args.get("ventaja", False))
+        desventaja = bool(args.get("desventaja", False))
+        accion = args.get("accion", "realizar la acción")
+        semilla = args.get("semilla")
+
+        # Validaciones
+        if not campaña_id:
+            return ResultadoHerramienta(ok=False, errores=["falta campaña_id"])
+        if not personaje_id:
+            return ResultadoHerramienta(ok=False, errores=["falta personaje_id"])
+        if not habilidad:
+            return ResultadoHerramienta(ok=False, errores=["falta habilidad"])
+        if not accion:
+            return ResultadoHerramienta(ok=False, errores=["falta accion"])
+
+        # Normalizar habilidad
+        habilidad = _normalizar_habilidad(habilidad)
+        if habilidad not in HABILIDADES:
+            return ResultadoHerramienta(
+                ok=False,
+                errores=[f"habilidad desconocida: {habilidad!r}. Opciones: {sorted(HABILIDADES)}"],
+            )
+
+        # Obtener ficha
+        try:
+            ficha: Ficha = self.gestor_estado.cargar_ficha(campaña_id, personaje_id)
+        except ErrorEstado as e:
+            return ResultadoHerramienta(ok=False, errores=[str(e)])
+
+        # Calcular modificador de característica
+        atributo = HABILIDAD_A_ATRIBUTO[habilidad]
+        valor_atributo = getattr(ficha.atributos, atributo)
+        mod_atributo = _calcular_modificador(valor_atributo)
+
+        # Verificar competencia
+        competente = _es_competente(ficha, habilidad)
+        mod_competencia = ficha.bonificador_competencia if competente else 0
+        modificador_total = mod_atributo + mod_competencia
+
+        # Tirar dado
+        tirada = _tirar_d20_con_modificador(
+            modificador=modificador_total,
+            ventaja=ventaja,
+            desventaja=desventaja,
+            semilla=semilla,
+        )
+
+        # Determinar resultado
+        dc = DC_MAP.get(dificultad, 15)
+        resultado = _calcular_resultado(tirada, dc)
+
+        # Construir datos de respuesta
+        datos = {
+            "habilidad": habilidad,
+            "atributo": atributo,
+            "valor_atributo": valor_atributo,
+            "mod_atributo": mod_atributo,
+            "competente": competente,
+            "mod_competencia": mod_competencia,
+            "modificador_total": modificador_total,
+            "dificultad": dificultad,
+            "dc": dc,
+            "dado_base": tirada["dado_base"],
+            "total": tirada["total"],
+            "ventaja": tirada["ventaja"],
+            "desventaja": tirada["desventaja"],
+            "resultado": resultado,
+            "accion": accion,
+            "personaje_id": personaje_id,
+        }
+
+        # Plantilla narrativa
+        plantilla = _seleccionar_plantilla_tirada(habilidad, resultado)
+        resumen = plantilla["resumen"].format(nombre=ficha.nombre, accion=accion)
+        detalles = [d.format(nombre=ficha.nombre) for d in plantilla["detalles"]]
+
+        datos["resumen"] = resumen
+        datos["detalles"] = detalles
+
+        # Registrar en bitácora
+        contenido = (
+            f"**Tirada de habilidad:** {habilidad} ({atributo})\n\n"
+            f"{resumen}\n\n"
+            f"**Detalles:**\n"
+            + "\n".join(f"- {d}" for d in detalles)
+            + f"\n\n**Tirada:** d20={tirada['dado_base']}, mod={modificador_total}, "
+            f"total={tirada['total']}, DC={dc}, resultado={resultado}"
+        )
+
+        entrada = crear_entrada(
+            campaña_id=campaña_id,
+            tipo="tirada_habilidad",
+            contenido=contenido,
+            titulo=f"Tirada de {habilidad}: {ficha.nombre} — {accion}",
+            tags=[habilidad, resultado, "exploracion", personaje_id],
+            importancia=3,
+            origen="sistema",
+        )
+        self.gestor_memoria.registrar_entrada(entrada)
+
+        return ResultadoHerramienta(ok=True, datos=datos)
+
+
+def crear_tool_tirada_habilidad(
+    gestor_memoria: GestorMemoriaNarrativa,
+    gestor_estado: GestorEstado,
+) -> Herramienta:
+    """Crea la tool exploracion.tirada_habilidad."""
+    return _ToolTiradaHabilidad(gestor_memoria, gestor_estado)

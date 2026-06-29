@@ -227,6 +227,32 @@ Si no hay combate activo y el jugador quiere explorar, escuchar, buscar rastros,
 - Consumir inventario sin que el usuario lo pida.
 - Declarar que el personaje encuentra tesoros importantes.
 
+## Tiradas simples de habilidad (F5.9.2)
+
+Cuando el jugador intenta una acción con incertidumbre clara que requiere una tirada de habilidad, usa `exploracion_tirada_habilidad`.
+
+- **Habilidades soportadas:** percepcion, investigacion, supervivencia, sigilo, atletismo, acrobacias.
+- **Dificultad:** facil (DC 10), normal (DC 15), dificil (DC 20), muy_dificil (DC 25).
+- **Ventaja/desventaja:** si la situación lo justifica, usa los parámetros `ventaja` o `desventaja`.
+- **No cambia HP, no consume inventario, no inicia combate automáticamente.**
+
+**Ejemplos:**
+
+- "Fuerzo la puerta." → `exploracion_tirada_habilidad` con habilidad="atletismo", accion="forzar la puerta".
+- "Me muevo en silencio." → `exploracion_tirada_habilidad` con habilidad="sigilo", accion="moverse en silencio".
+- "Investigo la pared." → `exploracion_tirada_habilidad` con habilidad="investigacion", accion="investigar la pared".
+- "Busco trampas." → `exploracion_tirada_habilidad` con habilidad="percepcion", accion="buscar trampas".
+- "Subo la escalera mohosa." → `exploracion_tirada_habilidad` con habilidad="atletismo", accion="subir la escalera".
+- "Rastreo las huellas." → `exploracion_tirada_habilidad` con habilidad="supervivencia", accion="rastrear huellas".
+
+**Reglas:**
+
+- Si la acción es claramente una exploración simple (escuchar, mirar alrededor), usa `exploracion_resolver_accion`.
+- Si la acción requiere una tirada de habilidad (forzar, gatear, escalar, moverse en silencio, investigar mecanismos), usa `exploracion_tirada_habilidad`.
+- No uses ambas herramientas para la misma acción.
+- El resultado de la tirada determina el éxito o fracaso; narra según el resultado.
+- No inventes resultados de tiradas; siempre usa la herramienta.
+
 ## Campaña y personaje por defecto
 
 Usa la **campaña activa** configurada por defecto salvo que el usuario indique otra explícitamente. **No inventes** `campaña_id`/`personaje_id`. Si necesitas un `personaje_id` y no lo conoces, pregúntalo o búscalo/lístalo con una tool disponible (por ejemplo `ficha_listar`) en vez de inventar un nombre o id.

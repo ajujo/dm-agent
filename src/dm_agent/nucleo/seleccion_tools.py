@@ -159,6 +159,13 @@ TOOLS_EXPLORACION = frozenset(
     }
 )
 
+# F5.9.2: herramientas de tirada de habilidad para exploración.
+TOOLS_EXPLORACION_TIRADA = frozenset(
+    {
+        "exploracion_tirada_habilidad",
+    }
+)
+
 # -- Palabras clave por categoría --------------------------------------------
 
 _PALABRAS_FICHA = {
@@ -376,6 +383,54 @@ _PALABRAS_EXPLORACION = {
     "por donde puedo salir",
 }
 
+# F5.9.2: palabras clave para tiradas de habilidad en exploración.
+# Se activan cuando el usuario menciona acciones con incertidumbre clara:
+# forzar puerta, gatear por túnel, subir escalera peligrosa, moverse en silencio,
+# investigar mecanismos, buscar trampas, rastrear huellas.
+_PALABRAS_EXPLORACION_TIRADA = {
+    "fuerzo la puerta",
+    "forzar la puerta",
+    "forzar puerta",
+    "rompo la puerta",
+    "romper la puerta",
+    "gateo por el túnel",
+    "gateo por el tunel",
+    "gatear por el túnel",
+    "gatear por el tunel",
+    "subo la escalera",
+    "subir la escalera",
+    "escalo la pared",
+    "escalar la pared",
+    "me muevo en silencio",
+    "moverse en silencio",
+    "moverme en silencio",
+    "investigo la pared",
+    "investigar la pared",
+    "busco trampas",
+    "buscar trampas",
+    "rastreo las huellas",
+    "rastrear las huellas",
+    "rastreo los pasos",
+    "rastrear los pasos",
+    "pruebo la cerradura",
+    "probar la cerradura",
+    "busco mecanismos",
+    "buscar mecanismos",
+    "reviso el suelo",
+    "revisar el suelo",
+    "busco algo oculto",
+    "buscar algo oculto",
+    "tirada de habilidad",
+    "tirada de percepción",
+    "tirada de percepcion",
+    "tirada de sigilo",
+    "tirada de atletismo",
+    "tirada de acrobacias",
+    "tirada de supervivencia",
+    "tirada de investigación",
+    "tirada de investigacion",
+}
+
 # F6.5.2b: patrones de acción explícita para ficha e inventario.
 # Permiten distinguir "lee la ficha de Tyr" (explícito) de "Tyr ataca" (nombre).
 # Y "equipa la espada" (explícito) de "ataca con espada" (arma como objeto).
@@ -429,6 +484,7 @@ _PATRON_CONSECUENCIA = _compilar_patron(_PALABRAS_CONSECUENCIA)
 _PATRON_CURACION = _compilar_patron(_PALABRAS_CURACION)
 _PATRON_DESCANSO = _compilar_patron(_PALABRAS_DESCANSO)
 _PATRON_EXPLORACION = _compilar_patron(_PALABRAS_EXPLORACION)
+_PATRON_EXPLORACION_TIRADA = _compilar_patron(_PALABRAS_EXPLORACION_TIRADA)
 
 
 def seleccionar_tools_para_turno(
@@ -464,6 +520,7 @@ def seleccionar_tools_para_turno(
     coincide_curacion = bool(_PATRON_CURACION.search(texto_norm))
     coincide_descanso = bool(_PATRON_DESCANSO.search(texto_norm))
     coincide_exploracion = bool(_PATRON_EXPLORACION.search(texto_norm))
+    coincide_exploracion_tirada = bool(_PATRON_EXPLORACION_TIRADA.search(texto_norm))
 
     # F6.5.2b: detección de acción explícita para ficha e inventario.
     # "lee la ficha de Tyr" → acción explícita de ficha.
@@ -488,6 +545,7 @@ def seleccionar_tools_para_turno(
             coincide_curacion,
             coincide_descanso,
             coincide_exploracion,
+            coincide_exploracion_tirada,
         )
     ):
         return None
@@ -531,6 +589,8 @@ def seleccionar_tools_para_turno(
         seleccion |= TOOLS_DESCANSO
     if coincide_exploracion:
         seleccion |= TOOLS_EXPLORACION
+    if coincide_exploracion_tirada:
+        seleccion |= TOOLS_EXPLORACION_TIRADA
 
     # Las categorías de combate específicas (ataque/iniciativa/reacción) son
     # subconjuntos deliberadamente pequeños: si alguna coincide, no se cae al
