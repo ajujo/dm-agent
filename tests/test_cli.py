@@ -604,3 +604,30 @@ def test_comando_estado_muestra_estable_despues_estabilizar(tmp_path):
     salida = ctx.comando_estado()
     assert "estable" in salida
     assert "Salv. muerte: 0✓ / 0✗" in salida
+
+
+# --- A-3: Debug logging en _inferir_personaje_id fallback --------------------
+
+def test_inferir_personaje_id_debug_log_cuando_no_se_puede_inferir(tmp_path, capfd):
+    """A-3: _inferir_personaje_id emite un mensaje de debug cuando retorna None."""
+    from dm_agent.estado.combate import GestorCombateNarrativo
+    from dm_agent.estado.gestor import GestorEstado
+    from dm_agent.nucleo.bucle import SesionInteractiva
+
+    gestor_combate = GestorCombateNarrativo(tmp_path / "combates")
+    gestor_estado = GestorEstado(tmp_path / "estado")
+
+    # Bypass __init__ con object.__new__() y configurar atributos manualmente
+    sesion_interactiva = object.__new__(SesionInteractiva)
+    sesion_interactiva.debug = True
+    sesion_interactiva.campaña_id = "campaña_vacia"
+    sesion_interactiva.combate = gestor_combate
+    sesion_interactiva.gestor = gestor_estado
+
+    # No hay combate, estado, ni fichas → debe retornar None y emitir debug
+    resultado = sesion_interactiva._inferir_personaje_id()
+    assert resultado is None
+
+    captured = capfd.readouterr()
+    assert "_inferir_personaje_id" in captured.err
+    assert "no se pudo inferir" in captured.err

@@ -81,6 +81,7 @@ class RegistroHerramientas:
         self._herramientas: dict[str, Herramienta] = {}
         # nombre_api -> nombre_interno
         self._api_a_interno: dict[str, str] = {}
+        self._esquemas_cache: list[dict] | None = None
 
     def registrar(self, h: Herramienta) -> None:
         if h.nombre in self._herramientas:
@@ -94,6 +95,7 @@ class RegistroHerramientas:
             )
         self._herramientas[h.nombre] = h
         self._api_a_interno[api] = h.nombre
+        self._esquemas_cache = None
 
     def obtener(self, nombre: str) -> Herramienta:
         if nombre not in self._herramientas:
@@ -123,6 +125,8 @@ class RegistroHerramientas:
         return self.dispatch(interno, ctx, **args)
 
     def esquemas_disponibles(self, ctx: Any) -> list[dict]:
+        if self._esquemas_cache is not None:
+            return self._esquemas_cache
         salida: list[dict] = []
         for h in self._herramientas.values():
             ok, _ = h.disponible(ctx)
@@ -138,6 +142,7 @@ class RegistroHerramientas:
                     },
                 }
             )
+        self._esquemas_cache = salida
         return salida
 
     def __len__(self) -> int:

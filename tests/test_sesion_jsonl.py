@@ -54,3 +54,63 @@ def test_ultima_sesion(tmp_path):
     ultima = Sesion.ultima(tmp_path)
     assert ultima is not None
     assert ultima.id == "bbb"
+
+
+# --- C-3: Caché de historial() ------------------------------------------------
+
+
+def test_historial_usa_cache(tmp_path):
+    """C-3: historial() cachea el resultado en memoria."""
+    s = Sesion.crear(tmp_path, id="cache-test")
+    s.registrar_usuario("mensaje 1")
+    s.registrar_asistente("respuesta 1")
+
+    # Primera llamada: lee del disco y cachea
+    h1 = s.historial()
+    assert len(h1) == 2
+    assert s._historial_cache is h1  # mismo objeto
+
+    # Segunda llamada: devuelve el caché sin leer disco
+    h2 = s.historial()
+    assert h2 is h1  # misma referencia
+
+
+def test_append_invalida_cache(tmp_path):
+    """C-3: _append() invalida el caché para que la próxima lectura sea fresca."""
+    s = Sesion.crear(tmp_path, id="cache-invalidate")
+    s.registrar_usuario("mensaje 1")
+    h1 = s.historial()
+    assert len(h1) == 1
+    assert s._historial_cache is h1
+
+    # Nuevo append invalida el caché
+    s.registrar_asistente("respuesta 1")
+    assert s._historial_cache is None
+
+    # Próxima lectura reconstruye el caché
+    h2 = s.historial()
+    assert len(h2) == 2
+    assert s._historial_cache is h2
+
+
+def test_len_usa_cache(tmp_path):
+    """C-3: __len__() usa el caché de historial()."""
+    s = Sesion.crear(tmp_path, id="cache-len")
+    s.registrar_usuario("a")
+    s.registrar_asistente("b")
+
+    # historial() cachea
+    h = s.historial()
+    assert len(s) == 2
+    # __len__ no debería invalidar ni recrear el caché
+    assert s._historial_cache is h
+
+
+def test_historial_cache_sesion_vacia(tmp_path):
+    """C-3: sesión vacía cachea lista vacía."""
+    s = Sesion.crear(tmp_path, id="cache-empty")
+    h1 = s.historial()
+    assert h1 == []
+    assert s._historial_cache is h1
+    h2 = s.historial()
+    assert h2 is h1

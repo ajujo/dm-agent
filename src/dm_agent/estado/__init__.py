@@ -11,6 +11,7 @@ from dm_agent.estado.gestor import (
     ErrorEstadoNoEncontrado,
     GestorEstado,
 )
+from dm_agent.estado.io import _escribir_json_atomico
 
 __all__ = [
     "ErrorEstado",
@@ -18,4 +19,5 @@ __all__ = [
     "ErrorEstadoNoEncontrado",
     "GestorEstado",
     "RegistroEventosEstado",
+    "_escribir_json_atomico",
 ]

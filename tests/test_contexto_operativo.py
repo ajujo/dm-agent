@@ -92,3 +92,38 @@ def test_personaje_id_explicito_tiene_prioridad_sobre_el_del_combate(tmp_path):
 
     bloque = construir_bloque_contexto_operativo(gestor, CAMP, personaje_id="tyr")
     assert "personaje_id activo: tyr" in bloque
+
+
+def test_indice_turno_fuera_de_rango_no_lanza_index_error(tmp_path):
+    """A-1: indice_turno_actual >= len(orden_iniciativa) no provoca IndexError."""
+    gestor = GestorCombateNarrativo(tmp_path)
+    combate = _combate(
+        orden_iniciativa=[
+            EntradaIniciativa(
+                participante_id="tyr", nombre="Tyr", tipo="personaje", iniciativa=15,
+                es_personaje=True,
+            ),
+            EntradaIniciativa(
+                participante_id="rata_1", nombre="Rata", tipo="enemigo", iniciativa=8,
+            ),
+        ],
+        indice_turno_actual=5,  # fuera de rango (solo 2 entradas)
+    )
+    gestor.guardar(combate)
+    gestor.marcar_activo(combate)
+
+    # No debe lanzar IndexError; debe usar módulo para encontrar el turno
+    bloque = construir_bloque_contexto_operativo(gestor, CAMP)
+    # 5 % 2 == 1 → rata_1
+    assert "turno actual: rata_1" in bloque
+
+
+def test_indice_turno_cero_con_iniciativa_vacia_no_rompe(tmp_path):
+    """A-1: orden_iniciativa vacía no provoca IndexError."""
+    gestor = GestorCombateNarrativo(tmp_path)
+    combate = _combate(orden_iniciativa=[], indice_turno_actual=0)
+    gestor.guardar(combate)
+    gestor.marcar_activo(combate)
+
+    bloque = construir_bloque_contexto_operativo(gestor, CAMP)
+    assert "turno actual:" not in bloque

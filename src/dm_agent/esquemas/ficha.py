@@ -52,7 +52,7 @@ class Ficha(BaseModel):
     hp_max: int = Field(gt=0)
     hp_actual: int = Field(ge=0)
     ca: int = Field(gt=0)
-    bonificador_competencia: int = Field(ge=2)
+    bonificador_competencia: int = Field(ge=1)
     xp: int = Field(ge=0, default=0)
     condiciones: list[str] = Field(default_factory=list)
     inventario: list[ObjetoInventario] = Field(default_factory=list)

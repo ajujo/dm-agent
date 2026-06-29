@@ -79,7 +79,8 @@ _PATRON_TOOL_CALL_SIMULADA = re.compile(
     r"|</call:>"
     r"|<tool_call\b"
     r"|<tool>"
-    r"|[\wñáéíóúÑ]+\([^)]*\b\w+\s*=\s*(?:\"[^\"]*\"|\'[^\']*\'|[^\s,)]+)",
+    r"|(?:combate_|hp_xp_|dados_|ficha_|inventario_|narrativa_|resumen_|sesion_|consecuencia_)"
+    r"\w*\([^)]*\b\w+\s*=\s*(?:\"[^\"]*\"|\'[^\']*\'|[^\s,)]+)",
     re.DOTALL,
 )
 
@@ -98,12 +99,15 @@ _MENSAJE_CORRECTIVO_TOOL_SIMULADA = (
 def _contiene_tool_call_simulada(texto: str) -> bool:
     """Detecta una tool call simulada como texto: JSON tipo {"name": ..., "arguments": ...},
     XML/pseudo-call tipo <call:name="...">, <call:param="...">, </call:>, <tool_call>, <tool>,
-    o llamadas estilo función como nombre_funcion(clave="valor", otra=123).
+    o llamadas estilo función con prefijo conocido como combate_atacar(clave="valor").
+
+    Las llamadas estilo función requieren un prefijo de tool conocido
+    (combate_, hp_xp_, dados_, ficha_, inventario_, narrativa_, resumen_,
+    sesion_, consecuencia_) para evitar falsos positivos con texto narrativo
+    como "el mago lanzó congelación (nivel=3)".
 
     Deliberadamente no intenta parsear ni ejecutar ese contenido: solo lo
-    detecta para poder avisar/reintentar. Texto narrativo normal (sin las
-    claves "name"+"arguments" juntas, sin esas etiquetas, sin patrón
-    nombre(clave=valor)) no debe disparar esto.
+    detecta para poder avisar/reintentar.
     """
     return bool(_PATRON_TOOL_CALL_SIMULADA.search(texto))
 

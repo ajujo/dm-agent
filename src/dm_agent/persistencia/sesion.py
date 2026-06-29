@@ -38,6 +38,7 @@ class Sesion:
 
     def __init__(self, ruta: Path) -> None:
         self.ruta = Path(ruta)
+        self._historial_cache: list[dict[str, Any]] | None = None
 
     # -- Construcción ----------------------------------------------------------
 
@@ -81,6 +82,8 @@ class Sesion:
         self.ruta.parent.mkdir(parents=True, exist_ok=True)
         with self.ruta.open("a", encoding="utf-8") as f:
             f.write(json.dumps(registro, ensure_ascii=False) + "\n")
+        # C-3: invalidar caché tras escritura
+        self._historial_cache = None
 
     def registrar_usuario(self, content: str) -> None:
         self._append({"tipo": "user", "content": content})
@@ -101,8 +104,12 @@ class Sesion:
     # -- Lectura ---------------------------------------------------------------
 
     def historial(self) -> list[dict[str, Any]]:
+        # C-3: usar caché en memoria; se invalida en _append()
+        if self._historial_cache is not None:
+            return self._historial_cache
         if not self.ruta.is_file():
-            return []
+            self._historial_cache = []
+            return self._historial_cache
         registros: list[dict[str, Any]] = []
         with self.ruta.open(encoding="utf-8") as f:
             for linea in f:
@@ -110,6 +117,7 @@ class Sesion:
                 if not linea:
                     continue
                 registros.append(json.loads(linea))
+        self._historial_cache = registros
         return registros
 
     def __len__(self) -> int:

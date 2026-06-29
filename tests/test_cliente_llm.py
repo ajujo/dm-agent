@@ -384,3 +384,88 @@ def test_stream_true_no_implementado(tmp_path):
     cliente = _cliente_con_handler(tmp_path, handler)
     with pytest.raises(NotImplementedError):
         cliente.chat(messages=[{"role": "user", "content": "x"}], stream=True)
+
+
+# --- C-2: Reutilización de httpx.Client --------------------------------------
+
+
+def test_crea_http_client_interno_sin_inyeccion(tmp_path):
+    """C-2: cuando no se inyecta http_client, se crea uno interno."""
+    from dm_agent.llm.cliente import EndpointLLM, PerfilLLM
+
+    perfil = PerfilLLM(nombre="test", endpoint="local", modelo="test-model")
+    endpoint = EndpointLLM(nombre="local", base_url="http://localhost:8000/v1")
+    cliente = ClienteLLM(perfil, endpoint)
+
+    assert cliente._http_client is not None
+    assert cliente._owns_client is True
+
+
+def test_no_crea_http_client_cuando_se_inyecta(tmp_path):
+    """C-2: cuando se inyecta http_client, no se crea uno propio."""
+    from dm_agent.llm.cliente import EndpointLLM, PerfilLLM
+
+    transport = httpx.MockTransport(lambda r: httpx.Response(200))
+    externo = httpx.Client(transport=transport)
+    perfil = PerfilLLM(nombre="test", endpoint="local", modelo="test-model")
+    endpoint = EndpointLLM(nombre="local", base_url="http://localhost:8000/v1")
+    cliente = ClienteLLM(perfil, endpoint, http_client=externo)
+
+    assert cliente._http_client is externo
+    assert cliente._owns_client is False
+
+
+def test_close_cierra_solo_client_propio(tmp_path):
+    """C-2: close() cierra el cliente interno pero no el externo."""
+    from dm_agent.llm.cliente import EndpointLLM, PerfilLLM
+
+    perfil = PerfilLLM(nombre="test", endpoint="local", modelo="test-model")
+    endpoint = EndpointLLM(nombre="local", base_url="http://localhost:8000/v1")
+
+    # Cliente interno
+    c_interno = ClienteLLM(perfil, endpoint)
+    c_interno.close()
+    assert c_interno._owns_client is False
+
+    # Cliente externo
+    externo = httpx.Client(transport=httpx.MockTransport(lambda r: httpx.Response(200)))
+    c_externo = ClienteLLM(perfil, endpoint, http_client=externo)
+    c_externo.close()
+    assert c_externo._owns_client is False
+    # El externo no debería cerrarse por close() del ClienteLLM
+    assert externo.is_closed is False
+    externo.close()
+
+
+def test_context_manager_cierra_client_interno(tmp_path):
+    """C-2: uso como contexto cierra el cliente interno."""
+    from dm_agent.llm.cliente import EndpointLLM, PerfilLLM
+
+    perfil = PerfilLLM(nombre="test", endpoint="local", modelo="test-model")
+    endpoint = EndpointLLM(nombre="local", base_url="http://localhost:8000/v1")
+
+    with ClienteLLM(perfil, endpoint) as cliente:
+        assert cliente._owns_client is True
+    assert cliente._owns_client is False
+
+
+def test_chat_reutiliza_mismo_client(tmp_path):
+    """C-2: múltiples llamadas a chat() reutilizan el mismo httpx.Client."""
+    _escribir_config(tmp_path)
+    call_count = 0
+
+    def handler(request):
+        nonlocal call_count
+        call_count += 1
+        return httpx.Response(
+            200, json={"choices": [{"message": {"role": "assistant", "content": f"resp {call_count}"}}]}
+        )
+
+    cliente = _cliente_con_handler(tmp_path, handler)
+    client_id = id(cliente._http_client)
+
+    cliente.chat(messages=[{"role": "user", "content": "uno"}])
+    assert id(cliente._http_client) == client_id
+    cliente.chat(messages=[{"role": "user", "content": "dos"}])
+    assert id(cliente._http_client) == client_id
+    assert call_count == 2

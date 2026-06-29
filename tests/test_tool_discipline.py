@@ -377,8 +377,8 @@ def test_detecta_pseudo_call_estilo_funcion_ficha_leer():
 
 
 def test_detecta_pseudo_call_estilo_funcion_genérico():
-    """F6.5.2a: tool_name(arg="value")"""
-    texto = 'tool_name(arg="value")'
+    """F6.5.2a: ficha_leer(campaña_id="campana_demo") — requiere prefijo conocido"""
+    texto = 'ficha_leer(campaña_id="campana_demo")'
     assert _contiene_tool_call_simulada(texto)
 
 
@@ -424,6 +424,32 @@ def test_no_marca_json_narrativo_normal():
     ]
     for texto in casos:
         assert not _contiene_tool_call_simulada(texto), texto
+
+
+def test_no_marca_funcion_narrativa_sin_prefijo_conocido():
+    """C-1: texto narrativo con función sin prefijo de tool no debe disparar."""
+    casos = [
+        "El mago lanzó congelación (nivel=3) sobre el orco.",
+        "La trampa activó un mecanismo (daño=2d6) que hizo caer la losa.",
+        "El NPC ofreció un contrato (recompensa=100 monedas de oro).",
+        "El hechizo de curación (HP=5) restauró parte de su salud.",
+        "La poción tenía un efecto (duración=1 hora) muy peculiar.",
+        "El guardián pronunció una fórmula (clave=abrir) para desbloquear la puerta.",
+    ]
+    for texto in casos:
+        assert not _contiene_tool_call_simulada(texto), f"falso positivo: {texto}"
+
+
+def test_detecta_pseudo_call_con_prefijo_sesion():
+    """C-1: sesion_cerrar(campaña_id='...') tiene prefijo conocido."""
+    texto = "sesion_cerrar(campaña_id='campana_demo')"
+    assert _contiene_tool_call_simulada(texto)
+
+
+def test_detecta_pseudo_call_con_prefijo_consecuencia():
+    """C-1: consecuencia_resolver_caida(campaña_id='...') tiene prefijo conocido."""
+    texto = 'consecuencia_resolver_caida(campaña_id="campana_demo", personaje_id="tyr")'
+    assert _contiene_tool_call_simulada(texto)
 
 
 def test_mensaje_correctivo_prohibe_json_y_xml():

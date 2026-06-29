@@ -464,3 +464,18 @@ def test_f583_consumible_gasta_una():
     sel = seleccionar_tools_para_turno("Gasta una poción del inventario.")
     assert sel is not None
     assert "inventario_usar_consumible_curacion" in sel
+
+
+# --- M-1: HP como palabra aislada (evita falsos positivos) --------------------
+
+def test_m1_hp_en_palabra_larga_no_dispara_ficha():
+    """M-1: 'shampoo', 'chimpancé' no deben activar herramientas de ficha."""
+    sel = seleccionar_tools_para_turno("El alquimista vende shampoo para el pelo.")
+    assert sel is None
+
+
+def test_m1_hp_como_palabra_sola_si_dispara_ficha():
+    """M-1: 'HP' como palabra aislada sí activa herramientas de ficha."""
+    sel = seleccionar_tools_para_turno("¿Cuántos HP me quedan?")
+    assert sel is not None
+    assert "hp_xp_consultar_estado_vital" in sel

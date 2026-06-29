@@ -165,3 +165,24 @@ def test_colision_nombre_api_se_rechaza():
     reg.registrar(_tool("a.b"))
     with pytest.raises(ColisionNombreApi):
         reg.registrar(_tool("a_b"))
+
+
+def test_esquemas_disponibles_cachea_resultado():
+    """M-2: `esquemas_disponibles()` cachea el resultado en memoria."""
+    reg = RegistroHerramientas()
+    reg.registrar(_ToolDummy())
+    esquemas1 = reg.esquemas_disponibles(ctx=None)
+    esquemas2 = reg.esquemas_disponibles(ctx=None)
+    assert esquemas1 is esquemas2  # mismo objeto cacheado
+
+
+def test_registrar_invalida_cache_esquemas():
+    """M-2: Registrar una nueva herramienta invalida el cache de esquemas."""
+    reg = RegistroHerramientas()
+    reg.registrar(_ToolDummy())
+    esquemas1 = reg.esquemas_disponibles(ctx=None)
+    # Registrar una nueva herramienta invalida el cache
+    reg.registrar(crear_tool_dados())
+    esquemas2 = reg.esquemas_disponibles(ctx=None)
+    assert esquemas1 is not esquemas2  # objeto diferente
+    assert len(esquemas2) == len(esquemas1) + 1  # una herramienta más

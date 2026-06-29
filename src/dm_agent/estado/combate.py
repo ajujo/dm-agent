@@ -17,11 +17,10 @@ campaña: escribirla reemplaza la anterior.
 from __future__ import annotations
 
 import json
-import os
-import tempfile
 from pathlib import Path
 
 from dm_agent.esquemas.combate import CombateNarrativo
+from dm_agent.estado.io import _escribir_json_atomico
 
 _SUBDIR_CAMPAÑAS = "campañas"
 _SUBDIR_COMBATES = "combates"
@@ -34,21 +33,6 @@ class ErrorCombate(Exception):
 
 class ErrorCombateNoEncontrado(ErrorCombate):
     """No existe el combate solicitado."""
-
-
-def _escribir_json_atomico(ruta: Path, contenido: dict) -> None:
-    ruta.parent.mkdir(parents=True, exist_ok=True)
-    texto = json.dumps(contenido, ensure_ascii=False, indent=2)
-    fd, tmp_nombre = tempfile.mkstemp(dir=str(ruta.parent), suffix=".tmp")
-    try:
-        with os.fdopen(fd, "w", encoding="utf-8") as f:
-            f.write(texto)
-            f.flush()
-            os.fsync(f.fileno())
-        os.replace(tmp_nombre, ruta)
-    except BaseException:
-        Path(tmp_nombre).unlink(missing_ok=True)
-        raise
 
 
 class GestorCombateNarrativo:
@@ -70,7 +54,7 @@ class GestorCombateNarrativo:
 
     def guardar(self, combate: CombateNarrativo) -> CombateNarrativo:
         ruta = self._ruta_combate(combate.campaña_id, combate.id)
-        _escribir_json_atomico(ruta, combate.model_dump(mode="json"))
+        _escribir_json_atomico(ruta, json.dumps(combate.model_dump(mode="json"), indent=2))
         return combate
 
     def cargar(self, campaña_id: str, combate_id: str) -> CombateNarrativo:
@@ -93,7 +77,7 @@ class GestorCombateNarrativo:
     # -- Combate activo (referencia, F5.1: uno por campaña) -------------------
 
     def marcar_activo(self, combate: CombateNarrativo) -> None:
-        _escribir_json_atomico(self._ruta_activo(combate.campaña_id), {"combate_id": combate.id})
+        _escribir_json_atomico(self._ruta_activo(combate.campaña_id), json.dumps({"combate_id": combate.id}, indent=2))
 
     def limpiar_activo(self, campaña_id: str) -> None:
         self._ruta_activo(campaña_id).unlink(missing_ok=True)

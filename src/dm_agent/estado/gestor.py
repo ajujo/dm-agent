@@ -20,8 +20,6 @@ Estructura en disco:
 from __future__ import annotations
 
 import json
-import os
-import tempfile
 from datetime import UTC, datetime
 from pathlib import Path
 
@@ -29,6 +27,7 @@ from pydantic import BaseModel, ValidationError
 
 from dm_agent.esquemas.estado import EstadoPartida
 from dm_agent.esquemas.ficha import Ficha
+from dm_agent.estado.io import _escribir_json_atomico
 
 _SUBDIR_CAMPAÑAS = "campañas"
 _FICHERO_ESTADO = "estado_partida.json"
@@ -51,24 +50,6 @@ class ErrorEstadoInvalido(ErrorEstado):
 def _timestamp_archivo() -> str:
     # UTC y seguro para nombre de fichero (sin ':').
     return datetime.now(UTC).strftime("%Y%m%dT%H%M%S_%fZ")
-
-
-def _escribir_json_atomico(ruta: Path, modelo: BaseModel) -> None:
-    """Serializa `modelo` y lo escribe de forma atómica (tmp + replace)."""
-    ruta.parent.mkdir(parents=True, exist_ok=True)
-    texto = modelo.model_dump_json(indent=2)
-    json.loads(texto)  # sanity: nunca escribir algo que no sea JSON válido
-    fd, tmp_nombre = tempfile.mkstemp(dir=str(ruta.parent), suffix=".tmp")
-    try:
-        with os.fdopen(fd, "w", encoding="utf-8") as f:
-            f.write(texto)
-            f.flush()
-            os.fsync(f.fileno())
-        os.replace(tmp_nombre, ruta)
-    except BaseException:
-        # Limpia el temporal si algo falla antes del replace.
-        Path(tmp_nombre).unlink(missing_ok=True)
-        raise
 
 
 def _cargar_modelo(ruta: Path, modelo: type[BaseModel]) -> BaseModel:
@@ -125,7 +106,7 @@ class GestorEstado:
         self.crear_campaña_si_no_existe(campaña_id)
         destino = self._ruta_ficha(campaña_id, ficha.id)
         self._snapshot_si_procede(campaña_id, destino, f"ficha_{ficha.id}")
-        _escribir_json_atomico(destino, ficha)
+        _escribir_json_atomico(destino, ficha.model_dump_json(indent=2))
         return destino
 
     def cargar_ficha(self, campaña_id: str, personaje_id: str) -> Ficha:
@@ -146,7 +127,7 @@ class GestorEstado:
         self.crear_campaña_si_no_existe(estado.campaña_id)
         destino = self._ruta_estado(estado.campaña_id)
         self._snapshot_si_procede(estado.campaña_id, destino, "estado_partida")
-        _escribir_json_atomico(destino, estado)
+        _escribir_json_atomico(destino, estado.model_dump_json(indent=2))
         return destino
 
     def cargar_estado_partida(self, campaña_id: str) -> EstadoPartida:

@@ -114,7 +114,13 @@ def test_rechazar_ca_y_hp_no_positivos():
 
 def test_rechazar_bonificador_competencia_bajo():
     with pytest.raises(ValidationError):
-        _ficha(bonificador_competencia=1)
+        _ficha(bonificador_competencia=0)
+
+
+def test_acepta_bonificador_competencia_uno():
+    """A-4: bonificador_competencia=1 es válido (homebrew, niveles bajos no estándar)."""
+    f = _ficha(bonificador_competencia=1)
+    assert f.bonificador_competencia == 1
 
 
 def test_exportar_importar_ficha():

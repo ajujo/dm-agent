@@ -133,7 +133,12 @@ def _serializar_mensaje(m: MensajeChat | dict[str, Any]) -> dict[str, Any]:
 
 
 class ClienteLLM:
-    """Cliente para un perfil concreto contra un endpoint OpenAI-compatible."""
+    """Cliente para un perfil concreto contra un endpoint OpenAI-compatible.
+
+    Soporta uso como contexto (`with ClienteLLM(...) as c:`) para cerrar el
+    httpx.Client interno automáticamente. Si se inyecta un `http_client`
+    externo, la responsabilidad de cerrarlo recae en el llamador.
+    """
 
     def __init__(
         self,
@@ -148,7 +153,24 @@ class ClienteLLM:
         self.endpoint = endpoint
         self._api_key = api_key
         self._timeout = timeout
-        self._http_client = http_client
+        if http_client is not None:
+            self._http_client = http_client
+            self._owns_client = False
+        else:
+            self._http_client = httpx.Client(timeout=timeout)
+            self._owns_client = True
+
+    def close(self) -> None:
+        """Cierra el httpx.Client interno (si existe y es propio)."""
+        if self._owns_client and self._http_client is not None:
+            self._http_client.close()
+            self._owns_client = False
+
+    def __enter__(self) -> ClienteLLM:
+        return self
+
+    def __exit__(self, *args: object) -> None:
+        self.close()
 
     # -- Construcción desde config --------------------------------------------
 
@@ -259,13 +281,9 @@ class ClienteLLM:
         )
 
         try:
-            if self._http_client is not None:
-                resp = self._http_client.post(
-                    self.url_chat, json=payload, headers=self._headers()
-                )
-            else:
-                with httpx.Client(timeout=self._timeout) as client:
-                    resp = client.post(self.url_chat, json=payload, headers=self._headers())
+            resp = self._http_client.post(
+                self.url_chat, json=payload, headers=self._headers()
+            )
         except httpx.RequestError as e:
             # No incluimos headers (podrían llevar la API key) en el mensaje.
             raise ErrorConexionLLM(f"fallo de conexión con {self.url_chat}: {e}") from e

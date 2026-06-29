@@ -53,7 +53,8 @@ def construir_bloque_contexto_operativo(
         lineas.append(f"- estado combate: {combate.estado}")
         lineas.append(f"- ronda: {combate.ronda}")
         if combate.orden_iniciativa:
-            turno_actual = combate.orden_iniciativa[combate.indice_turno_actual]
+            idx = combate.indice_turno_actual % len(combate.orden_iniciativa)
+            turno_actual = combate.orden_iniciativa[idx]
             lineas.append(f"- turno actual: {turno_actual.participante_id}")
 
     lineas += ["", _AVISO_PLACEHOLDERS]
