@@ -35,6 +35,7 @@ from dm_agent.herramientas.combate import crear_tools_combate
 from dm_agent.herramientas.consecuencia import crear_tool_consecuencia
 from dm_agent.herramientas.dados import crear_tool_dados
 from dm_agent.herramientas.entidades import crear_tools_entidades
+from dm_agent.herramientas.exploracion import crear_tool_exploracion
 from dm_agent.herramientas.ficha import crear_tools_ficha
 from dm_agent.herramientas.hp_xp import crear_tools_hp_xp, estado_vital
 from dm_agent.herramientas.inventario import crear_tools_inventario
@@ -139,6 +140,7 @@ def _crear_registro(
     for tool in crear_tools_combate(combate, registro_eventos, gestor):
         registro.registrar(tool)
     registro.registrar(crear_tool_consecuencia(memoria_narrativa, gestor))
+    registro.registrar(crear_tool_exploracion(memoria_narrativa, gestor))
     return registro
 
 
@@ -500,6 +502,12 @@ class SesionInteractiva:
             pass
 
         # 5. Múltiples fichas o ninguna → no se puede inferir
+        if self.debug:
+            print(
+                f"[debug] _inferir_personaje_id: no se pudo inferir personaje_id "
+                f"para campaña {self.campaña_id!r} — se agotaron todas las fuentes",
+                file=__import__("sys").stderr,
+            )
         return None
 
     def comando_combate(self) -> str:

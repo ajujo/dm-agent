@@ -152,14 +152,26 @@ TOOLS_DESCANSO = frozenset(
     }
 )
 
+# F5.9.1: herramientas de exploración básica fuera de combate.
+TOOLS_EXPLORACION = frozenset(
+    {
+        "exploracion_resolver_accion",
+    }
+)
+
 # -- Palabras clave por categoría --------------------------------------------
 
 _PALABRAS_FICHA = {
     "ficha",
     "personaje",
     "tyr",
-    "hp",
-    "ca",
+    "puntos de golpe",
+    "cuántos hp",
+    "cuantos hp",
+    "hp actual",
+    "hp máximo",
+    "hp maximo",
+    "clase armadura",
     "atributos",
     "destreza",
     "fuerza",
@@ -168,6 +180,10 @@ _PALABRAS_FICHA = {
     "clase",
     "raza",
 }
+
+# Patrón específico para "HP" como palabra aislada (evita falsos positivos
+# con "shampoo", "chimpancé", etc.)
+_PATRON_HP_ISOLADO = re.compile(r"\bhp\b", re.IGNORECASE)
 
 _PALABRAS_INVENTARIO = {
     "inventario",
@@ -331,6 +347,35 @@ _PALABRAS_DESCANSO = {
     "refugio para descansar",
 }
 
+# F5.9.1: palabras clave para exploración básica fuera de combate.
+# Se activan cuando el usuario menciona explorar, escuchar, buscar rastros,
+# inspeccionar, buscar salida, investigar, avanzar con cuidado, examinar.
+_PALABRAS_EXPLORACION = {
+    "exploro",
+    "explorar",
+    "miro alrededor",
+    "inspecciono",
+    "inspeccionar",
+    "busco rastros",
+    "busco pistas",
+    "busco la salida",
+    "buscar salida",
+    "escucho",
+    "escuchar",
+    "avanzo con cuidado",
+    "sigo las huellas",
+    "examino el suelo",
+    "investigo la zona",
+    "reviso la habitación",
+    "reviso la sala",
+    "qué veo",
+    "que veo",
+    "qué oigo",
+    "que oigo",
+    "por dónde puedo salir",
+    "por donde puedo salir",
+}
+
 # F6.5.2b: patrones de acción explícita para ficha e inventario.
 # Permiten distinguir "lee la ficha de Tyr" (explícito) de "Tyr ataca" (nombre).
 # Y "equipa la espada" (explícito) de "ataca con espada" (arma como objeto).
@@ -383,6 +428,7 @@ _PATRON_SALVACIONES_MUERTE = _compilar_patron(_PALABRAS_SALVACIONES_MUERTE)
 _PATRON_CONSECUENCIA = _compilar_patron(_PALABRAS_CONSECUENCIA)
 _PATRON_CURACION = _compilar_patron(_PALABRAS_CURACION)
 _PATRON_DESCANSO = _compilar_patron(_PALABRAS_DESCANSO)
+_PATRON_EXPLORACION = _compilar_patron(_PALABRAS_EXPLORACION)
 
 
 def seleccionar_tools_para_turno(
@@ -406,7 +452,7 @@ def seleccionar_tools_para_turno(
         texto = " ".join([*historial, texto])
     texto_norm = _sin_acentos(texto.lower())
 
-    coincide_ficha = bool(_PATRON_FICHA.search(texto_norm))
+    coincide_ficha = bool(_PATRON_FICHA.search(texto_norm)) or bool(_PATRON_HP_ISOLADO.search(texto_norm))
     coincide_inventario = bool(_PATRON_INVENTARIO.search(texto_norm))
     coincide_combate_general = bool(_PATRON_COMBATE_GENERAL.search(texto_norm))
     coincide_ataque = bool(_PATRON_ATAQUE.search(texto_norm))
@@ -417,6 +463,7 @@ def seleccionar_tools_para_turno(
     coincide_consecuencia = bool(_PATRON_CONSECUENCIA.search(texto_norm))
     coincide_curacion = bool(_PATRON_CURACION.search(texto_norm))
     coincide_descanso = bool(_PATRON_DESCANSO.search(texto_norm))
+    coincide_exploracion = bool(_PATRON_EXPLORACION.search(texto_norm))
 
     # F6.5.2b: detección de acción explícita para ficha e inventario.
     # "lee la ficha de Tyr" → acción explícita de ficha.
@@ -440,6 +487,7 @@ def seleccionar_tools_para_turno(
             coincide_consecuencia,
             coincide_curacion,
             coincide_descanso,
+            coincide_exploracion,
         )
     ):
         return None
@@ -481,6 +529,8 @@ def seleccionar_tools_para_turno(
             seleccion |= TOOLS_CURACION
     if coincide_descanso:
         seleccion |= TOOLS_DESCANSO
+    if coincide_exploracion:
+        seleccion |= TOOLS_EXPLORACION
 
     # Las categorías de combate específicas (ataque/iniciativa/reacción) son
     # subconjuntos deliberadamente pequeños: si alguna coincide, no se cae al

@@ -196,6 +196,37 @@ Si el usuario quiere descansar, usa `hp_xp_aplicar_descanso`. No inventes recupe
 - Inventar recuperación de HP por descanso sin tool.
 - Consumir inventario o aplicar medicina compleja.
 
+## Exploración fuera de combate (F5.9.1)
+
+Si no hay combate activo y el jugador quiere explorar, escuchar, buscar rastros, inspeccionar una zona, buscar salidas o avanzar con cautela, usa `exploracion_resolver_accion` si está disponible.
+
+- **No inventes daño, tesoros importantes, trampas complejas ni encuentros automáticos** sin una herramienta o confirmación clara.
+- Usa el resultado de la tool para narrar una escena breve y ofrecer 2-4 opciones de continuación.
+- La herramienta recibe `campaña_id`, `personaje_id`, `accion` (obligatorios) y `enfoque`/`dificultad` (opcionales).
+- Acciones soportadas: `escuchar`, `buscar_rastros`, `inspeccionar_zona`, `buscar_salida`, `investigar_objeto`, `moverse`, `explorar_direccion`.
+
+**Reglas:**
+
+- Si el personaje está a 0 HP o no puede actuar normalmente, no debe explorar con normalidad.
+- Si HP > 0 y no hay combate activo, puede explorar.
+- No usar tools de combate para exploración normal.
+- No usar inventario salvo que el usuario pida revisar/usar inventario.
+- No usar curación salvo que el usuario pida curarse.
+
+**Correcto:**
+
+- "Busco rastros de las ratas." → `exploracion_resolver_accion` con accion="buscar_rastros".
+- "Escucho atentamente." → `exploracion_resolver_accion` con accion="escuchar".
+- "Busco la salida." → `exploracion_resolver_accion` con accion="buscar_salida".
+- "Miro alrededor." → `exploracion_resolver_accion` con accion="inspeccionar_zona".
+
+**Incorrecto:**
+
+- Inventar daño o trampas sin herramienta.
+- Iniciar combate automáticamente por explorar.
+- Consumir inventario sin que el usuario lo pida.
+- Declarar que el personaje encuentra tesoros importantes.
+
 ## Campaña y personaje por defecto
 
 Usa la **campaña activa** configurada por defecto salvo que el usuario indique otra explícitamente. **No inventes** `campaña_id`/`personaje_id`. Si necesitas un `personaje_id` y no lo conoces, pregúntalo o búscalo/lístalo con una tool disponible (por ejemplo `ficha_listar`) en vez de inventar un nombre o id.
