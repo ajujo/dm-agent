@@ -47,3 +47,4 @@ embeddings/
 # OS
 .DS_Store
 Thumbs.db
+.worktrees/
