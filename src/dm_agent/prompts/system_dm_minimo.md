@@ -309,6 +309,15 @@ Una transición de escena solo ocurre cuando el jugador declara movimiento o ent
 - Si la acción es exploración general, usa `exploracion_resolver_accion`.
 - Si la acción es transición explícita, usa `escena_transicionar`.
 
+**Condiciones de acceso:**
+
+- Si la zona de destino tiene `condiciones_de_acceso` no satisfechas, `escena_transicionar` devuelve `ok=False`; narra el impedimento y qué se necesita, sin permitir la entrada.
+- Una condición de tipo `objeto` exige tener el objeto en el inventario; una de tipo `condicion` exige no padecer esa condición.
+
+**Efectos de entrada:**
+
+- Los `efectos_de_entrada` son narrativos y estructurados; intégralos en la narración **sin** aplicar daño, curación ni consumir inventario.
+
 ## Campaña y personaje por defecto
 
 Usa la **campaña activa** configurada por defecto salvo que el usuario indique otra explícitamente. **No inventes** `campaña_id`/`personaje_id`. Si necesitas un `personaje_id` y no lo conoces, pregúntalo o búscalo/lístalo con una tool disponible (por ejemplo `ficha_listar`) en vez de inventar un nombre o id.

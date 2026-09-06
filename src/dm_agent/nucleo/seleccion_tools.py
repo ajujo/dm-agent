@@ -480,6 +480,13 @@ _PALABRAS_TRANSICION = {
     "regreso al sotano",
     "vuelvo atrás",
     "regreso atrás",
+    # F5.10.2: zonas nuevas (cámara sellada, pozo seco, biblioteca derruida) —
+    # nombres completos multi-palabra, patrón de precisión de F5.10.1. Sin
+    # palabras sueltas (`camara`/`pozo`/`biblioteca`): sobre-expondrían
+    # `escena_transicionar` en frases exploratorias puras.
+    "camara sellada",
+    "pozo seco",
+    "biblioteca derruida",
 }
 
 # F6.5.2b: patrones de acción explícita para ficha e inventario.
@@ -560,7 +567,9 @@ def seleccionar_tools_para_turno(
         texto = " ".join([*historial, texto])
     texto_norm = _sin_acentos(texto.lower())
 
-    coincide_ficha = bool(_PATRON_FICHA.search(texto_norm)) or bool(_PATRON_HP_ISOLADO.search(texto_norm))
+    coincide_ficha = bool(_PATRON_FICHA.search(texto_norm)) or bool(
+        _PATRON_HP_ISOLADO.search(texto_norm)
+    )
     coincide_inventario = bool(_PATRON_INVENTARIO.search(texto_norm))
     coincide_combate_general = bool(_PATRON_COMBATE_GENERAL.search(texto_norm))
     coincide_ataque = bool(_PATRON_ATAQUE.search(texto_norm))
@@ -580,9 +589,7 @@ def seleccionar_tools_para_turno(
     # "equipa la espada" → acción explícita de inventario.
     # "Tyr ataca con espada" → sin acción explícita de ficha/inventario.
     accion_ficha_explicita = bool(_PATRON_ACCION_FICHA_EXPLICITA.search(texto_norm))
-    accion_inventario_explicita = bool(
-        _PATRON_ACCION_INVENTARIO_EXPLICITA.search(texto_norm)
-    )
+    accion_inventario_explicita = bool(_PATRON_ACCION_INVENTARIO_EXPLICITA.search(texto_norm))
 
     if not any(
         (

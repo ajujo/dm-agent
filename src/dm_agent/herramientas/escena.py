@@ -41,6 +41,8 @@ ESCENAS: dict[str, dict[str, Any]] = {
         "riesgos": [
             "El sótano podría contener trampas o criaturas acechando en la oscuridad.",
         ],
+        "condiciones_de_acceso": [],
+        "efectos_de_entrada": {},
     },
     "pasillo_humedo": {
         "id": "pasillo_humedo",
@@ -60,6 +62,8 @@ ESCENAS: dict[str, dict[str, Any]] = {
             "El sonido puede propagarse por el pasillo.",
             "La luz del fondo podría delatar presencia de criaturas.",
         ],
+        "condiciones_de_acceso": [],
+        "efectos_de_entrada": {},
     },
     "tunel_estrecho": {
         "id": "tunel_estrecho",
@@ -78,6 +82,8 @@ ESCENAS: dict[str, dict[str, Any]] = {
             "El túnel podría terminar en un abismo o una trampa.",
             "Algo podría estar acechando en la oscuridad del túnel.",
         ],
+        "condiciones_de_acceso": [],
+        "efectos_de_entrada": {},
     },
     "escalera_mohosa": {
         "id": "escalera_mohosa",
@@ -97,6 +103,8 @@ ESCENAS: dict[str, dict[str, Any]] = {
             "Los peldaños mohosos podrían ceder bajo el peso.",
             "La escalera podría conducir a una zona custodiada.",
         ],
+        "condiciones_de_acceso": [],
+        "efectos_de_entrada": {},
     },
     "cruce_iluminado": {
         "id": "cruce_iluminado",
@@ -116,6 +124,77 @@ ESCENAS: dict[str, dict[str, Any]] = {
             "La luz podría atraer criaturas fototrópicas.",
             "Uno de los pasillos podría ser una trampa.",
         ],
+        "condiciones_de_acceso": [],
+        "efectos_de_entrada": {},
+    },
+    "camara_sellada": {
+        "id": "camara_sellada",
+        "nombre": "Cámara sellada",
+        "descripcion": (
+            "Una cámara cerrada tras una puerta de hierro que exige una llave para abrirse. "
+            "El aire dentro parece quieto y el suelo está cubierto de polvo."
+        ),
+        "opciones": [
+            "Abrir la puerta con la llave.",
+            "Examinar la cerradura antes de intentar nada.",
+            "Escuchar si hay algo dentro.",
+            "Retroceder.",
+        ],
+        "riesgos": [
+            "La cámara podría contener algo que aguarda en silencio.",
+        ],
+        "condiciones_de_acceso": [
+            {
+                "tipo": "objeto",
+                "objeto": "llave",
+                "descripcion": "La puerta de hierro exige una llave.",
+            },
+        ],
+        "efectos_de_entrada": {"cambia_hp": False, "requiere_llave": True},
+    },
+    "pozo_seco": {
+        "id": "pozo_seco",
+        "nombre": "Pozo seco",
+        "descripcion": (
+            "Un pozo seco y profundo en el suelo de piedra, con una escalera de hierro "
+            "que desciende hacia la oscuridad. No hay agua y el fondo no se ve."
+        ),
+        "opciones": [
+            "Descender por la escalera de hierro.",
+            "Examinar el brocal del pozo.",
+            "Escuchar si algo suena en el fondo.",
+            "Alejarse del pozo.",
+        ],
+        "riesgos": [
+            "El descenso puede consumir un tiempo apreciable.",
+        ],
+        "condiciones_de_acceso": [],
+        "efectos_de_entrada": {"cambia_hp": False, "pierde_tiempo": True},
+    },
+    "biblioteca_derruida": {
+        "id": "biblioteca_derruida",
+        "nombre": "Biblioteca derruida",
+        "descripcion": (
+            "Una biblioteca en ruinas con estanterías derruidas y papeles dispersos. "
+            "El polvo cubre los volúmenes y el silencio es denso."
+        ),
+        "opciones": [
+            "Revisar las estanterías derruidas.",
+            "Examinar los volúmenes dispersos.",
+            "Escuchar si hay algo entre las ruinas.",
+            "Retroceder.",
+        ],
+        "riesgos": [
+            "Entre las ruinas podría haber algo agazapado.",
+        ],
+        "condiciones_de_acceso": [
+            {
+                "tipo": "condicion",
+                "condicion": "atado",
+                "descripcion": "No se puede entrar estando atado.",
+            },
+        ],
+        "efectos_de_entrada": {"cambia_hp": False, "revela_peligro": True},
     },
 }
 
@@ -165,6 +244,15 @@ ALIAS_DESTINO: dict[str, str] = {
     "pasillo de la derecha": "cruce_iluminado",
     "pasillo izquierdo": "cruce_iluminado",
     "pasillo derecho": "cruce_iluminado",
+    # Cámara / pozo / biblioteca
+    "camara": "camara_sellada",
+    "camara sellada": "camara_sellada",
+    "cámara": "camara_sellada",
+    "cámara sellada": "camara_sellada",
+    "pozo": "pozo_seco",
+    "pozo seco": "pozo_seco",
+    "biblioteca": "biblioteca_derruida",
+    "biblioteca derruida": "biblioteca_derruida",
 }
 
 # -- Enfoques válidos ----------------------------------------------------------
@@ -204,6 +292,8 @@ def _seleccionar_escena(destino: str) -> dict[str, Any]:
         "riesgos": [
             "La zona es desconocida y podría contener peligros.",
         ],
+        "condiciones_de_acceso": [],
+        "efectos_de_entrada": {},
     }
 
 
@@ -217,6 +307,46 @@ def _seleccionar_opciones_escena(escena: dict[str, Any], personaje_id: str) -> l
     idx = int(hashlib.md5(semilla.encode()).hexdigest(), 16) % len(opciones)
     # Rotar opciones para variedad
     return opciones[idx:] + opciones[:idx]
+
+
+def _evaluar_condiciones_acceso(
+    escena: dict[str, Any], ficha: Ficha | None
+) -> tuple[list[str], list[str]]:
+    """Evalúa condiciones_de_acceso de una escena contra la ficha (read-only).
+
+    Devuelve (errores, avisos). Si ficha es None (no verificable), las condiciones
+    no bloquean y solo se reportan como informativas.
+    """
+    errores: list[str] = []
+    avisos: list[str] = []
+    for cond in escena.get("condiciones_de_acceso", []):
+        tipo = cond.get("tipo")
+        if ficha is None:
+            avisos.append(cond.get("descripcion", "Condición de acceso no verificada (sin ficha)."))
+            continue
+        if tipo == "hp":
+            if ficha.hp_actual < 1:
+                errores.append(cond.get("descripcion", "Se requiere HP mínimo para entrar."))
+        elif tipo == "objeto":
+            nombre = str(cond.get("objeto", "")).lower()
+            tiene = any(nombre in str(item.nombre).lower() for item in ficha.inventario)
+            if not tiene:
+                errores.append(
+                    cond.get("descripcion", f"Falta el objeto requerido: {cond.get('objeto', '')}.")
+                )
+                avisos.append(
+                    f"Usa inventario.listar o inventario.añadir para obtener '{cond.get('objeto', '')}'."
+                )
+        elif tipo == "condicion":
+            nombre = cond.get("condicion", "")
+            if nombre in ficha.condiciones:
+                errores.append(
+                    cond.get("descripcion", f"La condición '{nombre}' impide la entrada.")
+                )
+                avisos.append(f"Resuelve la condición '{nombre}' antes de transicionar.")
+        else:
+            avisos.append(cond.get("descripcion", "Condición informativa no verificada."))
+    return errores, avisos
 
 
 class _ToolTransicionarEscena:
@@ -252,8 +382,8 @@ class _ToolTransicionarEscena:
                 "description": (
                     "Destino de la transición. Puede ser un ID de escena "
                     "(sotano, pasillo_humedo, tunel_estrecho, escalera_mohosa, "
-                    "cruce_iluminado) o una descripción natural (puerta, túnel, "
-                    "escalera, luz, sótano)."
+                    "cruce_iluminado, camara_sellada, pozo_seco, biblioteca_derruida) "
+                    "o una descripción natural (puerta, túnel, escalera, luz, sótano)."
                 ),
             },
             "origen": {
@@ -323,18 +453,21 @@ class _ToolTransicionarEscena:
         destino_normalizado = normalizar_destino(destino)
 
         # Cargar la ficha para verificar estado vital y obtener nombre
+        ficha: Ficha | None = None
+        ficha_ok = False
         try:
-            ficha: Ficha = self.gestor_estado.cargar_ficha(campaña_id, personaje_id)
+            _cargada = self.gestor_estado.cargar_ficha(campaña_id, personaje_id)
         except ErrorEstado:
             nombre = personaje_id
             avisos: list[str] = [
                 f"No se encontró ficha para {personaje_id}; transición sin verificación de estado."
             ]
         else:
-            nombre = ficha.nombre
-            avisos = []
+            ficha = _cargada
+            ficha_ok = True
+            nombre = _cargada.nombre
             # Verificar estado vital
-            if ficha.hp_actual == 0:
+            if _cargada.hp_actual == 0:
                 return ResultadoHerramienta(
                     ok=False,
                     errores=[
@@ -346,10 +479,22 @@ class _ToolTransicionarEscena:
                         "Si el personaje está estabilizado, usa consecuencia_resolver_caida primero.",
                     ],
                 )
+            avisos = []
 
         # Obtener escena de destino
         escena = _seleccionar_escena(destino_normalizado)
         opciones = _seleccionar_opciones_escena(escena, personaje_id)
+
+        # Evaluar condiciones de acceso (read-only contra la Ficha)
+        if ficha_ok:
+            cond_errores, cond_avisos = _evaluar_condiciones_acceso(escena, ficha)
+            if cond_errores:
+                return ResultadoHerramienta(
+                    ok=False,
+                    errores=cond_errores,
+                    avisos=cond_avisos,
+                )
+            avisos.extend(cond_avisos)
 
         # Construir resumen
         if not origen:
@@ -380,6 +525,8 @@ class _ToolTransicionarEscena:
                 "estado": "activa",
                 "opciones": opciones,
                 "riesgos": escena.get("riesgos", []),
+                "condiciones_de_acceso": escena.get("condiciones_de_acceso", []),
+                "efectos_de_entrada": escena.get("efectos_de_entrada", {}),
             },
             "resumen": resumen,
             "ganchos": opciones[:3],
@@ -392,11 +539,21 @@ class _ToolTransicionarEscena:
             f"**Origen:** {origen_display}\n"
             f"**Destino:** {escena['nombre']}\n"
             f"**Descripción:** {escena['descripcion']}\n\n"
-            f"**Opciones:**\n"
-            + "\n".join(f"- {o}" for o in opciones)
+            f"**Opciones:**\n" + "\n".join(f"- {o}" for o in opciones)
         )
         if escena.get("riesgos"):
             contenido += "\n\n**Riesgos:**\n" + "\n".join(f"- {r}" for r in escena["riesgos"])
+
+        # Narrativa de efectos de entrada (solo en la bitácora, no en el resumen)
+        efectos = escena.get("efectos_de_entrada", {})
+        if efectos:
+            contenido += "\n\n**Efectos de entrada:**\n"
+            if efectos.get("requiere_llave"):
+                contenido += "- La entrada estaba sellada y exigió una llave.\n"
+            if efectos.get("pierde_tiempo"):
+                contenido += "- La entrada consume un tiempo apreciable.\n"
+            if efectos.get("revela_peligro"):
+                contenido += "- Algo en la zona parece acechar en silencio.\n"
 
         entrada = crear_entrada(
             campaña_id=campaña_id,

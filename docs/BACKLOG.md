@@ -347,6 +347,15 @@ Cada issue: contexto → tareas → archivos → criterios de aceptación → te
 - **Dep.** F5.9.2b.
 - **P.** P1.
 
+### #F5.10.2 — Transiciones de escena ampliadas: más zonas, condiciones de acceso y efectos de entrada
+- **Contexto.** Ampliar `escena.transicionar` (F5.10.1) con 3 zonas nuevas (`camara_sellada`, `pozo_seco`, `biblioteca_derruida`), condiciones de acceso evaluadas read-only contra la `Ficha` y efectos de entrada estructurados/narrativos. Sin persistencia adicional de `EstadoPartida`, sin migraciones, sin cambios de HP/inventario/combate (Opción A aprobada).
+- **Tareas.** Añadir 3 escenas a `ESCENAS` (5 → 8) con `condiciones_de_acceso` y `efectos_de_entrada`; aliases de destino; evaluación de condiciones en `ejecutar` (tras gate HP=0, read-only); efectos narrados en la bitácora; keywords de selección multi-palabra precisas (sin palabras sueltas, enmienda aprobada); reglas aditivas de prompt.
+- **Archivos.** `src/dm_agent/herramientas/escena.py`, `src/dm_agent/nucleo/seleccion_tools.py`, `src/dm_agent/prompts/system_dm_minimo.md`, `tests/test_escena_transicionar_f5102.py` (nuevo), `docs/tools/escena.md`.
+- **Aceptación.** 106 tests pasando (68 f5101 + 38 f5102), no cambia HP/inventario/combate, condiciones read-only, frases exploratorias puras no exponen `escena_transicionar`, prompt conserva los substrings de F5.10.1.
+- **Tests.** `tests/test_escena_transicionar_f5102.py` (más el count 5 → 8 en `tests/test_escena_transicionar_f5101.py`).
+- **Dep.** F5.10.1.
+- **P.** P1.
+
 ### #F9-06 — Selector de perfil en runtime
 - **P.** P2.
 

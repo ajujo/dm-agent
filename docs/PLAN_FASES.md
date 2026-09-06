@@ -221,6 +221,24 @@ F5.9.2 completado: tiradas simples de habilidad en exploración con 6 habilidade
 
 **No implementa:** mapa completo, navegación compleja, encuentros aleatorios, trampas mecánicas, daño automático, economía, tesoro, movimiento táctico.
 
+## F5.10.2 — Transiciones de escena ampliadas: más zonas, condiciones de acceso y efectos de entrada
+
+**Objetivo.** ✅ **Implementada** — Amplía `escena.transicionar` (F5.10.1) con 3 zonas nuevas, condiciones de acceso evaluadas read-only contra la `Ficha`, y efectos de entrada estructurados/narrativos. Sin persistencia adicional de `EstadoPartida`, sin migraciones, sin cambios de HP/inventario/combate.
+
+1. **Más zonas:** 5 → 8 escenas en `ESCENAS` (nuevas: `camara_sellada`, `pozo_seco`, `biblioteca_derruida`) más aliases de destino para cada una.
+2. **Condiciones de acceso (`condiciones_de_acceso`):** lista por zona evaluada en `ejecutar` tras el gate HP=0, read-only contra la `Ficha`. Tipos: `hp` (bloqueante), `objeto` (requiere un item en inventario; lectura, nunca consumo), `condicion` (exige no padecer esa condición); tipo desconocido → informativo. Sin ficha → no bloquea (avisos). Insatisfecha → `ok=False` + errores + avisos.
+3. **Efectos de entrada (`efectos_de_entrada`):** dict de flags narrativos por zona, espejo de `consecuencia.py`. Lista cerrada: `cambia_hp` (siempre `False`), `requiere_llave`, `pierde_tiempo`, `revela_peligro`, `desencadena_evento`. Se devuelven en `datos["escena"]` y se narran en la bitácora (nunca en el `resumen`). Sin cambios mecánicos.
+4. **Selección contextual precisa:** keywords multi-palabra solo (`camara sellada`, `pozo seco`, `biblioteca derruida`); las palabras sueltas no activan `escena_transicionar` para no sobre-exponer en frases exploratorias (enmienda aprobada, patrón de precisión de F5.10.1).
+5. **Prompt:** reglas aditivas "Condiciones de acceso" y "Efectos de entrada" en la sección "Transiciones de escena", preservando los substrings que exigen los tests de F5.10.1.
+
+**Archivos:** `src/dm_agent/herramientas/escena.py`, `src/dm_agent/nucleo/seleccion_tools.py`, `src/dm_agent/prompts/system_dm_minimo.md`, `docs/tools/escena.md`.
+
+**Tests:** 106 tests (68 en `tests/test_escena_transicionar_f5101.py` — count actualizado a 8 escenas; 38 nuevos en `tests/test_escena_transicionar_f5102.py`: zonas, estructura, condiciones, efectos, no-regresión, selección contextual positiva/negativa y prompt).
+
+**Definición de hecho:** `pytest` verde, `ruff check` limpio (y `ruff format`), `check_config` válido.
+
+**No implementa:** mapa completo, navegación compleja, encuentros aleatorios, trampas mecánicas, daño automático, economía, tesoro, movimiento táctico, persistencia de `EstadoPartida`, migraciones, cambios de HP/inventario/combate.
+
 **Objetivo.** ✅ **Implementada** (commit `fix: enforce tool use discipline`).
 Durante la prueba manual real, el modelo respondió a veces con un bloque de
 texto tipo `[{"name": "ficha_leer", "arguments": {...}}]` simulando una tool

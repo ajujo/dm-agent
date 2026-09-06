@@ -81,7 +81,9 @@ class TestToolExiste:
         """La clase _ToolTransicionarEscena existe."""
         assert _ToolTransicionarEscena is not None
 
-    def test_fabrica_crea_tool(self, gestor_memoria_mock: MagicMock, gestor_estado_mock: MagicMock) -> None:
+    def test_fabrica_crea_tool(
+        self, gestor_memoria_mock: MagicMock, gestor_estado_mock: MagicMock
+    ) -> None:
         """crear_tool_transicionar devuelve una instancia."""
         t = crear_tool_transicionar(gestor_memoria_mock, gestor_estado_mock)
         assert t is not None
@@ -204,11 +206,14 @@ class TestDestinoDesconocido:
     """Verifica que destinos desconocidos devuelven escena genérica pero ok=True."""
 
     def _ejecutar(self, tool: Any, destino: str) -> Any:
-        return tool.ejecutar(None, **{
-            "campaña_id": "campana_demo",
-            "personaje_id": "pj:tyr",
-            "destino": destino,
-        })
+        return tool.ejecutar(
+            None,
+            **{
+                "campaña_id": "campana_demo",
+                "personaje_id": "pj:tyr",
+                "destino": destino,
+            },
+        )
 
     def test_destino_desconocido_ok(self, tool: Any) -> None:
         """Destino desconocido devuelve ok=True."""
@@ -232,47 +237,62 @@ class TestAliasDestino:
     """Verifica que los aliases de destino funcionan correctamente."""
 
     def test_alias_puerta(self, tool: Any) -> None:
-        r = tool.ejecutar(None, **{
-            "campaña_id": "campana_demo",
-            "personaje_id": "pj:tyr",
-            "destino": "puerta",
-        })
+        r = tool.ejecutar(
+            None,
+            **{
+                "campaña_id": "campana_demo",
+                "personaje_id": "pj:tyr",
+                "destino": "puerta",
+            },
+        )
         assert r.ok is True
         assert r.datos["destino"] == "pasillo_humedo"
 
     def test_alias_luz(self, tool: Any) -> None:
-        r = tool.ejecutar(None, **{
-            "campaña_id": "campana_demo",
-            "personaje_id": "pj:tyr",
-            "destino": "luz",
-        })
+        r = tool.ejecutar(
+            None,
+            **{
+                "campaña_id": "campana_demo",
+                "personaje_id": "pj:tyr",
+                "destino": "luz",
+            },
+        )
         assert r.ok is True
         assert r.datos["destino"] == "pasillo_humedo"
 
     def test_alias_tunel(self, tool: Any) -> None:
-        r = tool.ejecutar(None, **{
-            "campaña_id": "campana_demo",
-            "personaje_id": "pj:tyr",
-            "destino": "túnel",
-        })
+        r = tool.ejecutar(
+            None,
+            **{
+                "campaña_id": "campana_demo",
+                "personaje_id": "pj:tyr",
+                "destino": "túnel",
+            },
+        )
         assert r.ok is True
         assert r.datos["destino"] == "tunel_estrecho"
 
     def test_alias_escalera(self, tool: Any) -> None:
-        r = tool.ejecutar(None, **{
-            "campaña_id": "campana_demo",
-            "personaje_id": "pj:tyr",
-            "destino": "escalera",
-        })
+        r = tool.ejecutar(
+            None,
+            **{
+                "campaña_id": "campana_demo",
+                "personaje_id": "pj:tyr",
+                "destino": "escalera",
+            },
+        )
         assert r.ok is True
         assert r.datos["destino"] == "escalera_mohosa"
 
     def test_alias_sotano(self, tool: Any) -> None:
-        r = tool.ejecutar(None, **{
-            "campaña_id": "campana_demo",
-            "personaje_id": "pj:tyr",
-            "destino": "sótano",
-        })
+        r = tool.ejecutar(
+            None,
+            **{
+                "campaña_id": "campana_demo",
+                "personaje_id": "pj:tyr",
+                "destino": "sótano",
+            },
+        )
         assert r.ok is True
         assert r.datos["destino"] == "sotano"
 
@@ -297,31 +317,40 @@ class TestRegistroNarrativo:
 
     def test_registra_entrada(self, tool: Any, gestor_memoria_mock: MagicMock) -> None:
         """La transición registra una entrada en la memoria narrativa."""
-        tool.ejecutar(None, **{
-            "campaña_id": "campana_demo",
-            "personaje_id": "pj:tyr",
-            "destino": "pasillo_humedo",
-        })
+        tool.ejecutar(
+            None,
+            **{
+                "campaña_id": "campana_demo",
+                "personaje_id": "pj:tyr",
+                "destino": "pasillo_humedo",
+            },
+        )
         assert gestor_memoria_mock.registrar_entrada.called
 
     def test_tipo_transicion_escena(self, tool: Any, gestor_memoria_mock: MagicMock) -> None:
         """La entrada registrada tiene tipo 'transicion_escena'."""
-        tool.ejecutar(None, **{
-            "campaña_id": "campana_demo",
-            "personaje_id": "pj:tyr",
-            "destino": "pasillo_humedo",
-        })
+        tool.ejecutar(
+            None,
+            **{
+                "campaña_id": "campana_demo",
+                "personaje_id": "pj:tyr",
+                "destino": "pasillo_humedo",
+            },
+        )
         entrada = gestor_memoria_mock.registrar_entrada.call_args[0][0]
         assert entrada.tipo == "transicion_escena"
 
     def test_contiene_origen_y_destino(self, tool: Any, gestor_memoria_mock: MagicMock) -> None:
         """La entrada contiene origen y destino en el contenido."""
-        tool.ejecutar(None, **{
-            "campaña_id": "campana_demo",
-            "personaje_id": "pj:tyr",
-            "destino": "pasillo_humedo",
-            "origen": "sotano",
-        })
+        tool.ejecutar(
+            None,
+            **{
+                "campaña_id": "campana_demo",
+                "personaje_id": "pj:tyr",
+                "destino": "pasillo_humedo",
+                "origen": "sotano",
+            },
+        )
         entrada = gestor_memoria_mock.registrar_entrada.call_args[0][0]
         assert "Pasillo húmedo" in entrada.contenido or "pasillo" in entrada.contenido.lower()
 
@@ -410,11 +439,14 @@ class TestValidacion:
         mock = MagicMock()
         mock.cargar_ficha.return_value = ficha_base
         t = crear_tool_transicionar(gestor_memoria_mock, mock)
-        r = t.ejecutar(None, **{
-            "campaña_id": "campana_demo",
-            "personaje_id": "pj:tyr",
-            "destino": "pasillo_humedo",
-        })
+        r = t.ejecutar(
+            None,
+            **{
+                "campaña_id": "campana_demo",
+                "personaje_id": "pj:tyr",
+                "destino": "pasillo_humedo",
+            },
+        )
         assert r.ok is False
 
 
@@ -426,7 +458,13 @@ class TestPromptTransicion:
 
     @pytest.fixture(autouse=True)
     def _cargar_prompt(self) -> None:
-        prompt_path = Path(__file__).resolve().parent.parent / "src" / "dm_agent" / "prompts" / "system_dm_minimo.md"
+        prompt_path = (
+            Path(__file__).resolve().parent.parent
+            / "src"
+            / "dm_agent"
+            / "prompts"
+            / "system_dm_minimo.md"
+        )
         self.prompt_text = prompt_path.read_text(encoding="utf-8")
 
     def test_contiene_seccion_transiciones(self) -> None:
@@ -437,17 +475,28 @@ class TestPromptTransicion:
 
     def test_distingue_fuerzo_cruzo(self) -> None:
         """El prompt distingue 'fuerzo la puerta' de 'cruzo la puerta'."""
-        assert "Fuerzo la puerta" in self.prompt_text or "fuerzo la puerta" in self.prompt_text.lower()
+        assert (
+            "Fuerzo la puerta" in self.prompt_text or "fuerzo la puerta" in self.prompt_text.lower()
+        )
         assert "cruzo la puerta" in self.prompt_text.lower()
 
     def test_distingue_me_acerco_entro(self) -> None:
         """El prompt distingue 'me acerco al túnel' de 'entro en el túnel'."""
-        assert "me acerco al túnel" in self.prompt_text or "me acerco al tunel" in self.prompt_text.lower()
-        assert "entro en el túnel" in self.prompt_text or "entro en el tunel" in self.prompt_text.lower()
+        assert (
+            "me acerco al túnel" in self.prompt_text
+            or "me acerco al tunel" in self.prompt_text.lower()
+        )
+        assert (
+            "entro en el túnel" in self.prompt_text
+            or "entro en el tunel" in self.prompt_text.lower()
+        )
 
     def test_no_inicia_combate(self) -> None:
         """El prompt indica no iniciar combate tras transición."""
-        assert "No inicies combate" in self.prompt_text or "no inicies combate" in self.prompt_text.lower()
+        assert (
+            "No inicies combate" in self.prompt_text
+            or "no inicies combate" in self.prompt_text.lower()
+        )
 
     def test_ofrece_opciones(self) -> None:
         """El prompt indica ofrecer opciones tras transición."""
@@ -463,6 +512,7 @@ class TestSeleccionContextualF5101:
     @pytest.fixture(autouse=True)
     def _importar_seleccion(self) -> None:
         from dm_agent.nucleo import seleccion_tools
+
         self.st = seleccion_tools
 
     def test_cruzo_la_puerta(self) -> None:
@@ -573,8 +623,8 @@ class TestEscenasDefinidas:
             assert "riesgos" in escena
 
     def test_cinco_escenas(self) -> None:
-        """Hay exactamente 5 escenas definidas."""
-        assert len(ESCENAS) == 5
+        """Hay exactamente 8 escenas definidas (F5.10.2 amplía 5 → 8)."""
+        assert len(ESCENAS) == 8
 
     def test_escenas_incluyen_sotano(self) -> None:
         assert "sotano" in ESCENAS
