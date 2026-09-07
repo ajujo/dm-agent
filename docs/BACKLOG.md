@@ -186,9 +186,17 @@ Cada issue: contexto → tareas → archivos → criterios de aceptación → te
 - **Estado.** Prompt actualizado con sección "Política de curación declarativa vs inventario": si el usuario declara fuente + cantidad concreta, usa `hp_xp_aplicar_curacion` directamente sin consultar inventario. Solo consulta inventario cuando el usuario pide explícitamente comprobar inventario o usar/consumir un recurso inventariado. El consumo real de pociones queda pendiente de una fase futura. Selección contextual mejorada: para frases declarativas de curación ("uso una poción... recupera 4 HP") expone `hp_xp_aplicar_curacion` pero no inventario; para consultas de inventario ("¿tengo alguna poción?", "comprueba mi inventario") expone inventario. Tests: `tests/test_tools_hp_xp.py` (11 tests F5.8.1b), `tests/test_tool_discipline.py` (6 tests F5.8.1b).
 - **Decisión técnica.** Fase de política, prompt y selección contextual ligera. Sin cambios en la mecánica de `hp_xp_aplicar_curacion`. Sin implementar consumo de inventario. Sin implementar descanso.
 - **P.** P1.
+### #F5-08.2 — Descanso básico — ✅ HECHO (F5.8.2)
+- **Estado.** Tool `hp_xp.aplicar_descanso` (`src/dm_agent/herramientas/hp_xp.py`). Descanso corto no cambia HP y devuelve aviso de dados de golpe pendientes; descanso largo recupera a HP máximo, limpia `estabilizado` y resetea salvaciones de muerte, con aviso si no hay lugar seguro. Tests: `tests/test_tools_hp_xp.py` (sección F5.8.2).
+- **Decisión técnica.** Sin economía de dados de golpe todavía (solo aviso); el descanso largo recupera a HP máximo en v1.
+- **P.** P1.
 ### #F5-08.3 — Consumibles curativos desde inventario — ✅ HECHO (F5.8.3)
 - **Estado.** Tool `inventario.usar_consumible_curacion` consume pociones de curación del inventario y aplica curación. Busca por nombre (insensible a acentos/mayúsculas), consume 1 unidad, aplica curación (por defecto 4 HP), no supera `hp_max`, limpia `estabilizado` y resetea salvaciones al curar desde 0 HP. Dos eventos registrados: `consumible_usado` (inventario) + `curacion_aplicada` (curación). Selección contextual con patrones para distinguir consumible inventariado ("uso una poción de mi inventario") de curación declarativa ("uso una poción de curación sobre Tyr"). Prompt actualizado con sección "Consumibles curativos desde inventario". Tests: `tests/test_tools_inventario.py` (20 tests F5.8.3), `tests/test_tool_selection.py` (9 tests F5.8.3).
 - **Decisión técnica.** Herramienta en `inventario.py` (no `hp_xp.py`) porque es una operación de inventario que aplica curación como efecto secundario. Reconocimiento de nombres: "poción de curación", "pocion de curacion", "poción", "pocion", "poción curativa", "pocion curativa". Sin fórmulas 2d4+2, sin economía, sin pociones superiores.
+- **P.** P1.
+### #F5-09.1 — Exploración básica — ✅ HECHO (F5.9.1)
+- **Estado.** Tool `exploracion.resolver_accion` (`src/dm_agent/herramientas/exploracion.py`). Acciones: escuchar, buscar_rastros, inspeccionar_zona, buscar_salida, investigar_objeto, moverse, explorar_direccion. No cambia HP, no consume inventario, no inicia combate. Docs: `docs/tools/exploracion.md`. Tests: `tests/test_exploracion.py`, `tests/test_exploracion_tirada.py`.
+- **Decisión técnica.** Resolución determinista fuera de combate; el registro narrativo queda en la bitácora.
 - **P.** P1.
 ### #F5-07 — Integración narrativa de combate (sugerir/registrar consecuencia al terminar, sin automatizarlo demasiado)
 ### #F5-08 — Skill `dirigir-combate`

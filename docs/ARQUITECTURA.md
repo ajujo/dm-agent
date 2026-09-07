@@ -197,6 +197,8 @@ Resultado: `ResultadoHerramienta(ok, datos, eventos, errores)`.
 
 Cada tool tiene su SCHEMA y validación; jamás escribe sin pasar por validador.
 
+> **Nota:** esta lista es el **objetivo planificado** para fases futuras (F3-04 condiciones, F6 creación de mundo, F8 reglas). El inventario real actual del repo está en `src/dm_agent/herramientas/` (dados, ficha, hp_xp, inventario, narrativa, resumen, sesion, entidades, combate, consecuencia, exploracion, escena).
+
 ## 7. Skills
 
 `skills/<slug>/SKILL.md` con frontmatter YAML + cuerpo Markdown.
@@ -232,6 +234,8 @@ nivel_juego: [todos]
 ### Skills v1
 
 `crear-mundo`, `crear-campana`, `crear-aventura`, `importar-aventura`, `dirigir-aventura`, `dirigir-escena`, `exploracion`, `escena-social`, `dirigir-combate`, `viaje`, `descanso`, `crear-personaje`, `gestionar-ficha`, `subir-nivel`, `gestionar-inventario`, `gestionar-conjuros`, `gestionar-xp`, `consultar-reglas`, `arbitrar-regla-ambigua`, `gestionar-pnj`, `gestionar-faccion`, `gestionar-localizacion`, `gestionar-mision`, `memoria-campana`, `resumir-sesion`, `preparar-siguiente`, `rag-anti-spoiler`, `improvisar-contenido`, `mantener-continuidad`.
+
+> **Nota:** lista de **objetivo** para la Fase 8 (sistema completo de skills). En el repo actual solo existe `skills/ejemplo-escena-social/SKILL.md`; el `CargadorSkills` ya escanea `skills/**/SKILL.md`.
 
 ### Carga
 `CargadorSkills` escanea `skills/**/SKILL.md` al inicio y cachea metadatos. El cuerpo se inyecta solo cuando el `RouterIntencion` decide invocar la skill o el jugador la pide explícitamente.

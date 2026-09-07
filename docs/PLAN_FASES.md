@@ -136,9 +136,9 @@ Subfases:
 
 **Archivos.** `esquemas/combate.py` + `estado/combate.py` + `herramientas/combate.py` ✅ F5.1 (distancias revisadas en F5.1.1, iniciativa/turnos en F5.2, ataques en F5.3, ventaja/desventaja en F5.4, acciones/reacciones en F5.5); `docs/PRUEBA_MANUAL_F5_COMBATE.md` + `docs/escenarios/mini_aventura_combate.md` ✅ F5.6 (sin cambios de código de reglas).
 
-**Tests.** `tests/test_combate_narrativo.py`, `tests/test_tools_combate.py` ✅ F5.1 / F5.1.1 / F5.2 / F5.3 / F5.4 / F5.5; `tests/test_iniciativa_turnos.py` ✅ F5.2; `tests/test_ataques_combate.py` ✅ F5.3 / F5.4; `tests/test_reacciones_combate.py` ✅ F5.5; `tests/test_combate_integrado_f5.py` ✅ F5.6; `tests/test_tools_hp_xp.py` ✅ F5.7a (salvaciones de muerte, estabilización, daño → 0 HP), ✅ F5.8.1 (curación desde 0 HP, limpieza de estabilizado, reseteo de salvaciones, selección contextual), ✅ F5.8.1b (política de curación declarativa vs inventario, selección contextual sin inventario para curación declarativa, regresión de mecánicas); `tests/test_tools_consecuencia.py` ✅ F5.7b.1 (28 tests: registro, ejecución, tipos, severidad, advertencias, persistencia, selección contextual); `tests/test_tool_discipline.py` ✅ F5.7b.2 (11 tests: reglas de narración tras caída en el prompt), ✅ F5.8.1 (6 tests: reglas de curación en el prompt), ✅ F5.8.1b (6 tests: política de curación declarativa vs inventario en el prompt); `tests/test_tools_inventario.py` ✅ F5.8.3 (20 tests: consumibles curativos desde inventario, consumo de pociones, curación, eventos, validaciones); `tests/test_tool_selection.py` ✅ F5.8.3 (9 tests: selección contextual consumible vs curación declarativa).
+**Tests.** `tests/test_combate_narrativo.py`, `tests/test_tools_combate.py` ✅ F5.1 / F5.1.1 / F5.2 / F5.3 / F5.4 / F5.5; `tests/test_iniciativa_turnos.py` ✅ F5.2; `tests/test_ataques_combate.py` ✅ F5.3 / F5.4; `tests/test_reacciones_combate.py` ✅ F5.5; `tests/test_combate_integrado_f5.py` ✅ F5.6; `tests/test_tools_hp_xp.py` ✅ F5.7a (salvaciones de muerte, estabilización, daño → 0 HP), ✅ F5.8.1 (curación desde 0 HP, limpieza de estabilizado, reseteo de salvaciones, selección contextual), ✅ F5.8.1b (política de curación declarativa vs inventario, selección contextual sin inventario para curación declarativa, regresión de mecánicas), ✅ F5.8.2 (descanso corto sin cambio de HP + aviso de dados de golpe, descanso largo a HP máximo + limpieza de estabilizado + reseteo de salvaciones + aviso si no hay lugar seguro); `tests/test_tools_consecuencia.py` ✅ F5.7b.1 (28 tests: registro, ejecución, tipos, severidad, advertencias, persistencia, selección contextual); `tests/test_tool_discipline.py` ✅ F5.7b.2 (11 tests: reglas de narración tras caída en el prompt), ✅ F5.8.1 (6 tests: reglas de curación en el prompt), ✅ F5.8.1b (6 tests: política de curación declarativa vs inventario en el prompt); `tests/test_tools_inventario.py` ✅ F5.8.3 (20 tests: consumibles curativos desde inventario, consumo de pociones, curación, eventos, validaciones); `tests/test_tool_selection.py` ✅ F5.8.3 (9 tests: selección contextual consumible vs curación declarativa).
 
-**Definición de hecho (F5.1 / F5.1.1 / F5.2 / F5.3 / F5.4 / F5.5 / F5.6 / F5.7a / F5.7b.1 / F5.7b.2 / F5.8.1 / F5.8.1b / F5.8.3 / F5.9.2 / F5.9.2a / F5.9.2b / F5.10.1).**
+**Definición de hecho (F5.1 / F5.1.1 / F5.2 / F5.3 / F5.4 / F5.5 / F5.6 / F5.7a / F5.7b.1 / F5.7b.2 / F5.8.1 / F5.8.1b / F5.8.2 / F5.9.1 / F5.8.3 / F5.9.2 / F5.9.2a / F5.9.2b / F5.10.1).**
 El agente ya puede gestionar combates narrativos mínimos con enemigos
 simples y daño auditable, con vocabulario y distancias alineadas al estilo
 D&D narrativo sin grid; ya puede **tirar iniciativa clásica y avanzar
@@ -162,6 +162,17 @@ demasiado); aplicar de verdad una reacción confirmada de forma más fluida
 (hoy requiere una llamada aparte explícita); flanqueo/cobertura calculados
 automáticamente; IA enemiga simple; más adelante, condiciones, si el diseño
 narrativo lo justifica.
+
+---
+
+## F5.9.1 — Exploración básica
+
+**Objetivo.** ✅ **Implementada** — Tool `exploracion.resolver_accion` para acciones de exploración fuera de combate de forma determinista (commit `018a5a4`).
+
+1. **Acciones soportadas:** `escuchar`, `buscar_rastros`, `inspeccionar_zona`, `buscar_salida`, `investigar_objeto`, `moverse`, `explorar_direccion`.
+2. **No cambia HP, no consume inventario, no inicia combate automáticamente.** Registra la acción en la bitácora narrativa.
+3. **Docs:** `docs/tools/exploracion.md` (sección `## F5.9.1 — exploracion_resolver_accion`).
+4. **Tests:** `tests/test_exploracion.py`, `tests/test_exploracion_tirada.py`.
 
 ---
 

@@ -16,6 +16,8 @@
 | **HP / XP** | Daño, curación, XP, estado vital, salvaciones de muerte — cada cambio auditable |
 | **Consecuencia** | Consecuencia narrativa tras caída a 0 HP (7 tipos, determinista, no cura ni mata) |
 | **Inventario** | Añadir, quitar, equipar, desequipar objetos; consumibles curativos (pociones) |
+| **Exploración** | `exploracion_resolver_accion`, tiradas de habilidad en exploración (6 habilidades) |
+| **Descanso** | `hp_xp_aplicar_descanso` — descanso corto/largo, recuperación a HP máximo |
 | **Memoria** | Bitácora narrativa, resúmenes con LLM, inyección automática al contexto |
 | **Entidades** | PNJ, lugares, pistas, objetivos y frentes abiertos estructurados |
 | **Combate** | Iniciativa, turnos, ataques contra CA, ventaja/desventaja, reacciones |
