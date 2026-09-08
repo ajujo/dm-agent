@@ -55,8 +55,10 @@ aplicada.
 
 ### R0-01 — Reparar instalación editable
 
-- **Contexto:** el entorno `rpg` apunta a una worktree antigua; `pytest` normal
-  no importa `dm_agent`, aunque la suite pasa con `PYTHONPATH=src`.
+- **Contexto:** (resuelto) el editable ahora apunta al repo actual: `import dm_agent`
+  resuelve a `src/dm_agent` y `pytest` corre sin `PYTHONPATH`. Se conserva como
+  registro de la reparación; el contexto original era que el entorno `rpg`
+  apuntaba a una worktree antigua.
 - **Aceptación:** `pip install -e .[dev]`; `python -c "import dm_agent"` apunta
   al repo actual; `pytest` pasa sin `PYTHONPATH`.
 - **Tests:** smoke + suite completa.
