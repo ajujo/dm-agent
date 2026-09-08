@@ -101,14 +101,10 @@ def test_tool_calls_con_argumentos_distintos_se_ejecutan_ambas(tmp_path):
     cliente = _ClienteSecuencia(
         [
             _resp(
-                tool_calls=[
-                    _tc("call-1", "combate_proponer_reaccion", {"enemigo_id": "rata_1"})
-                ]
+                tool_calls=[_tc("call-1", "combate_proponer_reaccion", {"enemigo_id": "rata_1"})]
             ),
             _resp(
-                tool_calls=[
-                    _tc("call-2", "combate_proponer_reaccion", {"enemigo_id": "rata_2"})
-                ]
+                tool_calls=[_tc("call-2", "combate_proponer_reaccion", {"enemigo_id": "rata_2"})]
             ),
             _resp(content="Dos reacciones propuestas."),
         ]
@@ -214,8 +210,7 @@ def test_mensaje_con_tool_explicita_no_ejecutada_activa_reintento(tmp_path):
     agente = AgenteDM(cliente, registro, sesion, system_prompt="SYSTEM-BASE-DM")
 
     salida = agente.responder(
-        "Usa combate_resolver_reaccion para confirmar reaccion_f8b95457. "
-        "Decision: confirmar."
+        "Usa combate_resolver_reaccion para confirmar reaccion_f8b95457. Decision: confirmar."
     )
 
     assert salida == "Reacción confirmada."
@@ -224,8 +219,7 @@ def test_mensaje_con_tool_explicita_no_ejecutada_activa_reintento(tmp_path):
     # El reintento se envió como turno user sintético antes de la 2ª llamada.
     segunda_llamada = cliente.llamadas[1]
     assert any(
-        m["role"] == "user" and "combate_resolver_reaccion" in m["content"]
-        for m in segunda_llamada
+        m["role"] == "user" and "combate_resolver_reaccion" in m["content"] for m in segunda_llamada
     )
 
 
@@ -280,7 +274,9 @@ def test_tool_explicita_no_ejecutada_tras_reintento_responde_mensaje_seguro(tmp_
 
     salida = agente.responder("Usa combate_resolver_reaccion para confirmar reaccion_f8b95457.")
 
-    assert salida == "No se ha podido ejecutar la herramienta solicitada: combate_resolver_reaccion."
+    assert (
+        salida == "No se ha podido ejecutar la herramienta solicitada: combate_resolver_reaccion."
+    )
     assert tools["combate.resolver_reaccion"].contador == 0
     assert len(cliente.llamadas) == 2
 
@@ -299,7 +295,9 @@ def test_debug_informa_tool_explicita_no_ejecutada(tmp_path, capsys):
     agente.responder("Usa combate_resolver_reaccion para confirmar reaccion_f8b95457.")
 
     salida = capsys.readouterr().out
-    assert "[debug] tool explícita mencionada pero no ejecutada: combate_resolver_reaccion" in salida
+    assert (
+        "[debug] tool explícita mencionada pero no ejecutada: combate_resolver_reaccion" in salida
+    )
 
 
 # --- Prioridad: la detección de pseudo-calls (F6.1/F6.1.1) no se rompe -----
@@ -350,10 +348,7 @@ def test_detecta_pseudo_call_estilo_funcion_y_activa_reintento(tmp_path):
     assert len(cliente.llamadas) == 2
     # El mensaje correctivo se inyectó como turno user antes del reintento.
     segunda_llamada = cliente.llamadas[1]
-    assert any(
-        m["role"] == "user" and "prohibido" in m["content"].lower()
-        for m in segunda_llamada
-    )
+    assert any(m["role"] == "user" and "prohibido" in m["content"].lower() for m in segunda_llamada)
 
 
 def test_pseudo_call_estilo_funcion_no_se_ejecuta_como_herramienta_real(tmp_path):
@@ -394,6 +389,59 @@ def test_pseudo_call_estilo_funcion_envuelta_en_backticks(tmp_path):
     assert len(cliente.llamadas) == 2
 
 
+def test_detecta_pseudo_call_prefijo_condiciones_y_activa_reintento(tmp_path):
+    """F3-04: condiciones_aplicar_condicion(...) debe detectarse como pseudo-call
+    conocida, activar el reintento correctivo y nunca ejecutarse como texto."""
+    registro, tools = _registro("condiciones.aplicar_condicion")
+    simulada = (
+        'condiciones_aplicar_condicion(campaña_id="campana_demo", '
+        'personaje_id="tyr", condicion="fatigado")'
+    )
+    cliente = _ClienteSecuencia(
+        [
+            _resp(content=simulada),
+            # F1 (code-review): respuesta segura de rechazo: NO afirma que la
+            # condición haya cambiado, porque ninguna tool se ejecutó.
+            _resp(
+                content="No puedo aplicar esa condición sin usar la herramienta correspondiente."
+            ),
+        ]
+    )
+    sesion = Sesion.crear(tmp_path / "sesiones", id="s18")
+    agente = AgenteDM(cliente, registro, sesion, system_prompt="SYSTEM-BASE-DM")
+
+    salida = agente.responder("Aplica la condición fatigado a Tyr.")
+
+    # El reintento se activa: la segunda respuesta del modelo es la que se devuelve.
+    assert salida == "No puedo aplicar esa condición sin usar la herramienta correspondiente."
+    # La respuesta devuelta no narra ni afirma una mutación de estado real.
+    assert "queda fatigado" not in salida.lower()
+    # La pseudo-call NO se ejecutó como herramienta real ni como texto narrativo.
+    assert tools["condiciones.aplicar_condicion"].contador == 0
+    # Se hicieron 2 llamadas al LLM: original + reintento correctivo.
+    assert len(cliente.llamadas) == 2
+    segunda_llamada = cliente.llamadas[1]
+    assert any(m["role"] == "user" and "prohibido" in m["content"].lower() for m in segunda_llamada)
+
+
+def test_pseudo_call_prefijo_condiciones_no_se_ejecuta_como_herramienta_real(tmp_path):
+    """F3-04: la pseudo-call condiciones_retirar_condicion(...) no se parsea ni
+    ejecuta como tool real, incluso si el nombre coincide con una registrada."""
+    registro, tools = _registro("condiciones.retirar_condicion")
+    simulada = (
+        'condiciones_retirar_condicion(campaña_id="campana_demo", '
+        'personaje_id="tyr", condicion="envenenado")'
+    )
+    cliente = _ClienteSecuencia([_resp(content=simulada), _resp(content=simulada)])
+    sesion = Sesion.crear(tmp_path / "sesiones", id="s19")
+    agente = AgenteDM(cliente, registro, sesion, system_prompt="SYSTEM-BASE-DM")
+
+    salida = agente.responder("Retira la condición envenenado de Tyr.")
+
+    assert salida == simulada
+    assert tools["condiciones.retirar_condicion"].contador == 0
+
+
 def test_narrativa_normal_no_dispara_detector_estilo_funcion(tmp_path):
     """F6.5.2a: una frase narrativa sin patrón clave=valor no activa el
     detector de pseudo-tool-calls estilo función."""
@@ -432,18 +480,54 @@ def test_prompt_contiene_regla_no_declarar_combate_terminado_sin_tool(tmp_path):
     terminado sin llamar a combate_terminar."""
     import pathlib
 
-    prompt_path = pathlib.Path(__file__).resolve().parent.parent / "src" / "dm_agent" / "prompts" / "system_dm_minimo.md"
+    prompt_path = (
+        pathlib.Path(__file__).resolve().parent.parent
+        / "src"
+        / "dm_agent"
+        / "prompts"
+        / "system_dm_minimo.md"
+    )
     contenido = prompt_path.read_text(encoding="utf-8")
 
     assert "no declarar terminado sin tool" in contenido.lower() or "no digas" in contenido.lower()
     assert "combate_terminar" in contenido
 
 
+def test_prompt_exige_tools_para_cambiar_condiciones(tmp_path):
+    """F3-04: el prompt del DM exige usar las tools reales de condiciones para
+    aplicar/retirar y prohíbe narrar la mutación sin tool."""
+    import pathlib
+
+    prompt_path = (
+        pathlib.Path(__file__).resolve().parent.parent
+        / "src"
+        / "dm_agent"
+        / "prompts"
+        / "system_dm_minimo.md"
+    )
+    contenido = prompt_path.read_text(encoding="utf-8")
+
+    # F2 (code-review): aislar el párrafo **Condiciones:** para que las
+    # aserciones no coincidan con texto ajeno al bloque de condiciones.
+    parrafos = contenido.split("\n\n")
+    parrafo_condiciones = next(p for p in parrafos if p.strip().startswith("**Condiciones:**"))
+
+    assert "condiciones_aplicar_condicion" in parrafo_condiciones
+    assert "condiciones_retirar_condicion" in parrafo_condiciones
+    assert "no narres la mutación sin tool" in parrafo_condiciones.lower()
+
+
 def test_prompt_contiene_regla_mencionar_avisos(tmp_path):
     """F6.5.3a: el prompt del DM contiene la regla de mencionar avisos de tools."""
     import pathlib
 
-    prompt_path = pathlib.Path(__file__).resolve().parent.parent / "src" / "dm_agent" / "prompts" / "system_dm_minimo.md"
+    prompt_path = (
+        pathlib.Path(__file__).resolve().parent.parent
+        / "src"
+        / "dm_agent"
+        / "prompts"
+        / "system_dm_minimo.md"
+    )
     contenido = prompt_path.read_text(encoding="utf-8")
 
     assert "avisos" in contenido

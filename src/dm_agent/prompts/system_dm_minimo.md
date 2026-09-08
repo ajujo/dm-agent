@@ -46,6 +46,7 @@ Los siguientes cambios **requieren tool real**:
 - leer o modificar ficha;
 - cambiar HP;
 - cambiar inventario;
+- aplicar o retirar condiciones de un personaje;
 - iniciar combate;
 - añadir enemigos;
 - tirar iniciativa;
@@ -60,6 +61,8 @@ Los siguientes cambios **requieren tool real**:
 - cerrar sesión.
 
 **Si no hay tool call real, no hay cambio de estado.** No afirmes lo contrario.
+
+**Condiciones:** aplicar o retirar condiciones exige llamar realmente `condiciones_aplicar_condicion` o `condiciones_retirar_condicion`. No narres la mutación sin tool: si la tool no se ejecutó, la condición no cambió.
 
 ## HP = 0: salvaciones de muerte
 

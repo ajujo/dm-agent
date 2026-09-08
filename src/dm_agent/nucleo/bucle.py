@@ -32,6 +32,7 @@ from dm_agent.estado.combate import GestorCombateNarrativo
 from dm_agent.estado.eventos import RegistroEventosEstado
 from dm_agent.estado.gestor import GestorEstado
 from dm_agent.herramientas.combate import crear_tools_combate
+from dm_agent.herramientas.condiciones import crear_tools_condiciones
 from dm_agent.herramientas.consecuencia import crear_tool_consecuencia
 from dm_agent.herramientas.dados import crear_tool_dados
 from dm_agent.herramientas.entidades import crear_tools_entidades
@@ -129,6 +130,8 @@ def _crear_registro(
     for tool in crear_tools_hp_xp(gestor, registro_eventos):
         registro.registrar(tool)
     for tool in crear_tools_inventario(gestor, registro_eventos):
+        registro.registrar(tool)
+    for tool in crear_tools_condiciones(gestor, registro_eventos):
         registro.registrar(tool)
     for tool in crear_tools_narrativa(memoria_narrativa):
         registro.registrar(tool)
@@ -259,7 +262,9 @@ class SesionInteractiva:
     def info_sesion(self) -> str:
         if self.sesion is None:
             return "No hay sesión activa."
-        return f"Sesión activa: {self.sesion.id} ({len(self.sesion)} registros) en {self.sesion.ruta}"
+        return (
+            f"Sesión activa: {self.sesion.id} ({len(self.sesion)} registros) en {self.sesion.ruta}"
+        )
 
     def guardar(self) -> str:
         # JSONL es append-only: cada turno ya está en disco. Es informativo.
@@ -298,9 +303,7 @@ class SesionInteractiva:
         material = f"{texto}\n\n---\n{contexto_mecanico}"
 
         try:
-            entradas = self.cierre.cerrar_sesion(
-                self.campaña_id, self.sesion.id, material
-            )
+            entradas = self.cierre.cerrar_sesion(self.campaña_id, self.sesion.id, material)
         except ErrorCierre as e:
             return self._cerrar_fallback(contexto_mecanico, str(e))
         except ErrorLLM as e:
@@ -342,13 +345,12 @@ class SesionInteractiva:
                         fallos = ficha.get("salvaciones_muerte_fallos", 0)
                         estabilizado = ficha.get("estabilizado", False)
                         ev = estado_vital(0, hp_max, exitos, fallos, estabilizado)
-                        linea_cierre += f", Estado vital: {ev} | Salv. muerte: {exitos}✓ / {fallos}✗"
+                        linea_cierre += (
+                            f", Estado vital: {ev} | Salv. muerte: {exitos}✓ / {fallos}✗"
+                        )
                     lineas.append(linea_cierre)
                 else:
-                    lineas.append(
-                        f"- Personaje: {personaje_id} "
-                        f"(no se pudo leer la ficha)"
-                    )
+                    lineas.append(f"- Personaje: {personaje_id} (no se pudo leer la ficha)")
             except Exception:
                 lineas.append(f"- Personaje: {personaje_id} (no se pudo leer la ficha)")
         else:
@@ -364,9 +366,7 @@ class SesionInteractiva:
                         f"  Enemigo: {enemigo.nombre} — "
                         f"{enemigo.estado}, {enemigo.hp_actual}/{enemigo.hp_max} HP"
                     )
-            pendientes = sum(
-                1 for p in combate.propuestas_reaccion if p.estado == "pendiente"
-            )
+            pendientes = sum(1 for p in combate.propuestas_reaccion if p.estado == "pendiente")
             if pendientes:
                 lineas.append(f"  Reacciones pendientes: {pendientes}")
         else:
@@ -374,9 +374,7 @@ class SesionInteractiva:
 
         return "\n".join(lineas)
 
-    def _formatear_cierre_ok(
-        self, entradas: dict[str, Any], contexto_mecanico: str
-    ) -> str:
+    def _formatear_cierre_ok(self, entradas: dict[str, Any], contexto_mecanico: str) -> str:
         """Formatea el resultado de un cierre exitoso con estado estructurado."""
         return (
             f"[cierre de sesión]\n\n"
@@ -387,9 +385,7 @@ class SesionInteractiva:
             f"Preparación próxima sesión:\n{entradas['preparacion'].contenido}"
         )
 
-    def _cerrar_fallback(
-        self, contexto_mecanico: str, error: str
-    ) -> str:
+    def _cerrar_fallback(self, contexto_mecanico: str, error: str) -> str:
         """Fallback cuando el LLM falla: registra cierre mínimo y muestra
         estado estructurado. La sesión queda registrada aunque el resumen
         narrativo no se generó."""

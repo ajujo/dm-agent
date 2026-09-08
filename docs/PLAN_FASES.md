@@ -83,12 +83,13 @@ Subfases:
 - **F3.4 — Tools `hp_xp.*` + eventos auditables JSONL.** ✅ **Implementada** (commit `feat: add HP and XP tools`). `hp_xp.{aplicar_daño,aplicar_curacion,otorgar_xp,consultar_estado_vital}` sobre `GestorEstado`+`Ficha`; cada cambio deja `Evento` en `eventos.jsonl`. Sin combate, muerte ni subida de nivel.
 - **F3.5 — Normalizar/unificar eventos.** ✅ **Implementada** (commit `refactor: unify event model`). Modelo canónico único `esquemas.evento.Evento`; `nucleo.eventos` lo re-exporta y el bus lo publica; dados migrado a `crear_evento`. Cierra el bloque de estado mecánico mínimo (ficha + HP/XP + eventos auditables).
 - **F3.6 — Tools `inventario.*` (inventario simple).** ✅ **Implementada** (commit `feat: add simple inventory tools`). `inventario.{listar,añadir,quitar,equipar,desequipar}` sobre `Ficha.inventario` con eventos auditables. Sin peso/carga, oro/economía, slots ni equipo complejo.
+- **F3.7 — Tools `condiciones.*` (condiciones simples).** ✅ **Implementada** (issue #F3-04; commits `d637666`…`daa7bcf`). `condiciones.{aplicar_condicion,retirar_condicion,listar_condiciones}` sobre `Ficha.condiciones` con validación de IDs seguros (anti path traversal), `motivo` solo `None|str`, condición normalizada `strip().lower()` y nombres caseros admitidos (sin catálogo SRD). Idempotente: no-op sin guardar ni evento; datos heredados comparados semánticamente (retirar elimina todos los equivalentes, conserva el orden). Solo mutaciones efectivas guardan `Ficha` validada y emiten un evento auditable (`condicion_aplicada`/`condicion_retirada`) directo en `RegistroEventosEstado` (guardar→registrar, no atómico: deuda #F3-05/A3). Selección contextual conservadora + pseudo-llamadas `condiciones_` + prompt mínimo. Docs: `docs/tools/condiciones.md`. Sin efectos reglamentarios, duración, metadatos, migraciones ni aliases.
 
-**Archivos.** `esquemas/{ficha,estado,evento,comun}.py` ✅ F3.1; `estado/gestor.py` ✅ F3.2; `herramientas/ficha.py` ✅ F3.3; `herramientas/hp_xp.py` + `estado/eventos.py` ✅ F3.4; `nucleo/eventos.py` (unificado) ✅ F3.5; `herramientas/inventario.py` ✅ F3.6; `herramientas/condiciones.py` ⏳.
+**Archivos.** `esquemas/{ficha,estado,evento,comun}.py` ✅ F3.1; `estado/gestor.py` ✅ F3.2; `herramientas/ficha.py` ✅ F3.3; `herramientas/hp_xp.py` + `estado/eventos.py` ✅ F3.4; `nucleo/eventos.py` (unificado) ✅ F3.5; `herramientas/inventario.py` ✅ F3.6; `herramientas/condiciones.py` ✅ F3.7.
 
-**Tests.** `tests/test_esquemas_f3.py` ✅ F3.1; `tests/test_gestor_estado.py` ✅ F3.2; `tests/test_tools_ficha.py` ✅ F3.3; `tests/test_tools_hp_xp.py` ✅ F3.4; `tests/test_eventos_unificados.py` ✅ F3.5; `tests/test_tools_inventario.py` ✅ F3.6.
+**Tests.** `tests/test_esquemas_f3.py` ✅ F3.1; `tests/test_gestor_estado.py` ✅ F3.2; `tests/test_tools_ficha.py` ✅ F3.3; `tests/test_tools_hp_xp.py` ✅ F3.4; `tests/test_eventos_unificados.py` ✅ F3.5; `tests/test_tools_inventario.py` ✅ F3.6; `tests/test_tools_condiciones.py` (más ampliaciones de selección en `tests/test_tool_selection.py` y pseudo-llamadas en `tests/test_agent_tool_robustness.py`) ✅ F3.7.
 
-**Definición de hecho.** El LLM ya no toca HP/XP/inventario directamente; cada cambio deja un `Evento` auditable con modelo unificado. ✅ Para ficha + HP/XP + inventario simple. *Condiciones, economía y combate quedan fuera de este bloque.*
+**Definición de hecho.** El LLM ya no toca HP/XP/inventario/condiciones directamente; cada cambio deja un `Evento` auditable con modelo unificado. ✅ Para ficha + HP/XP + inventario simple + condiciones. *Economía y combate quedan fuera de este bloque.*
 
 > **Reglas adaptadas (D17).** Documentación en `docs/REGLAS_ADAPTADAS.md` + [ADR-0017](./decisiones/0017-dnd55-narrativo-solitario.md): D&D 5.5 adaptado a juego narrativo en solitario. La implementación (motor de adaptación, tools de aprobación de reglas caseras) se planificará en una fase de reglas posterior; **no** forma parte de F3.
 
@@ -160,8 +161,8 @@ hechizos, balance automático ni XP automática.
 de combate (sugerir/registrar consecuencia al terminar, sin automatizarlo
 demasiado); aplicar de verdad una reacción confirmada de forma más fluida
 (hoy requiere una llamada aparte explícita); flanqueo/cobertura calculados
-automáticamente; IA enemiga simple; más adelante, condiciones, si el diseño
-narrativo lo justifica.
+automáticamente; IA enemiga simple; más adelante, integración de condiciones
+en combate (efectos/duraciones), si el diseño narrativo lo justifica.
 
 ---
 

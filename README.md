@@ -16,6 +16,7 @@
 | **HP / XP** | Daño, curación, XP, estado vital, salvaciones de muerte — cada cambio auditable |
 | **Consecuencia** | Consecuencia narrativa tras caída a 0 HP (7 tipos, determinista, no cura ni mata) |
 | **Inventario** | Añadir, quitar, equipar, desequipar objetos; consumibles curativos (pociones) |
+| **Condiciones** | Aplicar, retirar y listar condiciones del personaje; idempotente, con eventos auditables |
 | **Exploración** | `exploracion_resolver_accion`, tiradas de habilidad en exploración (6 habilidades) |
 | **Descanso** | `hp_xp_aplicar_descanso` — descanso corto/largo, recuperación a HP máximo |
 | **Memoria** | Bitácora narrativa, resúmenes con LLM, inyección automática al contexto |
@@ -75,7 +76,7 @@ dm-agent --debug         # traza de tool calls
 CLI (cli.py)
   └── Agent Loop (nucleo/agente.py, nucleo/bucle.py)
         ├── Tool Registry (herramientas/registro.py)
-        │     ├── dados, ficha, hp_xp, inventario
+        │     ├── dados, ficha, hp_xp, inventario, condiciones
         │     ├── narrativa, resumen, sesion
         │     ├── entidades (NPCs, places, clues)
         │     └── combate (initiative, turns, attacks, reactions)
@@ -131,6 +132,7 @@ Roadmap completo: [`docs/PLAN_FASES.md`](docs/PLAN_FASES.md)
 | [`docs/tools/ficha.md`](docs/tools/ficha.md) | `ficha.*` (leer, guardar, validar, actualizar, listar) |
 | [`docs/tools/hp_xp.md`](docs/tools/hp_xp.md) | `hp_xp.*` (daño, curación, XP, estado vital) |
 | [`docs/tools/inventario.md`](docs/tools/inventario.md) | `inventario.*` (listar, añadir, quitar, equipar, desequipar) |
+| [`docs/tools/condiciones.md`](docs/tools/condiciones.md) | `condiciones.*` (aplicar, retirar, listar) |
 | [`docs/tools/narrativa.md`](docs/tools/narrativa.md) | `narrativa.*` (bitácora) |
 | [`docs/tools/resumen.md`](docs/tools/resumen.md) | `resumen.*` (resúmenes con LLM) |
 | [`docs/tools/sesion.md`](docs/tools/sesion.md) | `sesion.*` (cierre de sesión) |

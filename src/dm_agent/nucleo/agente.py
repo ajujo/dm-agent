@@ -68,7 +68,7 @@ from dm_agent.herramientas.registro import HerramientaNoRegistrada, RegistroHerr
 from dm_agent.llm.cliente import ClienteLLM, ToolCall
 from dm_agent.memoria.contexto import ConstructorContextoMemoria
 from dm_agent.nucleo.contexto_operativo import construir_bloque_contexto_operativo
-from dm_agent.nucleo.seleccion_tools import seleccionar_tools_para_turno
+from dm_agent.nucleo.seleccion_tools import TOOLS_CONDICIONES, seleccionar_tools_para_turno
 from dm_agent.persistencia.sesion import Sesion
 
 _PATRON_TOOL_CALL_SIMULADA = re.compile(
@@ -79,7 +79,7 @@ _PATRON_TOOL_CALL_SIMULADA = re.compile(
     r"|</call:>"
     r"|<tool_call\b"
     r"|<tool>"
-    r"|(?:combate_|hp_xp_|dados_|ficha_|inventario_|narrativa_|resumen_|sesion_|consecuencia_)"
+    r"|(?:combate_|condiciones_|hp_xp_|dados_|ficha_|inventario_|narrativa_|resumen_|sesion_|consecuencia_)"
     r"\w*\([^)]*\b\w+\s*=\s*(?:\"[^\"]*\"|\'[^\']*\'|[^\s,)]+)",
     re.DOTALL,
 )
@@ -89,7 +89,7 @@ _MENSAJE_CORRECTIVO_TOOL_SIMULADA = (
     "No escribas JSON de tool calls.\n"
     'No escribas XML/pseudo-calls como <call:name="...">.\n'
     "No escribas <tool_call> ni formatos similares.\n"
-    "No escribas llamadas estilo función como nombre_funcion(clave=\"valor\").\n\n"
+    'No escribas llamadas estilo función como nombre_funcion(clave="valor").\n\n'
     "Si necesitas usar una herramienta, debes llamar a la tool real mediante el sistema "
     "de tools.\n"
     "Reintenta ahora usando una tool call real o responde que no puedes."
@@ -102,9 +102,10 @@ def _contiene_tool_call_simulada(texto: str) -> bool:
     o llamadas estilo función con prefijo conocido como combate_atacar(clave="valor").
 
     Las llamadas estilo función requieren un prefijo de tool conocido
-    (combate_, hp_xp_, dados_, ficha_, inventario_, narrativa_, resumen_,
-    sesion_, consecuencia_) para evitar falsos positivos con texto narrativo
-    como "el mago lanzó congelación (nivel=3)".
+    (combate_, condiciones_, hp_xp_, dados_, ficha_, inventario_, narrativa_,
+    resumen_, sesion_, consecuencia_; solo prefijos canónicos, sin aliases)
+    para evitar falsos positivos con texto narrativo como "el mago lanzó
+    congelación (nivel=3)".
 
     Deliberadamente no intenta parsear ni ejecutar ese contenido: solo lo
     detecta para poder avisar/reintentar.
@@ -279,11 +280,16 @@ class AgenteDM:
     def _tools_para_turno(self, entrada_usuario: str) -> list[dict[str, Any]] | None:
         """Filtra las tools que se exponen al LLM en este turno según la
         intención del mensaje (F6.2). Si no hay intención clara, conserva el
-        comportamiento anterior (todas las tools disponibles)."""
+        comportamiento anterior (todas las tools disponibles), salvo las de
+        condiciones: `TOOLS_CONDICIONES` solo se expone cuando el router las
+        selecciona explícitamente (G1, contrato de exposición conservadora).
+        """
         todas = self.registro.esquemas_disponibles(ctx=None)
         nombres_relevantes = seleccionar_tools_para_turno(entrada_usuario)
         if nombres_relevantes is None:
-            seleccionadas = todas
+            # G1: el fallback genérico nunca expone condiciones_*; se requiere
+            # intención mecánica explícita reconocida por el router.
+            seleccionadas = [t for t in todas if t["function"]["name"] not in TOOLS_CONDICIONES]
         else:
             seleccionadas = [t for t in todas if t["function"]["name"] in nombres_relevantes]
         if self.debug:

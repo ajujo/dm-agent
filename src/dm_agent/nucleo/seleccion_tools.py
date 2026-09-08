@@ -13,7 +13,10 @@ esquemas de tools se expone a `ClienteLLM.chat(tools=...)`. Si no se
 reconoce ninguna categoría con señal clara, `seleccionar_tools_para_turno`
 devuelve `None`, que el llamador debe interpretar como "mantener el
 comportamiento anterior" (ofrecer todas las tools disponibles) — es el
-fallback seguro para mensajes ambiguos.
+fallback seguro para mensajes ambiguos. Excepción G1: en `AgenteDM` ese
+fallback de `None` expone todas las tools registradas **salvo**
+`TOOLS_CONDICIONES`, que solo se exponen cuando el router las selecciona
+explícitamente.
 
 F6.5.2b: cuando hay intención específica de ataque, no se añaden bloques
 completos de ficha o inventario solo por palabras ambiguas (nombre del
@@ -170,6 +173,15 @@ TOOLS_EXPLORACION_TIRADA = frozenset(
 TOOLS_TRANSICION = frozenset(
     {
         "escena_transicionar",
+    }
+)
+
+# F3-04: herramientas de condiciones de personaje.
+TOOLS_CONDICIONES = frozenset(
+    {
+        "condiciones_aplicar_condicion",
+        "condiciones_retirar_condicion",
+        "condiciones_listar_condiciones",
     }
 )
 
@@ -480,6 +492,12 @@ _PALABRAS_TRANSICION = {
     "regreso al sotano",
     "vuelvo atrás",
     "regreso atrás",
+    # F3-04: verbo exacto 'transiciona' (frase acordada
+    # "transiciona si cumple las condiciones de acceso"), necesario para
+    # conservar la tool de escena en los negativos acordados. Sin variantes
+    # genéricas ('transición'/'transicionar'): sobre-expondrían
+    # `escena_transicionar` en mensajes no relacionados.
+    "transiciona",
     # F5.10.2: zonas nuevas (cámara sellada, pozo seco, biblioteca derruida) —
     # nombres completos multi-palabra, patrón de precisión de F5.10.1. Sin
     # palabras sueltas (`camara`/`pozo`/`biblioteca`): sobre-expondrían
@@ -545,6 +563,75 @@ _PATRON_EXPLORACION = _compilar_patron(_PALABRAS_EXPLORACION)
 _PATRON_EXPLORACION_TIRADA = _compilar_patron(_PALABRAS_EXPLORACION_TIRADA)
 _PATRON_TRANSICION = _compilar_patron(_PALABRAS_TRANSICION)
 
+# F3-04: intención mecánica explícita sobre condiciones de personaje.
+# Conservadora a propósito: verbo de acción + "condición/condiciones" en
+# proximidad (o consulta directa), nunca la palabra suelta. El texto ya está
+# normalizado por `_sin_acentos` + `lower()` antes de aplicar los patrones.
+# G3: el límite se pone en el patrón POSITIVO, no en una blacklist negativa:
+# - mutación (aplicar/retirar): exige la forma SINGULAR 'condición', como la
+#   operación singular del spec y los nombres API `..._condicion`; la plural
+#   ('elimina las condiciones del contrato') no es intención mecánica.
+# - consulta: exige además un marcador explícito de personaje/mecánica tras
+#   'condición(es)' ('actuales', 'del personaje', ...), para que consultas
+#   genéricas ('condiciones climáticas', 'de pago', 'del contrato') no
+#   coincidan y caigan al fallback (None) sin exponer TOOLS_CONDICIONES.
+# G3 (round 2): el marcador mecánico 'actuales' solo cuenta cuando la frase
+# termina ahí (blancos/puntuación hasta el fin del texto); con un calificador
+# posterior no mecánico ('... actuales de pago/del contrato') deja de ser una
+# consulta de condiciones. Y la forma desnuda 'que condiciones tiene/tienen'
+# exige un marcador explícito de personaje ('personaje'/'pj'), conservando el
+# positivo exacto '¿Qué condiciones tiene el personaje?'.
+_PATRON_FIN_FRASE = r"(?=[\s.,;:!?'\"()\[\]{}<>«»¿¡\-–—…·]*$)"
+_PATRON_CONDICIONES_APLICAR = re.compile(
+    r"\b(?:aplicar|aplica|aplico|imponer|impon)\b.{0,60}\bcondicion\b"
+)
+_PATRON_CONDICIONES_RETIRAR = re.compile(
+    r"\b(?:retirar|retira|retiro|eliminar|elimina|terminar|termina|quitar|quita)\b"
+    r".{0,60}\bcondicion\b"
+)
+_PATRON_CONDICIONES_CONSULTAR = re.compile(
+    r"\b(?:listar|lista|consultar|consulta|muestra|mostrar)\b.{0,60}\bcondicion(?:es)?\b"
+    rf"(?:\s+actuales{_PATRON_FIN_FRASE}"
+    r"|\s+(?:del personaje|de tu personaje|del pj))"
+    r"|\bque condiciones (?:tiene|tienen)\b.{0,30}?\b(?:personaje|pj)\b"
+    r"|\bcuales son las condiciones\b"
+    rf"(?:\s+actuales{_PATRON_FIN_FRASE}|\s+del personaje)"
+)
+
+# G1 (round 2): una petición que cita el nombre API exacto de una tool de
+# condiciones (p. ej. "condiciones_aplicar_condicion") no pasa por los
+# patrones verbo+condición: el guion bajo es carácter de palabra y rompe la
+# intención de los límites '\\b'. Se reconoce cada nombre exacto de
+# TOOLS_CONDICIONES como intención explícita de condiciones — sin alias ni
+# patrones amplios. Derivado del frozenset para no mantener dos listas.
+_PATRON_NOMBRE_API_CONDICIONES = re.compile(
+    r"\b(?:" + "|".join(re.escape(n) for n in sorted(TOOLS_CONDICIONES)) + r")\b"
+)
+
+# F3-04: contextos negativos acordados — "condiciones" en otro sentido
+# (acceso, lugar, acuerdo, estado de un objeto). Ante cualquiera de ellos el
+# selector excluye siempre TOOLS_CONDICIONES (veto global con prioridad sobre
+# cualquier intención positiva, incluso nombre API exacto).
+_PATRON_CONDICIONES_NEGATIVAS = re.compile(
+    r"\bcondiciones de acceso\b"
+    r"|\bcondiciones del lugar\b"
+    r"|\bcondiciones del acuerdo\b"
+    r"|\ben que condiciones esta la puerta\b"
+)
+
+# G1 / G3 (round 2): detección contextual del falso positivo meteorológico de
+# CONSULTA ("lista las condiciones meteorológicas" / "lista la condición
+# meteorológica": verbo de consulta + 'condición(es) meteorológica(s)',
+# singular/plural). A diferencia de los cuatro contextos negativos anteriores,
+# este veto NO es global: solo anula la intención positiva de condiciones, por
+# lo que no bloquea mutaciones singulares explícitas ("aplica/elimina la
+# condición meteorológica") ni peticiones por nombre API exacto — ambas son
+# intención explícita, en línea con las condiciones homebrew arbitrarias.
+_PATRON_CONSULTA_METEOROLOGICA = re.compile(
+    r"\b(?:listar|lista|consultar|consulta|muestra|mostrar)\b"
+    r".{0,60}\bcondicion(?:es)?\s+meteorologica(?:s)?\b"
+)
+
 
 def seleccionar_tools_para_turno(
     mensaje_usuario: str,
@@ -554,7 +641,9 @@ def seleccionar_tools_para_turno(
     """Devuelve el conjunto de nombres API de tools relevantes para el turno,
     o `None` si no se reconoce ninguna categoría con señal clara (el
     llamador debe interpretarlo como "ofrecer todas las tools disponibles",
-    el comportamiento anterior a F6.2).
+    el comportamiento anterior a F6.2). Excepción G1: en `AgenteDM`, ese
+    fallback de `None` expone todas las tools registradas salvo
+    `TOOLS_CONDICIONES`, que requieren selección explícita del router.
 
     `historial` y `estado_opcional` existen para dejar la firma abierta a
     señal adicional de la conversación, pero la versión actual decide solo a
@@ -583,6 +672,27 @@ def seleccionar_tools_para_turno(
     coincide_exploracion = bool(_PATRON_EXPLORACION.search(texto_norm))
     coincide_exploracion_tirada = bool(_PATRON_EXPLORACION_TIRADA.search(texto_norm))
     coincide_transicion = bool(_PATRON_TRANSICION.search(texto_norm))
+    # F3-04: el veto contextual tiene prioridad sobre la intención positiva.
+    # Los cuatro contextos negativos acordados son globales; el falso positivo
+    # meteorológico (G3 round 2) es solo de consulta y no bloquea mutaciones
+    # singulares explícitas ni nombres API exactos.
+    condicion_negativa = bool(_PATRON_CONDICIONES_NEGATIVAS.search(texto_norm))
+    nombre_api_exacto = bool(_PATRON_NOMBRE_API_CONDICIONES.search(texto_norm))
+    consulta_meteorologica = not condicion_negativa and bool(
+        _PATRON_CONSULTA_METEOROLOGICA.search(texto_norm)
+    )
+    intencion_verbo_condiciones = bool(
+        _PATRON_CONDICIONES_APLICAR.search(texto_norm)
+        or _PATRON_CONDICIONES_RETIRAR.search(texto_norm)
+        or _PATRON_CONDICIONES_CONSULTAR.search(texto_norm)
+    )
+    # G3 (final): el nombre API canónico exacto prevalece sobre el veto de
+    # consulta meteorológica (intención explícita, como las condiciones
+    # homebrew arbitrarias); los cuatro contextos negativos globales
+    # conservan prioridad absoluta.
+    coincide_condiciones = not condicion_negativa and (
+        nombre_api_exacto or (not consulta_meteorologica and intencion_verbo_condiciones)
+    )
 
     # F6.5.2b: detección de acción explícita para ficha e inventario.
     # "lee la ficha de Tyr" → acción explícita de ficha.
@@ -607,8 +717,14 @@ def seleccionar_tools_para_turno(
             coincide_exploracion,
             coincide_exploracion_tirada,
             coincide_transicion,
+            coincide_condiciones,
         )
     ):
+        if condicion_negativa or consulta_meteorologica:
+            # F3-04: contexto negativo (o falso positivo meteorológico de
+            # consulta) sin otra intención reconocida → selección vacía (no
+            # None): el agente no debe convertirlo en exposición total de tools.
+            return frozenset()
         return None
 
     seleccion: set[str] = set()
@@ -654,6 +770,8 @@ def seleccionar_tools_para_turno(
         seleccion |= TOOLS_EXPLORACION_TIRADA
     if coincide_transicion:
         seleccion |= TOOLS_TRANSICION
+    if coincide_condiciones:
+        seleccion |= TOOLS_CONDICIONES
 
     # Las categorías de combate específicas (ataque/iniciativa/reacción) son
     # subconjuntos deliberadamente pequeños: si alguna coincide, no se cae al

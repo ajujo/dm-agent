@@ -6,11 +6,13 @@ reacción, memoria/sesión; `None` para mensajes ambiguos) y que `AgenteDM`
 aplica ese filtro a las tools que expone al LLM, mostrándolo en `--debug`.
 """
 
+import pytest
+
 from dm_agent.herramientas.base import ResultadoHerramienta
 from dm_agent.herramientas.registro import RegistroHerramientas
 from dm_agent.llm.cliente import RespuestaLLM
 from dm_agent.nucleo.agente import AgenteDM
-from dm_agent.nucleo.seleccion_tools import seleccionar_tools_para_turno
+from dm_agent.nucleo.seleccion_tools import TOOLS_CONDICIONES, seleccionar_tools_para_turno
 from dm_agent.persistencia.sesion import Sesion
 
 # --- Parte C.1-9: el detector de intención reconoce cada categoría ----------
@@ -81,7 +83,9 @@ def test_mensaje_memoria_selecciona_narrativa_resumen_sesion():
 
 def test_mensaje_ambiguo_devuelve_none_fallback():
     """Sin intención clara, se devuelve None: el llamador debe interpretarlo
-    como "ofrecer todas las tools" (comportamiento anterior a F6.2)."""
+    como "ofrecer todas las tools" (comportamiento anterior a F6.2).
+    Excepción G1: en AgenteDM ese fallback expone todas las tools registradas
+    salvo TOOLS_CONDICIONES, que requieren selección explícita del router."""
     sel = seleccionar_tools_para_turno("Hola, ¿qué tal el día?")
     assert sel is None
 
@@ -158,9 +162,7 @@ class _ClienteCapturaTools:
 def test_agente_filtra_tools_reales_para_mensaje_de_ataque(tmp_path):
     cliente = _ClienteCapturaTools(RespuestaLLM(content="Tyr golpea a la rata."))
     sesion = Sesion.crear(tmp_path / "sesiones", id="sesion-tool-sel-1")
-    agente = AgenteDM(
-        cliente, _registro_combate_y_ficha(), sesion, system_prompt="SYSTEM-BASE-DM"
-    )
+    agente = AgenteDM(cliente, _registro_combate_y_ficha(), sesion, system_prompt="SYSTEM-BASE-DM")
 
     agente.responder("Ataca a la rata.")
 
@@ -191,7 +193,12 @@ def test_agente_imprime_tools_expuestas_en_debug(tmp_path, capsys):
     assert "combate_atacar_enemigo" in salida
 
 
-def test_agente_mensaje_ambiguo_expone_todas_las_tools_registradas(tmp_path):
+def test_agente_mensaje_ambiguo_expone_todas_las_tools_no_condicion_registradas(tmp_path):
+    """G1: mensaje no reconocido (router → None) expone todas las tools
+    registradas **salvo** TOOLS_CONDICIONES. El fixture de este test no tiene
+    tools de condiciones, así que aquí equivale a exponerlas todas; el caso
+    con tools de condiciones está cubierto por `test_g1_agente_mensaje_no_
+    reconocido_no_expone_condiciones`."""
     cliente = _ClienteCapturaTools(RespuestaLLM(content="Hola, buenos días."))
     sesion = Sesion.crear(tmp_path / "sesiones", id="sesion-tool-sel-3")
     registro = _registro_combate_y_ficha()
@@ -210,8 +217,8 @@ def test_f652b_ataque_con_nombre_y_arma_no_expone_ficha_ni_inventario():
     """F6.5.2b: 'Tyr ataca a rata_1 con su espada larga' no debe exponer
     tools de ficha (por 'Tyr') ni de inventario (por 'espada')."""
     sel = seleccionar_tools_para_turno(
-        'Tyr ataca a rata_1 con su espada larga. Usa la herramienta correspondiente. '
-        'No avances turno automáticamente.'
+        "Tyr ataca a rata_1 con su espada larga. Usa la herramienta correspondiente. "
+        "No avances turno automáticamente."
     )
     assert sel is not None
     # Sí expone tools de ataque.
@@ -233,9 +240,7 @@ def test_f652b_ataque_con_nombre_y_arma_no_expone_ficha_ni_inventario():
 
 def test_f652b_ataque_con_nombre_y_arma_conjunto_reducido():
     """F6.5.2b: el conjunto de tools para un ataque típico debe ser pequeño."""
-    sel = seleccionar_tools_para_turno(
-        'Tyr ataca a rata_1 con su espada larga. No avances turno.'
-    )
+    sel = seleccionar_tools_para_turno("Tyr ataca a rata_1 con su espada larga. No avances turno.")
     assert sel is not None
     # El conjunto debe ser significativamente menor que 15 tools.
     assert len(sel) < 12
@@ -468,6 +473,7 @@ def test_f583_consumible_gasta_una():
 
 # --- M-1: HP como palabra aislada (evita falsos positivos) --------------------
 
+
 def test_m1_hp_en_palabra_larga_no_dispara_ficha():
     """M-1: 'shampoo', 'chimpancé' no deben activar herramientas de ficha."""
     sel = seleccionar_tools_para_turno("El alquimista vende shampoo para el pelo.")
@@ -479,3 +485,553 @@ def test_m1_hp_como_palabra_sola_si_dispara_ficha():
     sel = seleccionar_tools_para_turno("¿Cuántos HP me quedan?")
     assert sel is not None
     assert "hp_xp_consultar_estado_vital" in sel
+
+
+# --- F3-04: selección contextual conservadora de condiciones -----------------
+
+_NOMBRES_API_CONDICIONES = {
+    "condiciones_aplicar_condicion",
+    "condiciones_retirar_condicion",
+    "condiciones_listar_condiciones",
+}
+
+
+def test_f304_tools_condiciones_contiene_los_tres_nombres_api():
+    assert TOOLS_CONDICIONES == _NOMBRES_API_CONDICIONES
+
+
+# --- Intenciones mecánicas positivas -----------------------------------------
+
+
+def test_f304_aplicar_condicion_expone_exactamente_tools_condiciones():
+    sel = seleccionar_tools_para_turno("Aplica la condición de aturdido.")
+    assert sel == TOOLS_CONDICIONES
+
+
+def test_f304_imponer_condicion_con_tilde_expone_tools_condiciones():
+    """F3-04: 'Impón' (con tilde) también debe detectarse."""
+    sel = seleccionar_tools_para_turno("Impón la condición de envenenado.")
+    assert sel == TOOLS_CONDICIONES
+
+
+def test_f304_retirar_condicion_expone_tools_condiciones():
+    sel = seleccionar_tools_para_turno("Retira la condición de aturdido.")
+    assert sel is not None
+    assert TOOLS_CONDICIONES.issubset(sel)
+
+
+def test_f304_terminar_condicion_expone_tools_condiciones():
+    sel = seleccionar_tools_para_turno("Termina la condición de fatiga.")
+    assert sel is not None
+    assert TOOLS_CONDICIONES.issubset(sel)
+
+
+def test_f304_eliminar_condicion_expone_tools_condiciones():
+    sel = seleccionar_tools_para_turno("Elimina la condición de ceguera.")
+    assert sel is not None
+    assert TOOLS_CONDICIONES.issubset(sel)
+
+
+def test_f304_listar_condiciones_expone_exactamente_tools_condiciones():
+    sel = seleccionar_tools_para_turno("Lista las condiciones actuales.")
+    assert sel == TOOLS_CONDICIONES
+
+
+def test_f304_consultar_condiciones_de_personaje_expone_tools_condiciones():
+    """F3-04: '¿Qué condiciones tiene el personaje?' expone conditions además de ficha."""
+    sel = seleccionar_tools_para_turno("¿Qué condiciones tiene el personaje?")
+    assert sel is not None
+    assert TOOLS_CONDICIONES.issubset(sel)
+
+
+# --- Contextos negativos acordados --------------------------------------------
+
+
+def test_f304_condiciones_de_acceso_conserva_escena_sin_condiciones():
+    """F3-04: 'transiciona si cumple las condiciones de acceso' conserva las
+    tools de escena y excluye siempre TOOLS_CONDICIONES."""
+    sel = seleccionar_tools_para_turno("Transiciona si cumple las condiciones de acceso.")
+    assert sel is not None
+    assert "escena_transicionar" in sel
+    assert TOOLS_CONDICIONES.isdisjoint(sel)
+
+
+def test_f304_en_que_condiciones_esta_la_puerta_devuelve_vacio():
+    """F3-04: '¿en qué condiciones está la puerta?' no deja otra intención:
+    debe devolver frozenset() (no None) para evitar exposición total."""
+    sel = seleccionar_tools_para_turno("¿En qué condiciones está la puerta?")
+    assert sel == frozenset()
+
+
+def test_f304_condiciones_del_lugar_devuelve_vacio():
+    sel = seleccionar_tools_para_turno("El sótano tiene condiciones del lugar hostiles.")
+    assert sel == frozenset()
+
+
+def test_f304_condiciones_del_acuerdo_devuelve_vacio():
+    sel = seleccionar_tools_para_turno("Los mercaderes aceptan las condiciones del acuerdo.")
+    assert sel == frozenset()
+
+
+def test_f304_negativo_con_otra_intencion_conserva_toolset_independiente():
+    """F3-04: el veto de condiciones no borra toolsets seleccionados por una
+    intención independiente (aquí, transición + ataque)."""
+    sel = seleccionar_tools_para_turno(
+        "Transiciona si cumple las condiciones de acceso y luego ataca a la rata."
+    )
+    assert sel is not None
+    assert "escena_transicionar" in sel
+    assert "combate_atacar_enemigo" in sel
+    assert TOOLS_CONDICIONES.isdisjoint(sel)
+
+
+def test_f304_transicion_generica_no_expone_escena():
+    """F1 F3-04: 'transición'/'transicionar' sueltos no activan la tool de
+    escena; solo el verbo exacto 'transiciona' (frase acordada) lo hace."""
+    sel = seleccionar_tools_para_turno(
+        "Lee la ficha de Tyr y describe la transición de luz en el pasillo."
+    )
+    assert sel is not None
+    assert "ficha_leer" in sel
+    assert "escena_transicionar" not in sel
+
+    sel2 = seleccionar_tools_para_turno(
+        "Quiero transicionar más adelante; por ahora lee la ficha de Tyr."
+    )
+    assert sel2 is not None
+    assert "ficha_leer" in sel2
+    assert "escena_transicionar" not in sel2
+
+
+# --- Exposición efectiva en AgenteDM ------------------------------------------
+
+
+def _registro_condiciones_y_escena() -> RegistroHerramientas:
+    registro = RegistroHerramientas()
+    for nombre in [
+        "condiciones.aplicar_condicion",
+        "condiciones.retirar_condicion",
+        "condiciones.listar_condiciones",
+        "escena.transicionar",
+        "ficha.leer",
+    ]:
+        registro.registrar(_ToolFake(nombre))
+    return registro
+
+
+def _nombres_recibidos(cliente: _ClienteCapturaTools) -> set[str]:
+    recibidas = cliente.tools_recibidas[0]
+    if recibidas is None:
+        return set()
+    return {t["function"]["name"] for t in recibidas}
+
+
+def test_f304_agente_expone_tools_condiciones_para_aplicar(tmp_path):
+    cliente = _ClienteCapturaTools(RespuestaLLM(content="Tyr queda aturdido."))
+    sesion = Sesion.crear(tmp_path / "sesiones", id="sesion-f304-1")
+    agente = AgenteDM(
+        cliente, _registro_condiciones_y_escena(), sesion, system_prompt="SYSTEM-BASE-DM"
+    )
+
+    agente.responder("Aplica la condición de aturdido.")
+
+    nombres = _nombres_recibidos(cliente)
+    assert _NOMBRES_API_CONDICIONES.issubset(nombres)
+    assert "ficha_leer" not in nombres
+
+
+def test_f304_agente_puerta_no_expone_tools_condiciones(tmp_path):
+    cliente = _ClienteCapturaTools(RespuestaLLM(content="La puerta está cerrada."))
+    sesion = Sesion.crear(tmp_path / "sesiones", id="sesion-f304-2")
+    agente = AgenteDM(
+        cliente, _registro_condiciones_y_escena(), sesion, system_prompt="SYSTEM-BASE-DM"
+    )
+
+    agente.responder("¿En qué condiciones está la puerta?")
+
+    assert _NOMBRES_API_CONDICIONES.isdisjoint(_nombres_recibidos(cliente))
+
+
+# --- G1: exposición conservadora de condiciones_* ----------------------------
+
+
+def _registro_condiciones_y_otros() -> RegistroHerramientas:
+    """Registro con tools de condiciones Y otras tools, para verificar que el
+    fallback genérico excluye solo las de condiciones (G1)."""
+    registro = RegistroHerramientas()
+    for nombre in [
+        "condiciones.aplicar_condicion",
+        "condiciones.retirar_condicion",
+        "condiciones.listar_condiciones",
+        "ficha.leer",
+        "combate.estado",
+    ]:
+        registro.registrar(_ToolFake(nombre))
+    return registro
+
+
+def test_g1_selector_meteorologia_no_expone_tools_condiciones():
+    """G1: 'Lista las condiciones meteorológicas' es un falso positivo del
+    patrón positivo (lista + condiciones): el selector debe vetarlo y no
+    exponer TOOLS_CONDICIONES."""
+    sel = seleccionar_tools_para_turno("Lista las condiciones meteorológicas.")
+    assert sel is not None  # frozenset(), no None: no convertirlo en fallback total
+    assert TOOLS_CONDICIONES.isdisjoint(sel)
+
+
+def test_g1_selector_meteorologia_singular_no_expone_tools_condiciones():
+    """G1 (F1): la forma singular 'Lista la condición meteorológica' también es
+    un falso positivo del patrón positivo: el veto debe cubrirla y no exponer
+    TOOLS_CONDICIONES."""
+    sel = seleccionar_tools_para_turno("Lista la condición meteorológica.")
+    assert sel is not None  # frozenset(), no None: no convertirlo en fallback total
+    assert TOOLS_CONDICIONES.isdisjoint(sel)
+
+
+def test_g1_agente_meteorologia_no_expone_condiciones(tmp_path):
+    """G1: vía AgenteDM real, 'Lista las condiciones meteorológicas' no expone
+    ninguna tool condiciones_*."""
+    cliente = _ClienteCapturaTools(RespuestaLLM(content="Lluvia ligera y viento suave."))
+    sesion = Sesion.crear(tmp_path / "sesiones", id="sesion-g1-1")
+    agente = AgenteDM(
+        cliente, _registro_condiciones_y_otros(), sesion, system_prompt="SYSTEM-BASE-DM"
+    )
+
+    agente.responder("Lista las condiciones meteorológicas.")
+
+    assert _NOMBRES_API_CONDICIONES.isdisjoint(_nombres_recibidos(cliente))
+
+
+def test_g1_agente_meteorologia_singular_no_expone_condiciones(tmp_path):
+    """G1 (F1): vía AgenteDM real, la forma singular 'Lista la condición
+    meteorológica' no expone ninguna tool condiciones_*."""
+    cliente = _ClienteCapturaTools(RespuestaLLM(content="Nublado con chubascos."))
+    sesion = Sesion.crear(tmp_path / "sesiones", id="sesion-g1-3")
+    agente = AgenteDM(
+        cliente, _registro_condiciones_y_otros(), sesion, system_prompt="SYSTEM-BASE-DM"
+    )
+
+    agente.responder("Lista la condición meteorológica.")
+
+    assert _NOMBRES_API_CONDICIONES.isdisjoint(_nombres_recibidos(cliente))
+
+
+def test_g1_agente_mensaje_no_reconocido_no_expone_condiciones(tmp_path):
+    """G1: mensaje totalmente no reconocido (router → None) no expone ninguna
+    tool condiciones_* vía el fallback genérico de AgenteDM, pero conserva la
+    exposición de las demás tools registradas."""
+    cliente = _ClienteCapturaTools(RespuestaLLM(content="..."))
+    sesion = Sesion.crear(tmp_path / "sesiones", id="sesion-g1-2")
+    agente = AgenteDM(
+        cliente, _registro_condiciones_y_otros(), sesion, system_prompt="SYSTEM-BASE-DM"
+    )
+
+    agente.responder("Zorp blorf quix.")
+
+    nombres = _nombres_recibidos(cliente)
+    assert _NOMBRES_API_CONDICIONES.isdisjoint(nombres)
+    # Fallback conservado para el resto de tools registradas.
+    assert "ficha_leer" in nombres
+    assert "combate_estado" in nombres
+
+
+# --- G1 (round 2): peticiones por nombre API exacto -------------------------
+
+
+def test_g1_selector_nombre_api_exacto_aplicar_expone_tools_condiciones():
+    """G1: 'condiciones_aplicar_condicion' escrito literalmente es intención
+    explícita de condiciones, aunque los guiones bajos rompan el patrón
+    verbo+condición (el '_' es carácter de palabra y bloquea los '\\b')."""
+    sel = seleccionar_tools_para_turno("Usa condiciones_aplicar_condicion para aturdido.")
+    assert sel is not None
+    assert TOOLS_CONDICIONES.issubset(sel)
+
+
+def test_g1_selector_nombre_api_exacto_retirar_expone_tools_condiciones():
+    """G1: 'condiciones_retirar_condicion' literal expone las tools de condiciones."""
+    sel = seleccionar_tools_para_turno("Usa condiciones_retirar_condicion para aturdido.")
+    assert sel is not None
+    assert TOOLS_CONDICIONES.issubset(sel)
+
+
+def test_g1_selector_nombre_api_exacto_listar_expone_tools_condiciones():
+    """G1: 'condiciones_listar_condiciones' literal expone las tools de condiciones."""
+    sel = seleccionar_tools_para_turno("Usa condiciones_listar_condiciones.")
+    assert sel is not None
+    assert TOOLS_CONDICIONES.issubset(sel)
+
+
+@pytest.mark.parametrize(
+    "nombre_api",
+    [
+        "condiciones_aplicar_condicion",
+        "condiciones_retirar_condicion",
+        "condiciones_listar_condiciones",
+    ],
+)
+def test_g1_agente_nombre_api_exacto_expone_tools_condiciones(tmp_path, nombre_api):
+    """G1: vía AgenteDM real, una petición que cita el nombre API exacto
+    (aplicar/retirar/listar) expone las tools de condiciones registradas."""
+    cliente = _ClienteCapturaTools(RespuestaLLM(content="Hecho."))
+    sesion = Sesion.crear(tmp_path / "sesiones", id=f"sesion-g1-api-{nombre_api}")
+    agente = AgenteDM(
+        cliente, _registro_condiciones_y_otros(), sesion, system_prompt="SYSTEM-BASE-DM"
+    )
+
+    agente.responder(f"Usa {nombre_api}.")
+
+    nombres = _nombres_recibidos(cliente)
+    assert _NOMBRES_API_CONDICIONES.issubset(nombres)
+
+
+def test_g3_agente_nombre_api_exacto_con_contexto_meteorologico_expone_condiciones(tmp_path):
+    """G3 (round 2): un nombre API canónico exacto es intención explícita, en
+    línea con las condiciones homebrew arbitrarias: aunque la frase incluya
+    contexto meteorológico ('condiciones meteorológicas'), expone las tools de
+    condiciones. El veto meteorológico es contextual y solo cubre falsos
+    positivos de consulta, no peticiones explícitas."""
+    cliente = _ClienteCapturaTools(RespuestaLLM(content="Hecho."))
+    sesion = Sesion.crear(tmp_path / "sesiones", id="sesion-g3-api-meteo")
+    agente = AgenteDM(
+        cliente, _registro_condiciones_y_otros(), sesion, system_prompt="SYSTEM-BASE-DM"
+    )
+
+    agente.responder("Usa condiciones_listar_condiciones para las condiciones meteorológicas.")
+
+    nombres = _nombres_recibidos(cliente)
+    assert _NOMBRES_API_CONDICIONES.issubset(nombres)
+
+
+# --- G3 (final): prioridad nombre API exacto vs. veto meteorológico --------
+
+
+def test_g3_final_selector_nombre_api_prevalece_sobre_veto_meteorologico():
+    """G3 (final): un nombre API canónico exacto es intención explícita y
+    prevalece sobre el veto de consulta meteorológica, incluso cuando el
+    mismo texto contiene verbo de consulta + 'condiciones meteorológicas'."""
+    sel = seleccionar_tools_para_turno(
+        "Consulta condiciones_listar_condiciones para las condiciones meteorológicas."
+    )
+    assert sel == TOOLS_CONDICIONES
+
+
+def test_g3_final_selector_consulta_meteorologica_sin_nombre_api_sigue_vetada():
+    """G3 (final): la misma frase SIN nombre API exacto sigue siendo el falso
+    positivo de consulta vetado: frozenset() (no None) y sin TOOLS_CONDICIONES."""
+    sel = seleccionar_tools_para_turno("Consulta las condiciones meteorológicas.")
+    assert sel is not None  # frozenset(), no None: no convertirlo en fallback total
+    assert TOOLS_CONDICIONES.isdisjoint(sel)
+
+
+def test_g3_final_agente_nombre_api_prevalece_sobre_veto_meteorologico(tmp_path):
+    """G3 (final): vía AgenteDM real, nombre API exacto + contexto meteorológico
+    expone las tools de condiciones registradas."""
+    cliente = _ClienteCapturaTools(RespuestaLLM(content="Hecho."))
+    sesion = Sesion.crear(tmp_path / "sesiones", id="sesion-g3-final-api-meteo")
+    agente = AgenteDM(
+        cliente, _registro_condiciones_y_otros(), sesion, system_prompt="SYSTEM-BASE-DM"
+    )
+
+    agente.responder("Consulta condiciones_listar_condiciones para las condiciones meteorológicas.")
+
+    nombres = _nombres_recibidos(cliente)
+    assert _NOMBRES_API_CONDICIONES.issubset(nombres)
+
+
+def test_g3_final_agente_consulta_meteorologica_sin_nombre_api_no_expone_condiciones(tmp_path):
+    """G3 (final): vía AgenteDM real, la consulta meteorológica sin nombre API
+    exacto no expone ninguna tool condiciones_* (mitad negativa del par)."""
+    cliente = _ClienteCapturaTools(RespuestaLLM(content="Lluvia ligera y viento suave."))
+    sesion = Sesion.crear(tmp_path / "sesiones", id="sesion-g3-final-meteo-solo")
+    agente = AgenteDM(
+        cliente, _registro_condiciones_y_otros(), sesion, system_prompt="SYSTEM-BASE-DM"
+    )
+
+    agente.responder("Consulta las condiciones meteorológicas.")
+
+    assert _NOMBRES_API_CONDICIONES.isdisjoint(_nombres_recibidos(cliente))
+
+
+def test_g3_selector_nombre_api_exacto_con_contexto_negativo_global_no_expone_tools_condiciones():
+    """G3 (round 2): los cuatro contextos negativos acordados conservan
+    prioridad GLOBAL sobre peticiones explícitas: 'condiciones de acceso' +
+    nombre API exacto sigue vetando TOOLS_CONDICIONES (a diferencia del veto
+    meteorológico, que es solo contextual de consulta)."""
+    sel = seleccionar_tools_para_turno(
+        "Usa condiciones_aplicar_condicion si cumple las condiciones de acceso."
+    )
+    assert sel is not None  # frozenset(), no None: no convertirlo en fallback total
+    assert TOOLS_CONDICIONES.isdisjoint(sel)
+
+
+def test_f304_agente_transicion_acceso_expone_escena_sin_condiciones(tmp_path):
+    cliente = _ClienteCapturaTools(RespuestaLLM(content="Cumple las condiciones y entra."))
+    sesion = Sesion.crear(tmp_path / "sesiones", id="sesion-f304-3")
+    agente = AgenteDM(
+        cliente, _registro_condiciones_y_escena(), sesion, system_prompt="SYSTEM-BASE-DM"
+    )
+
+    agente.responder("Transiciona si cumple las condiciones de acceso.")
+
+    nombres = _nombres_recibidos(cliente)
+    assert "escena_transicionar" in nombres
+    assert _NOMBRES_API_CONDICIONES.isdisjoint(nombres)
+
+
+# --- G2: matriz completa de exposición vía AgenteDM real ---------------------
+# El router directo ya cubre las tres intenciones positivas y los cuatro
+# negativos; aquí se verifica la misma matriz a través de `AgenteDM` para que
+# la exposición efectiva al LLM quede probada en cada celda (spec Pruebas).
+# Positivo aplicar, negativo acceso/transición, negativo puerta y fallback no
+# reconocido ya estaban cubiertos arriba; G2 añade retirar/listar y los dos
+# negativos restantes (lugar/acuerdo).
+
+
+def test_g2_agente_retirar_condicion_expone_tools_condiciones(tmp_path):
+    """G2: vía AgenteDM real, 'Retira la condición de aturdido.' expone las
+    tools de condiciones registradas."""
+    cliente = _ClienteCapturaTools(RespuestaLLM(content="La condición de aturdido se retira."))
+    sesion = Sesion.crear(tmp_path / "sesiones", id="sesion-g2-1")
+    agente = AgenteDM(
+        cliente, _registro_condiciones_y_escena(), sesion, system_prompt="SYSTEM-BASE-DM"
+    )
+
+    agente.responder("Retira la condición de aturdido.")
+
+    nombres = _nombres_recibidos(cliente)
+    assert _NOMBRES_API_CONDICIONES.issubset(nombres)
+    assert "ficha_leer" not in nombres
+
+
+def test_g2_agente_listar_condiciones_expone_tools_condiciones(tmp_path):
+    """G2: vía AgenteDM real, 'Lista las condiciones actuales.' expone las
+    tools de condiciones registradas."""
+    cliente = _ClienteCapturaTools(RespuestaLLM(content="Tyr tiene aturdido y fatiga."))
+    sesion = Sesion.crear(tmp_path / "sesiones", id="sesion-g2-2")
+    agente = AgenteDM(
+        cliente, _registro_condiciones_y_escena(), sesion, system_prompt="SYSTEM-BASE-DM"
+    )
+
+    agente.responder("Lista las condiciones actuales.")
+
+    nombres = _nombres_recibidos(cliente)
+    assert _NOMBRES_API_CONDICIONES.issubset(nombres)
+    assert "ficha_leer" not in nombres
+
+
+def test_g2_agente_condiciones_del_lugar_no_expone_tools_condiciones(tmp_path):
+    """G2: vía AgenteDM real, 'condiciones del lugar' es un contexto negativo:
+    el router devuelve frozenset() y el agente no expone ninguna tool."""
+    cliente = _ClienteCapturaTools(RespuestaLLM(content="El sótano está húmedo y frío."))
+    sesion = Sesion.crear(tmp_path / "sesiones", id="sesion-g2-3")
+    agente = AgenteDM(
+        cliente, _registro_condiciones_y_escena(), sesion, system_prompt="SYSTEM-BASE-DM"
+    )
+
+    agente.responder("El sótano tiene condiciones del lugar hostiles.")
+
+    assert _nombres_recibidos(cliente) == set()
+
+
+def test_g2_agente_condiciones_del_acuerdo_no_expone_tools_condiciones(tmp_path):
+    """G2: vía AgenteDM real, 'condiciones del acuerdo' es un contexto negativo:
+    el router devuelve frozenset() y el agente no expone ninguna tool."""
+    cliente = _ClienteCapturaTools(RespuestaLLM(content="Los mercaderes aceptan las cláusulas."))
+    sesion = Sesion.crear(tmp_path / "sesiones", id="sesion-g2-4")
+    agente = AgenteDM(
+        cliente, _registro_condiciones_y_escena(), sesion, system_prompt="SYSTEM-BASE-DM"
+    )
+
+    agente.responder("Los mercaderes aceptan las condiciones del acuerdo.")
+
+    assert _nombres_recibidos(cliente) == set()
+
+
+# --- G3: consultas genéricas no exponen condiciones (límite positivo) --------
+# En vez de ampliar la blacklist de contextos negativos, el patrón positivo de
+# consulta exige un marcador explícito de personaje/mecánica; las frases
+# genéricas ('climáticas', 'de pago', 'del contrato') dejan de coincidir y el
+# router devuelve None (fallback: AgenteDM expone todo salvo condiciones).
+
+_FRASES_G3 = [
+    ("Lista las condiciones climáticas.", "lista-climaticas"),
+    ("Consulta las condiciones de pago.", "consulta-pago"),
+    ("¿Cuáles son las condiciones del contrato?", "cuales-contrato"),
+    # G3 (round 2): 'actuales' seguido de calificador no mecánico, y
+    # 'que condiciones tiene/tienen' sin marcador explícito de personaje,
+    # siguen siendo consultas genéricas → fallback, no TOOLS_CONDICIONES.
+    ("Consulta las condiciones actuales de pago.", "actuales-pago"),
+    ("Consulta las condiciones actuales del contrato.", "actuales-contrato"),
+    ("¿Qué condiciones tiene el contrato?", "tiene-contrato"),
+]
+
+
+@pytest.mark.parametrize(("frase", "slug"), _FRASES_G3)
+def test_g3_selector_consulta_generica_no_expone_tools_condiciones(frase, slug):
+    """G3: consulta genérica de 'condiciones' (clima, pago, contrato) sin
+    marcador explícito de personaje/mecánica no reconoce intención mecánica:
+    el router devuelve None y, por tanto, no expone TOOLS_CONDICIONES."""
+    sel = seleccionar_tools_para_turno(frase)
+    assert sel is None
+
+
+@pytest.mark.parametrize(("frase", "slug"), _FRASES_G3)
+def test_g3_agente_consulta_generica_no_expone_condiciones_mantiene_fallback(tmp_path, frase, slug):
+    """G3: vía AgenteDM real, las consultas genéricas no exponen ninguna tool
+    condiciones_*; el fallback (router → None) conserva el resto de tools
+    registradas."""
+    cliente = _ClienteCapturaTools(RespuestaLLM(content="..."))
+    sesion = Sesion.crear(tmp_path / "sesiones", id=f"sesion-g3-{slug}")
+    agente = AgenteDM(
+        cliente, _registro_condiciones_y_otros(), sesion, system_prompt="SYSTEM-BASE-DM"
+    )
+
+    agente.responder(frase)
+
+    nombres = _nombres_recibidos(cliente)
+    assert _NOMBRES_API_CONDICIONES.isdisjoint(nombres)
+    # Fallback conservado para el resto de tools registradas.
+    assert "ficha_leer" in nombres
+    assert "combate_estado" in nombres
+
+
+def test_g3_selector_aplicar_condicion_meteorologica_expone_tools_condiciones():
+    """G3 (round 2): 'Aplica la condición meteorológica' es una mutación
+    singular explícita sobre una condición homebrew, no un falso positivo de
+    consulta: el veto meteorológico contextual no debe bloquearla."""
+    sel = seleccionar_tools_para_turno("Aplica la condición meteorológica.")
+    assert sel is not None
+    assert TOOLS_CONDICIONES.issubset(sel)
+
+
+def test_g3_agente_aplicar_condicion_meteorologica_expone_tools_condiciones(tmp_path):
+    """G3 (round 2): vía AgenteDM real, 'Aplica la condición meteorológica'
+    expone las tools de condiciones registradas."""
+    cliente = _ClienteCapturaTools(
+        RespuestaLLM(content="Tyr queda bajo la condición meteorológica.")
+    )
+    sesion = Sesion.crear(tmp_path / "sesiones", id="sesion-g3-meteo-aplicar")
+    agente = AgenteDM(
+        cliente, _registro_condiciones_y_otros(), sesion, system_prompt="SYSTEM-BASE-DM"
+    )
+
+    agente.responder("Aplica la condición meteorológica.")
+
+    nombres = _nombres_recibidos(cliente)
+    assert _NOMBRES_API_CONDICIONES.issubset(nombres)
+
+
+def test_g3_selector_mutacion_plural_generica_no_expone_tools_condiciones():
+    """G3: la forma plural de mutación ('Elimina las condiciones del contrato.')
+    no expone TOOLS_CONDICIONES: el spec opera sobre una condición singular
+    (aplicar/retirar LA condición), como en los nombres API `..._condicion`."""
+    sel = seleccionar_tools_para_turno("Elimina las condiciones del contrato.")
+    assert sel is None
+
+
+def test_g3_selector_consultar_condiciones_del_personaje_expone_tools_condiciones():
+    """G3: con marcador explícito de personaje la consulta SÍ expone las tools
+    de condiciones (control positivo del límite nuevo)."""
+    sel = seleccionar_tools_para_turno("Consulta las condiciones del personaje.")
+    assert sel is not None
+    assert TOOLS_CONDICIONES.issubset(sel)
