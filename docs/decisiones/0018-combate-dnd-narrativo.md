@@ -1,6 +1,7 @@
 # ADR-0018 — Combate D&D narrativo: iniciativa, turnos, ataques, ventaja/desventaja y reacciones propuestas sin grid
 
-- **Estado:** Aceptada (F5.1.1 / F5.2 / F5.3 / F5.4 / F5.5, 2026-06-20)
+- **Estado:** Aceptada históricamente; supersedida parcialmente para el runtime
+  futuro por D-VISION-01/D-VISION-04 (2026-09-07)
 - **Implementación:** `combate.tirar_iniciativa`, `combate.turno_actual`,
   `combate.avanzar_turno` (F5.2); `combate.atacar_enemigo`,
   `combate.atacar_personaje` (F5.3, ventaja/desventaja y modificador
@@ -11,6 +12,15 @@
   [`../tools/combate.md`](../tools/combate.md). Complementa
   [ADR-0017](0017-dnd55-narrativo-solitario.md), que fija el principio general
   de D&D 5.5 narrativo en solitario / teatro de la mente.
+
+> **Supersesión parcial:** se preserva la implementación y el historial de
+> iniciativa, turnos, ataques, ventaja/desventaja y propuestas de reacción.
+> D-COMBATE-04 (confirmación administrativa del jugador) y los avisos
+> no bloqueantes para acciones mecánicamente imposibles dejan de ser el diseño
+> objetivo: el DM futuro automatiza reacciones y repregunta una acción inválida
+> sin consumir turno. Ver
+> [D-VISION-01](D-VISION-01-producto-autonomia.md) y
+> [D-VISION-04](D-VISION-04-validacion-escena-verdad.md).
 
 ## Contexto
 

@@ -4,27 +4,34 @@
 >
 > **Cerradas en F1.1:** D1, D2, D3, D4, D5, D13 — ver [§ Decisiones cerradas](#decisiones-cerradas)
 > y los ADR ligeros en [`docs/decisiones/`](./decisiones/).
-> **Cerrada en F3.2:** D17 — ver [ADR-0017](./decisiones/0017-dnd55-narrativo-solitario.md).
+> **Cerrada en F3.2 y supersedida parcialmente por la visión:** D17 — ver
+> [ADR-0017](./decisiones/0017-dnd55-narrativo-solitario.md) y D-VISION-01/02.
+> **Nueva autoridad de producto (2026-09-07/08), en orden:**
+> [`VISION.md`](./VISION.md), ADRs D-VISION y [`GLOSARIO.md`](./GLOSARIO.md).
+> `PLAN_FASES.md` y `BACKLOG.md` son derivados operativos.
 
-| # | Decisión | Opciones | Recomendación inicial | Fase |
-|---|---|---|---|---|
-| D1 | ✅ **CERRADA** — Lengua de identificadores | Español (como dnd5e) / Inglés / Mixto | **Español** para identificadores de dominio (`ficha`, `combate`), inglés solo para estándares técnicos (`schema`, `httpx`, `JSONL`). | F1 |
-| D2 | ✅ **CERRADA** — Validación de schemas | `pydantic` v2 / `dataclasses` + `jsonschema` / `attrs` | **`pydantic` v2** por madurez y validación rica. | F1 |
-| D3 | ✅ **CERRADA** — Backend de configuración | JSON / YAML / TOML | **JSON** para configs leídas por código; **YAML/Markdown** para datos curados; **JSONL** para logs/eventos. | F1 |
-| D4 | ✅ **CERRADA** — Cliente LLM | `openai` SDK / `httpx` directo / `litellm` | **`httpx` directo** (control total, deps mínimas; mejor compatibilidad multi-backend). | F2 |
-| D5 | ✅ **CERRADA** — Persistencia inicial | JSON / YAML / SQLite | **JSON** estado mutable, **JSONL** eventos, **Markdown** bitácora, **YAML** datos curados; SQLite diferido a F11. | F2-F4 |
-| D6 | Memoria vectorial | FAISS / Chroma / Qdrant / `sqlite-vec` | **`sqlite-vec`** o **Chroma local** por simplicidad; FAISS si se necesita perf. Decidir en F7. | F7 |
-| D7 | Conversión PDF | `marker` / `docling` / `pandoc` / `pdfplumber` | **`marker` o `docling`** (calidad alta); pluggable. | F7 |
-| D8 | TUI | `rich` / `textual` / `prompt_toolkit` | **`rich`** para output, `prompt_toolkit` para input; `textual` si crece. | F10 |
-| D9 | Sistema de plugins | Entry points / discovery directo en `skills/` | **Discovery directo** para skills (Hermes-style); entry points solo si crece. | F8 |
-| D10 | Internacionalización | Hard-coded ES / `gettext` / i18n custom | **Hard-coded ES** v1. Diferir i18n. | F12 |
-| D11 | Modelos locales por defecto | Qwen 2.5 / Llama 3 / Mixtral | Ver `MODELOS_LOCALES.md`; perfil "rápido" = Qwen 2.5 14B Instruct (tentativo). | F9 |
-| D12 | Subagentes | Cuándo introducir | **F12 o nunca**; primero validar que el agente único basta. | F12 |
-| D13 | ✅ **CERRADA** — Licencia del proyecto | MIT / Apache 2.0 / AGPL | **Apache-2.0** para el código; contenido del compendio con licencia separada. | F1 |
-| D14 | Soporte multi-sistema (PbtA, FATE…) | Sí v1 / No v1 | **No v1** — primero D&D 5e sólido. Arquitectura genérica preserva opción. | F12 |
-| D15 | Estado de combate compartido entre PJ y enemigos | Una estructura única / dos estructuras separadas | **Una única estructura** con `participantes[]`. | F5 |
-| D16 | Cómo se pide a un agente pequeño implementar una fase | Issue → PR / Tareas en `AGENTS.md` / Plan + chequeo manual | **Issue (en `docs/BACKLOG.md`) → rama → tests → review** flujo simple. | F1 |
-| D17 | ✅ **CERRADA** — D&D 5.5 narrativo en solitario / teatro de la mente | Simulador táctico fiel / Adaptación narrativa | **Adaptación narrativa en solitario** con reglas caseras persistentes aprobadas por el usuario (3 capas). Ver [ADR-0017](./decisiones/0017-dnd55-narrativo-solitario.md) y [`REGLAS_ADAPTADAS.md`](./REGLAS_ADAPTADAS.md). | F3.2 (doc) |
+| # | Decisión | Estado/recomendación vigente | Gate |
+|---|---|---|---|
+| D1–D5, D13 | Decisiones fundacionales | ✅ Cerradas; ver ADRs | Histórico |
+| D6 | Memoria vectorial | ⏸ Fuera de v1; reabrir solo con evidencia de que resumen+entidades+biblia no bastan | FUTURO |
+| D7 | Conversión PDF | ⏸ Importación PDF/MD opcional/futura; no forma parte del anti-spoiler v1 | FUTURO |
+| D8 | TUI | ✅ Alcance cerrado por D-VISION-08: Rich/TUI ligera; Textual solo con evidencia | R9 |
+| D9 | Sistema de plugins | Discovery directo existente; entry points fuera de v1 | FUTURO |
+| D10 | Internacionalización | Hard-coded ES en v1 | FUTURO |
+| D11 | Modelos locales por defecto | Abierta; medir modelos/perfiles reales sin hacer cloud requisito | R9 |
+| D12 | Subagentes | Fuera de v1; agente único primero | FUTURO |
+| D14 | Multi-sistema | Fuera de v1 | FUTURO |
+| D15 | Estado de combate compartido | Histórico; revisar solo si R7 necesita migración de participantes | R7 |
+| D16 | Flujo de contribución | ✅ Issue → plan/spec → tests → review | Continuo |
+| D17 | D&D narrativo solitario | ✅ Núcleo preservado; aprobación A/B/C por turno supersedida por autonomía del DM | R4–R8 |
+| H1 | Fuente canónica del script | Modelo estructurado+MD (recomendado) vs MD canónico editable | R2 |
+| H2 | Razas/clases/trasfondos SRD-lite iniciales | Curación humana obligatoria | R3 |
+| H3 | Lista de hechizos y rasgos | 12–20 hechizos y ~10 rasgos; contenido exacto abierto | R4 |
+| H4 | Curva XP, huecos y dificultad solitaria | Valores exactos abiertos | R4/R7 |
+| H5 | Formatos privados y visibilidad del script | Nunca repo/logs/fixtures; formatos/edición abiertos | R5 |
+| H6 | Muerte irreversible | Posible/rara/advertida/significativa; trigger/probabilidad abiertos | R8 |
+| H7 | Codex/cloud | Opcional, no gate v1; integración exacta abierta | R9 |
+| H8 | Métricas cache por backend | Depende de capabilities reales | R9 |
 
 ---
 
@@ -59,7 +66,8 @@
 - **JSONL** append-only para eventos/logs.
 - **Markdown** para bitácora narrativa y resúmenes.
 - **YAML** para datos curados.
-- **SQLite** diferido a F11 o cuando el volumen lo justifique.
+- **SQLite** se difirió históricamente a F11; el roadmap vigente lo deja fuera
+  de v1 y solo lo reabre con evidencia de volumen.
 
 ### D13 — Licencia → **Apache-2.0 (código) + licencia separada para compendio**
 
@@ -69,13 +77,22 @@
 
 > ⚠️ No se migrará contenido SRD, compendio, monstruos, conjuros ni material externo hasta que exista `compendio/LICENSE` y se confirme la licencia aplicable.
 
-### D-COMBATE-06 — Avisos no bloqueantes vs. bloqueo estricto de flujo de combate → **Avisos no bloqueantes**
+### D-COMBATE-06 — Avisos no bloqueantes → **SUPERSEDIDA parcialmente por D-VISION-04**
+
+> **Historial preservado:** la implementación actual mantiene avisos no
+> bloqueantes. Para el runtime futuro, una acción del jugador mecánicamente
+> imposible se rechaza y repregunta sin consumir turno. Los avisos siguen
+> siendo válidos para anomalías no imposibles y para diagnóstico.
 
 - `combate_atacar_enemigo` y `combate_atacar_personaje` emiten `"avisos": []` cuando el ataque ocurre fuera del flujo normal (sin iniciativa, fuera de turno, contra enemigo derrotado, todos derrotados).
 - **Motivo:** el LLM narra; las herramientas señalizan; el jugador decide. Bloquear el ataque rompería la flexibilidad narrativa (teatro de la mente, D17) y obligaría a un estricto seguimiento de turnos que no siempre es deseable en solitario.
 - **Consecuencia:** el ataque se resuelve mecánicamente igual (tirada, daño, HP), pero el resultado incluye avisos que el LLM puede usar para narrar la anomalía ("atacas aunque no es tu turno", "el enemigo ya ha caído", etc.).
 
-### D-COMBATE-07 — ¿Declarar combate terminado sin tool? → **Prohibido sin `combate_terminar`**
+### D-COMBATE-07 — Cierre por tool → **VIGENTE; avisos supersedidos parcialmente**
+
+> La obligación de cerrar con `combate_terminar` permanece. La obligación
+> histórica de narrar todo aviso no se traslada al runtime autónomo: este
+> bloquea/repregunta imposibilidades y muestra solo información útil al jugador.
 
 - El system prompt prohíbe decir "el combate ha terminado" si `combate.estado` sigue siendo `"activo"`.
 - **Motivo:** el modelo declaraba la victoria narrativa antes de que se cerrara el combate formalmente, dejando estado inconsistente (enemigos derrotados pero combate sin cerrar, sin resumen narrativo de cierre).
@@ -87,16 +104,23 @@
 - **Decisión diferida:** la resolución canónica de `tipo_dano` se abordará cuando se implemente o amplíe el sistema de inventario, equipo, armas y ataques de criaturas.
 - **Regla futura:** el tipo de daño debe derivarse prioritariamente del arma equipada, ataque definido o ficha de criatura. El valor `tipo_dano` propuesto por el LLM solo se usará como *fallback*, nunca como fuente principal.
 - **Ejemplos de mapeo esperado:** espada larga → cortante, daga → perforante, maza → contundente, mordisco de rata → perforante, garra → cortante.
-- **Fase prevista:** junto con el sistema de equipo/armas (F3 ampliación o fase de compendio).
+- **Fase prevista:** R4.2 / backlog R4-06, junto al sistema de equipo/armas.
 
-### D-COMBATE-09 — Salvaciones de muerte: ¿3 fallos = muerte automática? → **No, estado "moribundo"**
+### D-COMBATE-09 — Tres fallos = moribundo → **SUPERSEDIDA parcialmente por D-VISION-06**
 
-- **Decisión:** 3 fallos en salvaciones de muerte = estado "moribundo" (crítico, no muerte automática). El sistema no mata al personaje; marca el estado y deja la decisión final al jugador/DM.
+> **Historial preservado:** la mecánica actual sigue sin matar automáticamente.
+> La visión futura permite muerte rara, advertida y significativa, pero su
+> trigger/probabilidad exactos permanecen abiertos (H6); no se implementará
+> muerte irreversible hasta cerrarlos.
+
+- **Decisión histórica:** 3 fallos en salvaciones de muerte = estado "moribundo" (crítico, no muerte automática). El sistema no mata al personaje; marca el estado y deja la decisión final al jugador/DM.
 - **Motivo:** En juego solitario, la muerte automática rompe la experiencia narrativa. El estado "moribundo" permite narrar consecuencias dramáticas sin eliminar al personaje por mecánica pura. La curación (cualquier HP > 0) recupera al personaje desde moribundo.
 - **Consecuencia:** 3 exitos = estabilizado (inconsciente, sin más salvaciones). 3 fallos = moribundo (crítico, necesita curación para sobrevivir). Natural 20 = 1 éxito + nota de recuperación. Natural 1 = 2 fallos. El daño que baja a 0 HP resetea contadores previos.
 
 ---
 
-## Notas para Fase 2
+## Nota histórica de Fase 2, pendiente en R9
 
-- **Open WebUI (`local_openwebui`):** la `base_url` puede variar según el despliegue. Fase 2 debe validar el endpoint real con un check de red antes de asumir `/api/v1` o `/v1`. Ver también `docs/MODELOS_LOCALES.md`.
+- **Open WebUI (`local_openwebui`):** la `base_url` puede variar según el
+  despliegue. R9 debe validar el endpoint real con un check de red antes de
+  asumir `/api/v1` o `/v1`. Ver también `docs/MODELOS_LOCALES.md`.

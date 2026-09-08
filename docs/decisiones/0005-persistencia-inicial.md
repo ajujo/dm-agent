@@ -15,7 +15,7 @@ estado. Hay estado mutable, eventos auditables, bitácora narrativa y datos cura
 - **JSONL** append-only para eventos/logs.
 - **Markdown** para bitácora narrativa y resúmenes de sesión.
 - **YAML** para datos curados.
-- **SQLite** diferido a F11 (o antes si el volumen lo justifica).
+- **SQLite** diferido fuera de v1; reabrir solo si el volumen lo justifica.
 
 ## Consecuencias
 

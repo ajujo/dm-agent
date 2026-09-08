@@ -1,11 +1,18 @@
 # ADR-0017 — D&D 5.5 narrativo en solitario / teatro de la mente
 
-- **Estado:** Aceptada (F3.2, 2026-06-19)
+- **Estado:** Aceptada históricamente (F3.2, 2026-06-19); supersedida
+  parcialmente por D-VISION-01/02 (2026-09-07)
 - **Decisión abierta original:** D17
 - **Implementación:** combate narrativo mínimo (F5.1, F5.1.1) es la primera
   aplicación concreta de esta decisión — ver
   [`../estado/combate.md`](../estado/combate.md). El resto (reglas adaptadas
   generales, hechizos) sigue siendo solo arquitectura y documentación.
+- **Supersesión parcial (visión 2026-09-07):** se conserva D&D narrativo en
+  solitario, las tres capas y la separación de contenido privado. La exigencia
+  de que el usuario apruebe cada adaptación A/B/C queda supersedida por
+  [D-VISION-01](D-VISION-01-producto-autonomia.md): el DM autónomo elige y
+  aplica la adaptación; solo pide decisiones de rol o avisa ante consecuencias
+  irreversibles. Este texto conserva la decisión histórica original.
 
 ## Contexto
 

@@ -1,377 +1,446 @@
 # Arquitectura de `dm-agent`
 
-> "No queremos un chatbot de D&D. Queremos un Hermes-like RPG Agent: un Director de Juego modular, con skills, tools, memoria persistente y verdad mecánica fuera del LLM."
+> **Autoridad de producto, en orden:** [`VISION.md`](./VISION.md), ADRs
+> [`D-VISION-*`](./decisiones/README.md) y [`GLOSARIO.md`](./GLOSARIO.md).
+>
+> Este documento distingue explícitamente **estado real** y **arquitectura
+> objetivo**. Una pieza descrita como objetivo no se considera implementada.
 
-## 1. Principios
+## 1. Frase guía
 
-1. **Local-first**: todo corre en local; cloud opcional.
-2. **El LLM narra, no decide reglas**: ninguna mecánica (HP, tirada, regla) la resuelve el modelo.
-3. **Estado crítico auditable**: cada cambio mecánico produce un evento registrado.
-4. **Tools deterministas**: el LLM solo modifica estado vía `tool_call` con schema validado.
-5. **Memorias separadas por tipo**: mecánica, narrativa, mundo, PNJ, reglas, RAG, etc.
-6. **Progressive disclosure**: las skills son instrucción; se cargan bajo demanda.
-7. **RAG anti-spoiler**: el contexto del jugador nunca incluye información no descubierta.
-8. **Modular y extensible**: nuevas skills y tools sin tocar el núcleo.
-9. **Reversible**: el estado se guarda incrementalmente; toda partida es resumible.
-10. **Compatible OpenAI**: vLLM, LM Studio, llama.cpp, Open WebUI; ningún acople a un proveedor.
+> **El jugador juega; el DM dirige. El LLM narra y orquesta. Las tools y la
+> lógica determinista resuelven las reglas siempre que exista soporte. La
+> escena y el estado persistido son la verdad.**
 
-## 2. Diagrama de capas
+## 2. Principios vigentes
 
-```
-┌─────────────────────────────────────────────────────────────────┐
-│  Interfaz (v1: CLI; v2+: TUI, Web, Open WebUI, Voz)             │
-├─────────────────────────────────────────────────────────────────┤
-│  Núcleo del agente                                              │
-│    AgentLoop ── ConstructorContexto ── RouterIntención          │
-│        │            │                       │                   │
-│        ▼            ▼                       ▼                   │
-│    RegistroTools  GestorMemoria        CargadorSkills           │
-│        │            │                       │                   │
-├────────┼────────────┼───────────────────────┼───────────────────┤
-│        ▼            ▼                       ▼                   │
-│  TOOLS (deterministas)       SKILLS (procedurales / instrucción)│
-│   dados, ficha, combate,     crear_mundo, dirigir_escena,       │
-│   reglas, estado, rag        importar_aventura, resumen…        │
-├─────────────────────────────────────────────────────────────────┤
-│  Motor de reglas (SRD / casero)   │   RAG (aventura + reglas)   │
-├───────────────────────────────────┼─────────────────────────────┤
-│  Persistencia                     │   Cliente LLM               │
-│   estado mecánico (JSON→SQLite)   │   OpenAI-compatible         │
-│   memoria narrativa (Markdown)    │   perfiles: rápido / grande │
-│   logs auditables (JSONL)         │   / pequeño                 │
-└─────────────────────────────────────────────────────────────────┘
-```
+1. **Local-first.** La experiencia v1 completa debe funcionar con modelos
+   locales; cloud/Codex es opcional y nunca gate de release.
+2. **Autonomía del DM.** El jugador decide qué hace/dice su personaje; no
+   administra tools, IDs, turnos enemigos ni estado mecánico.
+3. **Mecánica fuera del LLM.** Dados, HP, XP, inventario, reglas, combate,
+   hechizos y progresión usan tools/lógica determinista cuando tienen soporte.
+4. **Estado crítico por tools.** Ninguna ruta no-tool modifica HP, XP,
+   inventario, oro, equipo, condiciones, campaña, aventura o combate.
+5. **Escena como verdad.** Puertas, ventanas, salidas, cerraduras, objetos y
+   visibilidad viven en estado estructurado; la narración debe reflejarlo.
+6. **Acción inválida no penalizante.** Una imposibilidad mecánica se rechaza y
+   repregunta sin consumir turno; una decisión de rol nunca se bloquea por
+   salirse del guión.
+7. **Guión vivo y progressive disclosure.** El DM consume solo la sección
+   permitida; adapta desvíos y registra arcos futuros.
+8. **Persistencia y auditoría.** Estado versionado, guardado atómico, eventos
+   append-only y checkpoints recuperables.
+9. **Memoria tipada y compacta.** Memoria reciente inyectada; biblia de campaña
+   bajo demanda; entidades estructuradas.
+10. **Skills internas.** Son procedimientos del agente, no comandos que el
+    jugador deba administrar.
+11. **Contenido privado aislado.** Settings oficiales solo desde material
+    privado aportado por el usuario; nunca se distribuyen en el repo.
+12. **YAGNI.** Sin grid, economía de acciones completa, RAG vectorial, PDF o
+    TUI pesada en el camino crítico v1.
 
-## 3. Comparación Hermes → dm-agent
+## 3. Estado real actual
 
-| Hermes Agent | dm-agent |
-|---|---|
-| `AIAgent.run_conversation` | `AgenteDM.dirigir_turno` |
-| Toolsets generales (terminal, browser…) | Toolsets RPG (dados, ficha, combate, reglas, mundo, rag). |
-| Skills generales (notion, comfyui…) | Skills de DM (dirigir-escena, crear-mundo, importar-aventura, resumir-sesión, gestionar-combate…). |
-| `MEMORY.md` + `state.db` | Varias memorias tipadas: `mecanica/`, `narrativa/`, `mundo/`, `pnj/`, `sesiones/`, `reglas/`, `aventura/`, índice vectorial. |
-| Personalidades (`helpful`, `creative`…) | Perfiles de DM (`storyteller`, `tactical`, `sandbox`, `grimdark`, `comedia`). |
-| Context files | Lore activo, ficha activa, escena activa, estado mecánico. |
-| Planes de tarea | Plan de sesión, plan de aventura, milestones de campaña. |
-| Subagentes generales | Subagentes especializados (Narrador, ÁrbitroReglas, DiseñadorMundo, GestorCombate, GuardiánContinuidad) — fase posterior. |
-| MCP servers | Diferido a v2+. |
-
-## 4. Estructura del repositorio
-
-```
-dm-agent/
-├── README.md
-├── AGENTS.md
-├── pyproject.toml
-├── .gitignore
-├── Makefile
-├── config/
-│   ├── proyecto.json
-│   ├── modelos.json          # endpoints OpenAI-compatible
-│   ├── perfiles.json         # rápido / grande / pequeño / etc.
-│   └── tonos/                # narrativas (migrados desde dnd5e)
-├── src/dm_agent/
-│   ├── __init__.py
-│   ├── __main__.py
-│   ├── cli.py
-│   ├── nucleo/               # agent loop, contexto, eventos, logger
-│   ├── herramientas/         # tools deterministas
-│   ├── skills/               # loader, router, decorators
-│   ├── memoria/              # tipos + almacén
-│   ├── estado/               # estado mecánico de partida
-│   ├── reglas/               # motor SRD + reglas caseras
-│   ├── rag/                  # ingesta + índice + anti-spoiler
-│   ├── narrativa/            # director, pacing, fases
-│   ├── llm/                  # cliente OpenAI-compatible
-│   └── esquemas/             # dataclasses / pydantic
-├── skills/                   # skills empacadas (SKILL.md + scripts)
-├── compendio/                # contenido permitido/documentado (LICENSE incluido)
-├── compendio_privado/        # contenido privado del usuario (gitignored, ver D17)
-├── tests/
-├── docs/
-├── scripts/
-└── storage/                  # personajes, campañas, sesiones (datos del usuario, gitignored)
-```
-
-### Separación motor / contenido (D17)
-
-Por higiene técnica, el **motor** se mantiene separado del **contenido privado**
-(ver [ADR-0017](./decisiones/0017-dnd55-narrativo-solitario.md)):
+### Implementado
 
 ```text
-src/                  -> motor limpio
-config/               -> configuración
-storage/              -> partidas privadas (gitignored)
-compendio/            -> contenido permitido/documentado
-compendio_privado/    -> contenido privado del usuario (gitignored)
+CLI / REPL
+  └── AgenteDM (loop LLM ↔ tools)
+        ├── Cliente OpenAI-compatible síncrono
+        ├── Registro de 56 tools
+        ├── Selector contextual determinista de tools
+        ├── Contexto operativo + memoria (un único system)
+        ├── Estado JSON + eventos JSONL
+        ├── Ficha / HP-XP / inventario / condiciones / dados
+        ├── Memoria narrativa / resúmenes / cierre / entidades
+        ├── Combate narrativo / iniciativa / ataques / reacciones propuestas
+        ├── Caída / salvaciones de muerte / consecuencias / descanso
+        └── Exploración / seis habilidades / ocho escenas hardcodeadas
 ```
 
-`dm-agent` usa D&D 5.5 como base de resolución, pero lo **adapta** a juego
-narrativo en solitario / teatro de la mente mediante reglas caseras persistentes
-aprobadas por el usuario (3 capas: regla base → adaptación solitario → preferencias
-de campaña). Catálogo de adaptación y flujo: [`REGLAS_ADAPTADAS.md`](./REGLAS_ADAPTADAS.md).
+### Parcial o ausente
 
-## 5. Núcleo del agente
-
-### `AgenteDM` (`nucleo/agente.py`)
-Orquestador por sesión. Mantiene referencias a:
-- `GestorContexto`
-- `RegistroHerramientas`
-- `CargadorSkills`
-- `GestorMemoria`
-- `EstadoPartida`
-- `ClienteLLM`
-- `RegistroEventos`
-
-Método principal: `dirigir_turno(entrada_jugador) -> RespuestaDM`.
-
-### Pipeline de turno
-
-```
-entrada_jugador
-   │
-   ▼
-1. router_intencion   → ¿skill explícita?, ¿comando?, ¿acción libre?
-   │
-   ▼
-2. constructor_contexto
-      ├─ system prompt (perfil DM + tono + reglas básicas)
-      ├─ resumen mecánico (estado actual)
-      ├─ memoria narrativa relevante (últimos eventos clave)
-      ├─ ficha activa (compacta)
-      └─ recuperaciones RAG (filtradas anti-spoiler)
-   │
-   ▼
-3. ciclo LLM ↔ tools
-      ├─ LLM emite respuesta o tool_calls
-      ├─ registro.dispatch(tool_call)  →  Tool.ejecutar → Evento
-      ├─ resultados se inyectan
-      └─ se repite hasta no haber tool_calls (max_iter)
-   │
-   ▼
-4. post-turno
-      ├─ registrar eventos en log
-      ├─ persistir cambios de estado
-      ├─ actualizar memoria narrativa
-      └─ devolver mensaje al jugador (sin secretos)
-```
-
-Resultado tipado (`ResultadoTurno`) con discriminador: `NARRACION`, `NECESITA_CLARIFICAR`, `ACCION_RECHAZADA`, `ERROR`.
-
-## 6. Herramientas (tools)
-
-### Contrato
-
-```python
-class Herramienta(Protocol):
-    nombre: str
-    descripcion: str
-    schema: dict        # JSON Schema de parámetros
-    requiere: list[str] # nombres de recursos (ficha, combate, etc.)
-    modifica: list[str] # nombres de áreas de estado que puede tocar
-
-    def disponible(self, ctx) -> tuple[bool, str]: ...
-    def ejecutar(self, ctx, **args) -> ResultadoHerramienta: ...
-```
-
-Resultado: `ResultadoHerramienta(ok, datos, eventos, errores)`.
-
-### Inventario inicial de tools (v1)
-
-| Toolset | Tools |
+| Área | Estado actual |
 |---|---|
-| `dados` | `tirar`, `tirar_ventaja`, `tirar_desventaja` |
-| `ficha` | `leer_ficha`, `actualizar_ficha`, `validar_ficha` |
-| `hp_xp` | `aplicar_daño`, `aplicar_curacion`, `otorgar_xp`, `consultar_estado_vital` |
-| `inventario` | `listar_inventario`, `añadir_objeto`, `quitar_objeto`, `equipar`, `mover_oro` |
-| `conjuros` | `lanzar_conjuro`, `recuperar_huecos`, `listar_conjuros` |
-| `condiciones` | `aplicar_condicion`, `retirar_condicion`, `listar_condiciones` |
-| `combate` | `iniciar_combate`, `avanzar_turno`, `aplicar_ataque`, `finalizar_combate` |
-| `personaje` | `crear_personaje`, `subir_nivel` |
-| `campaña` | `crear_campana`, `leer_estado_campana`, `actualizar_estado_campana` |
-| `escena` | `crear_escena`, `actualizar_escena`, `cerrar_escena` |
-| `mundo` | `gestionar_pnj`, `gestionar_faccion`, `gestionar_localizacion`, `gestionar_mision` |
-| `reglas` | `consultar_regla`, `buscar_compendio` |
-| `rag` | `buscar_aventura`, `buscar_mundo`, `buscar_memoria` |
-| `sesion` | `registrar_evento`, `generar_resumen`, `guardar_resumen`, `preparar_siguiente` |
+| Campaña/aventura | `campaña_activa` en config; sin modelos/ciclo/biblioteca |
+| Autosave | Sesión y mutaciones se escriben al ocurrir; sin checkpoint coherente global |
+| Escena | `EstadoPartida.escena_actual` es texto; ocho escenas están en código |
+| Personaje | Ficha mínima; sin generador |
+| Reglas | `reglas/` es stub; seis habilidades; sin motor genérico |
+| Objetos | Inventario simple; sin propiedades de arma/armadura/oro |
+| Hechizos | No implementados |
+| Progresión | XP se puede otorgar manualmente; sin curva/subida |
+| Combate autónomo | Sin IA enemiga; turnos/reacciones/cierre semimanuales |
+| Memoria | Narrativa + entidades básicas; sin biblia/facciones/relaciones ricas |
+| Scripts | No hay contrato ni autoría de aventuras |
+| Anti-spoiler | No hay filtro de script; `rag/` es stub |
+| Skills | Cargador mínimo + una skill de ejemplo; sin router/runtime completo |
+| Streaming | `stream=True` lanza `NotImplementedError` |
+| Endpoints | Config genérica; sin certificación por backend ni Codex |
+| Tipos | Deuda mypy pendiente al inicio de R0 |
 
-Cada tool tiene su SCHEMA y validación; jamás escribe sin pasar por validador.
+## 4. Arquitectura objetivo v1
 
-> **Nota:** esta lista es el **objetivo planificado** para fases futuras (F3-04 condiciones, F6 creación de mundo, F8 reglas). El inventario real actual del repo está en `src/dm_agent/herramientas/` (dados, ficha, hp_xp, inventario, narrativa, resumen, sesion, entidades, combate, consecuencia, exploracion, escena).
-
-## 7. Skills
-
-`skills/<slug>/SKILL.md` con frontmatter YAML + cuerpo Markdown.
-
-Frontmatter ampliado para dm-agent:
-
-```yaml
----
-name: dirigir-combate
-description: "Conducir un encuentro de combate por turnos"
-version: 0.1.0
-modo: combate                       # exploración | social | combate | viaje | descanso | gestión
-requiere_tools: [combate.*, dados.tirar, condiciones.*]
-lee: [ficha, estado_combate, compendio.monstruos]
-modifica: [estado_combate, ficha.hp, ficha.condiciones, log_eventos]
-tono_aplicable: [todos]
-nivel_juego: [todos]
----
-# Cuándo usar
-…
-# Cuándo NO usar
-…
-# Procedimiento
-1. …
-# Criterios de éxito
-…
-# Riesgos / fallos
-…
-# Ejemplos
-…
+```text
+┌────────────────────────────────────────────────────────────────────┐
+│ Interfaz: CLI → Rich ligera                                        │
+│ lenguaje natural · estado compacto · streaming final seguro        │
+├────────────────────────────────────────────────────────────────────┤
+│ Orquestación autónoma                                              │
+│ AgentLoop · RuntimeEscena · RuntimeCombate · Skills internas        │
+│ valida → llama tool → persiste → narra → repregunta si procede     │
+├────────────────────────────────────────────────────────────────────┤
+│ Contexto                                                           │
+│ prefijo estable · memoria reciente · campaña · capítulo/escena      │
+│ progressive disclosure · contexto operativo                        │
+├───────────────────────┬────────────────────────────────────────────┤
+│ Tools deterministas   │ Autoría de aventura                        │
+│ reglas, personaje,    │ pipeline multietapa · validadores          │
+│ escena, combate,      │ timeline · reparación · render Markdown    │
+│ equipo, hechizos, XP  │                                            │
+├───────────────────────┴────────────────────────────────────────────┤
+│ Dominio persistente                                                │
+│ Campaña → Aventuras → Capítulos → Escenas                          │
+│ Ficha · combate · entidades · frentes · memoria · checkpoints       │
+├────────────────────────────────────────────────────────────────────┤
+│ Cliente OpenAI-compatible                                          │
+│ local: vLLM / llama.cpp / LM Studio / MLX                          │
+│ opcional: Open WebUI / Codex-cloud                                 │
+└────────────────────────────────────────────────────────────────────┘
 ```
 
-### Skills v1
+## 5. Modelo de dominio objetivo
 
-`crear-mundo`, `crear-campana`, `crear-aventura`, `importar-aventura`, `dirigir-aventura`, `dirigir-escena`, `exploracion`, `escena-social`, `dirigir-combate`, `viaje`, `descanso`, `crear-personaje`, `gestionar-ficha`, `subir-nivel`, `gestionar-inventario`, `gestionar-conjuros`, `gestionar-xp`, `consultar-reglas`, `arbitrar-regla-ambigua`, `gestionar-pnj`, `gestionar-faccion`, `gestionar-localizacion`, `gestionar-mision`, `memoria-campana`, `resumir-sesion`, `preparar-siguiente`, `rag-anti-spoiler`, `improvisar-contenido`, `mantener-continuidad`.
+### Campaña
 
-> **Nota:** lista de **objetivo** para la Fase 8 (sistema completo de skills). En el repo actual solo existe `skills/ejemplo-escena-social/SKILL.md`; el `CargadorSkills` ya escanea `skills/**/SKILL.md`.
+Contenedor persistente de:
 
-### Carga
-`CargadorSkills` escanea `skills/**/SKILL.md` al inicio y cachea metadatos. El cuerpo se inyecta solo cuando el `RouterIntencion` decide invocar la skill o el jugador la pide explícitamente.
+- personaje(s) y personaje activo;
+- mundo/configuración privada;
+- aventura activa y biblioteca;
+- PNJ, facciones, lugares, pistas, objetivos y frentes;
+- progreso/XP;
+- memoria reciente y biblia de campaña;
+- checkpoint actual.
 
-## 8. Memoria
+### Aventura
 
-| Memoria | Backend v1 | Fase con SQLite/vector |
+Episodio versionado con ciclo:
+
+```text
+borrador → generada → activa ↔ pausada → completada → archivada
+```
+
+Contiene metadatos, guión, timeline y referencias. Al terminar deja cambios en
+la campaña y su script se archiva.
+
+### Guión de aventura
+
+Artefacto grande y detallado, estilo aventura de papel:
+
+- gancho y sinopsis;
+- capítulos/escenas;
+- localizaciones y affordances físicas;
+- NPC, encuentros, enemigos y tesoro;
+- timeline y evolución;
+- finales posibles;
+- ganchos/frentes futuros.
+
+**Decisión pendiente H1:** fuente canónica. Recomendación: modelo estructurado
+versionado como verdad mecánica y `.md` como representación legible/editable
+según reglas explícitas.
+
+### Escena actual
+
+Estado autoritativo mínimo:
+
+```text
+id, capítulo, descripción_base, iluminación
+entradas/salidas/ventanas/puertas/cerraduras
+objetos presentes, requisitos, visibles, ocultos
+PNJ presentes, encuentro, pistas, efectos de entrada
+```
+
+La descripción al jugador se deriva de este estado. Si no hay ventana, el DM no
+puede inventarla ni permitir usarla. Lo oculto solo se revela mediante transición
+o tool válida.
+
+### Personaje simplificado
+
+Conserva ficha/HP/CA/atributos y añade:
+
+- 18 habilidades y competencias;
+- salvaciones por atributo;
+- equipo con fuente mecánica;
+- oro/capacidad abstracta;
+- hechizos/huecos simples/cantrip;
+- rasgos simplificados;
+- progreso hasta aproximadamente nivel 10.
+
+## 6. Límites LLM / lógica determinista
+
+| Responsabilidad | LLM | Tool/lógica |
+|---|---:|---:|
+| Narrar ambiente/resultado | Sí | Aporta hechos estructurados |
+| Elegir tono/palabras | Sí | No |
+| Inferir intención del jugador | Propone | Valida |
+| Elegir habilidad/acción candidata | Propone | Valida |
+| Tirar dados, calcular impacto/daño | No | Sí |
+| Cambiar HP/XP/oro/inventario | No | Sí |
+| Validar llave, ventana, alcance, recurso | No | Sí |
+| Elegir acción enemiga | Orquesta según política | Política/estado valida y ejecuta |
+| Generar guión | Sí, multietapa | Schema/validadores deciden validez |
+| Revelar contenido futuro | No | Filtro lo impide |
+| Aplicar muerte irreversible | No libremente | Solo regla cerrada + tool/evento |
+
+Cuando no exista una mecánica específica, el runtime debe preferir una **prueba
+genérica determinista** antes que inventar un resultado numérico en prosa.
+
+## 7. Pipelines
+
+### 7.1 Autoría de aventura
+
+```text
+campaña + personaje + género + frentes + material privado permitido
+   ↓
+premisa/ganchos
+   ↓
+outline
+   ↓
+timeline y evolución
+   ↓
+capítulos/escenas
+   ↓
+NPC/encuentros/tesoro/finales
+   ↓
+validadores deterministas
+   ↓
+revisión/reparación con perfil grande
+   ↓
+render .md + versión estructurada + entrada en biblioteca
+```
+
+El pipeline es reanudable por etapas y puede tardar lo necesario; debe mostrar
+progreso y no reiniciar todo tras un fallo.
+
+### 7.2 Turno fuera de combate
+
+```text
+entrada natural
+   ↓
+inferir intención (LLM/router interno)
+   ↓
+comprobar viabilidad contra escena/ficha/reglas
+   ├── imposible → explicar + pedir otra acción (sin penalización)
+   └── posible
+          ↓
+      ejecutar tool determinista
+          ↓
+      persistir estado + evento + checkpoint
+          ↓
+      narrar solo hechos resultantes
+```
+
+Desviarse del guión no es imposibilidad: el DM guía, adapta y registra un frente
+o una regeneración pendiente.
+
+### 7.3 Turno de combate
+
+```text
+inicio → iniciativa automática y visible
+   ↓
+participante actual
+   ├── enemigo → política de acción → tools → narración → avanzar
+   └── jugador → pedir acción
+                    ├── inválida → explicar y repreguntar mismo turno
+                    └── válida → tools → narración → avanzar
+   ↓
+todos derrotados/retirada → cerrar → XP/tesoro/consecuencia
+```
+
+La economía de acciones es simplificada; no se introduce grid ni movimiento
+medido.
+
+### 7.4 Cierre de aventura
+
+```text
+cierre mecánico idempotente
+   ↓
+XP + tesoro + consecuencias
+   ↓
+subida entre aventuras si corresponde
+   ↓
+memoria reciente + biblia + entidades/frentes
+   ↓
+archivar script
+   ↓
+proponer siguiente aventura usando frentes relevantes
+```
+
+## 8. Contexto, streaming y prefix-cache
+
+Antes del runtime autónomo debe existir un contrato estable:
+
+```text
+SYSTEM (uno solo)
+  1. reglas/invariantes estáticas          ← prefijo estable
+  2. skills internas activas (compactas)
+  3. memoria reciente/campaña relevante    ← dinámico
+  4. capítulo/escena permitidos            ← dinámico y filtrado
+  5. contexto operativo                    ← dinámico
+HISTORIAL
+ENTRADA ACTUAL
+```
+
+El orden y formato del prefijo deben cambiar lo mínimo para favorecer
+prefix-cache. Las métricas/optimización se hacen en R9, pero el contrato se fija
+en R4.6.
+
+### Streaming tool-safe
+
+El stream interno distingue eventos tipados:
+
+- texto provisional seguro;
+- fragmento de tool call;
+- tool call completa;
+- resultado de tool;
+- narración final.
+
+Nunca se ejecutan argumentos parciales ni se muestra una afirmación mecánica
+antes del resultado determinista. El efecto "typing" se aplica a narración
+segura/final, no a resultados especulados.
+
+## 9. Tools
+
+Se preserva el contrato `Herramienta`/`ResultadoHerramienta`. La ampliación v1 se
+organiza por dominio:
+
+| Toolset | Estado | Objetivo v1 |
 |---|---|---|
-| Mecánica (estado partida) | JSON | SQLite (F11+) |
-| Narrativa (eventos clave) | Markdown append-only | SQLite + FTS |
-| Sesiones (resúmenes) | Markdown | idem |
-| PNJ | YAML por archivo | tabla SQLite |
-| Facciones | YAML | tabla |
-| Localizaciones | YAML | tabla + GIS opcional |
-| Misiones | YAML | tabla |
-| Mundo (lore) | Markdown | vector (RAG) |
-| Aventura (importada) | Markdown + meta JSON | vector + filtros |
-| Reglas (SRD/casero) | JSON/MD | vector |
-| Jugador (perfil OOC) | YAML | tabla |
-| Logs auditables | JSONL append-only | idem |
+| `dados`, `ficha`, `hp_xp`, `condiciones` | Implementado | Integrar reglas ampliadas |
+| `inventario` | Básico | Equipo, oro, comercio, tesoro |
+| `combate` | Semiautónomo | Runtime autónomo y fuentes mecánicas |
+| `exploracion` | Seis habilidades | Prueba genérica + 18 habilidades |
+| `escena` | Ocho fixtures | Estado/script autoritativo |
+| `entidad` | Básico | Facciones/relaciones/frentes |
+| `narrativa`, `resumen`, `sesion` | Implementado | Memoria dual y cierre aventura |
+| `campaña`, `aventura` | Ausente | Ciclo, biblioteca y checkpoints |
+| `personaje` | Ausente | Creación/subida |
+| `reglas`, `equipo`, `conjuros` | Ausente | Núcleo simplificado determinista |
 
-`GestorMemoria` expone `cargar(tipo, query, ctx)`, `escribir(tipo, payload, motivo)`. Toda escritura pasa por validador del tipo correspondiente.
+## 10. Skills internas
 
-## 9. Estado mecánico
+El `CargadorSkills` se conserva. Las skills se incorporan junto a la capacidad
+que gobiernan:
 
-Esquemas serializados (versionados):
+- crear personaje (R3);
+- dirigir exploración/social e improvisar (R6);
+- dirigir combate (R7);
+- mantener continuidad (R8);
+- crear aventura (R5).
 
-```
+No se construye una fase separada para "todas las skills" ni se exige que el
+jugador las invoque. El router/fallback LLM solo crece si los tests y playtests
+demuestran necesidad.
+
+## 11. Persistencia objetivo
+
+```text
 storage/
-└── campañas/<slug>/
-    ├── meta.json                # versión, fecha, semilla
-    ├── ficha_<id>.json          # personajes activos
-    ├── mundo.yaml               # localización actual + visibles
-    ├── estado_partida.json      # tiempo, oro grupal, recursos, condiciones globales
-    ├── combate_actual.json      # null si no hay
-    ├── narrativa.md             # bitácora narrativa
-    ├── eventos.jsonl            # log auditable
-    └── memorias/{pnj,faccion,localizacion,mision}/*.yaml
+└── campañas/<campaña_id>/
+    ├── meta.json
+    ├── estado_partida.json
+    ├── checkpoint.json
+    ├── personajes/<personaje_id>.json
+    ├── aventuras/
+    │   └── <aventura_id>/
+    │       ├── meta.json
+    │       ├── guion.md
+    │       ├── guion_estructurado.json   # sujeto a H1
+    │       └── versiones/
+    ├── escena_actual.json
+    ├── combates/
+    ├── entidades/
+    ├── memoria_reciente.md
+    ├── biblia_campaña.md
+    ├── bitacora.md
+    └── eventos.jsonl
 ```
 
-Cada modificación produce un `Evento`:
+Los nombres exactos pueden ajustarse en los specs de cada fase; los invariantes
+son separación campaña/aventura, versionado, atomicidad, backup y eventos
+append-only.
 
-```json
-{
-  "id": "evt_2026-06-18T20:45:00Z_001",
-  "tipo": "daño_aplicado",
-  "tool": "hp_xp.aplicar_daño",
-  "actor": "pnj:goblin_3",
-  "objetivo": "pj:thalindra",
-  "datos": {"cantidad": 7, "tipo_dano": "perforante"},
-  "estado_previo_ref": "snap_2026-06-18T20:44:58Z",
-  "motivo_llm": "ataque resuelto en combate",
-  "semilla_dados": 42
-}
-```
+## 12. Memoria y continuidad
 
-## 10. Motor de reglas
+- **Memoria reciente:** resumen/bitácora compactos; se inyecta.
+- **Biblia de campaña:** mundo, NPC, facciones, lugares y hechos duraderos; se
+  consulta bajo demanda, nunca se inyecta entera.
+- **Entidades:** estado estructurado actual.
+- **Eventos:** auditoría inmutable.
+- **Frentes:** hilos que alimentan próximas aventuras.
 
-`reglas/` contiene:
-- `srd/`: contenido SRD permitido (con `LICENSE`).
-- `casero/`: overlays YAML del usuario.
-- `motor.py`: resuelve consultas tipadas (`consultar_regla(tema, contexto)`).
-- Componentes: condiciones, combate, conjuros, descanso, viaje, tiradas habilidad, salvaciones, ventaja/desventaja, concentración, muerte, subida de nivel, equipo, monstruos.
+No se introduce memoria vectorial en v1. FTS solo se añade si la biblia demuestra
+necesitarlo.
 
-No se incluye material con copyright restringido. Cualquier contenido externo va en `compendio/` o cargado dinámicamente por el usuario.
+## 13. Endpoints y local-first
 
-## 11. RAG anti-spoiler
+El protocolo base sigue siendo OpenAI-compatible sobre `httpx`.
 
-### Ingesta
-1. Origen: PDF, Markdown, texto.
-2. Conversor (PDF → MD): pluggable (marker, pandoc, docling…).
-3. Limpieza: normaliza titulares, listas, tablas.
-4. Chunking semántico (por escena/encuentro/sección).
-5. Metadatos por chunk: `escena_id`, `localizacion_id`, `pnj_ids`, `tags`, `visibilidad_default` (`oculto`/`condicional`/`publico`), `condiciones_revelacion`.
-6. Doble índice: léxico (BM25/FTS) + vectorial (FAISS/Chroma en F7).
+**Locales prioritarios:** vLLM, llama.cpp, LM Studio y MLX. Open WebUI es gateway
+opcional. Las diferencias reales se gestionan mediante contrato común,
+capabilities/quirks y smoke tests, no mediante adaptadores separados sin
+necesidad.
 
-### Estado de descubrimiento
-`mundo.yaml` registra qué `escena_id` / `localizacion_id` / `pnj_id` son visibles para el jugador.
+**Codex/cloud:** opcional; requiere decisión H7 y nunca es gate de v1. La ruta
+completa de instalación→aventura debe funcionar íntegramente con modelos
+locales.
 
-### Filtros
-`rag.buscar_aventura(query, perspectiva)` aplica:
-1. Filtra a chunks con `visibilidad_default=publico` **o** cuyo `id` aparece en estado descubierto.
-2. Si la skill es de DM (`perspectiva=dm`), no aplica filtro.
-3. Si una respuesta contendría tokens marcados como spoiler, se reemplaza por nota `[REDACTADO POR SPOILER]` (log auditable de redacciones).
+Los objetivos `<10 s`, ideal `<5 s`, excelente `<3 s` son objetivos UX medidos,
+no requisitos universales.
 
-## 12. Integración con modelos locales
+## 14. Contenido privado, licencia y anti-spoiler
 
-`llm/cliente.py`: cliente OpenAI-compatible (`base_url` + `api_key` configurables). Soporta endpoints: vLLM, vMLX, llama.cpp server, LM Studio, Open WebUI.
+- `compendio/`: solo SRD/contenido permitido, con licencia.
+- `compendio_privado/`: settings oficiales aportados por el usuario,
+  gitignored, no redistribuidos.
+- Tests y ejemplos usan contenido propio/SRD, nunca lore oficial privado.
+- Logs no incluyen textos completos del material privado.
+- Anti-spoiler v1 protege el **script propio**: el jugador solo recibe secciones
+  descubiertas/permitidas.
+- Importación PDF/MD y RAG vectorial quedan fuera del camino crítico v1.
 
-Configuración por perfil (`config/perfiles.json`):
+## 15. Recuperación y observabilidad
 
-```json
-{
-  "rapido": {"base_url": "...", "modelo": "...", "max_tokens": 800, "temperatura": 0.7, "uso": "juego en vivo"},
-  "grande": {"base_url": "...", "modelo": "...", "max_tokens": 4096, "temperatura": 0.8, "uso": "creación de mundos y aventuras"},
-  "pequeno": {"base_url": "...", "modelo": "...", "max_tokens": 600, "temperatura": 0.2, "uso": "resúmenes, parsing, tests"}
-}
-```
+- Validación previa de tool y errores tipados.
+- Reintentos limitados, deduplicación y protección anti-loop.
+- Checkpoint coherente por turno.
+- Backup antes de migración/restauración.
+- Eventos append-only.
+- Fallback seguro ante LLM/endpoint.
+- Debug y `/tool` como emergencia, nunca como flujo requerido.
+- Métricas de latencia/prefill/cache solo cuando el backend las expone, sin
+  convertir objetivos UX en gates universales.
 
-Modos: `narrativa`, `reglas`, `resumen`, `worldbuilding`, `aventura`, `combate` → afectan `system_prompt` y `temperatura`/`top_p` recomendados.
+## 16. Vertical slices y gates de producto
 
-### Recomendación inicial de modelos (hardware del usuario: RTX 5090 + Mac Studio M2 Ultra 128 GB)
+### R4.5 — Slice temprano
 
-| Perfil | Sugerencia |
-|---|---|
-| `rapido` (juego en vivo) | Qwen 2.5 14B / Llama 3.1 8B Instruct (RTX 5090 con vLLM). Latencia baja, buenos diálogos. |
-| `grande` (creación) | Qwen 2.5 72B AWQ o Llama 3.3 70B en Mac Studio (mlx) — para campañas/aventuras profundas. |
-| `pequeno` (parsing/resumen) | Llama 3.2 3B / Qwen 2.5 7B — coste mínimo para parsing de intención y resúmenes. |
+Fixture manual de 20–30 minutos: 2–3 escenas, exploración/social, combate,
+objeto/tesoro, descanso y checkpoint/reanudación. Debe demostrar "yo solo juego,
+el DM dirige" antes de autoría generativa.
 
-(Estas son recomendaciones iniciales; revisar y validar empíricamente.)
+### R10 — Slice de release
 
-## 13. Sistema de eventos y logs
+Aventura real de ~2,5 h, generación/selección, combate autónomo, pausa/reanudación,
+cierre, progresión y siguiente aventura, usando solo modelos locales.
 
-`nucleo/eventos.py` define `Evento` (dataclass) y bus simple `pub/sub`. Subscribers v1:
-- `LoggerEventos`: append a `eventos.jsonl`.
-- `ActualizadorMemoriaNarrativa`: agrega entradas a `narrativa.md`.
+## 17. Fuera de alcance v1
 
-Todos los `eventos.jsonl` son inmutables (append-only). Se permite "marcar revertido" pero nunca borrar.
+PDF/RAG vectorial, grid, economía de acciones completa, peso granular, críticos
+avanzados, TUI pesada, web, voz, imágenes, multijugador, otros sistemas,
+subagentes de DM y Codex como requisito.
 
-## 14. Recuperación de errores
-
-- Validación previa por tool: errores devueltos como `ResultadoHerramienta(ok=False)`; el LLM puede reintentar con corrección.
-- Guard anti-loop: máximo de iteraciones LLM↔tool por turno (`config.proyecto.max_iter_turno`).
-- Snapshot del estado por turno (`storage/.../snapshots/`) → permite `restaurar_turno_anterior` si una sesión queda corrupta.
-- Logger separado para errores (`logs/errores.log`).
-
-## 15. Interfaces futuras
-
-- v1: CLI (`dm-agent`).
-- v2: TUI (Textual / Rich).
-- v3: web (FastAPI + frontend ligero, integrable con Open WebUI).
-- v4: voz (STT/TTS local), generación de imágenes (ComfyUI), mapas.
-- v5: multijugador (modo party local), pantalla de DM separada.
-
-El núcleo no asume interfaz: la CLI es un cliente más sobre `AgenteDM`.
-
-## 16. Frase guía
-
-> El LLM narra y guía. La verdad mecánica vive fuera del LLM. Las skills son instrucción descubrible. Las tools son contratos deterministas. Las memorias son tipadas y auditables. El RAG protege spoilers. Cada partida puede continuar mañana exactamente donde quedó.
+Roadmap y dependencias: [`PLAN_FASES.md`](./PLAN_FASES.md). Issues verificables:
+[`BACKLOG.md`](./BACKLOG.md).
