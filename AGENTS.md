@@ -48,6 +48,12 @@ pytest -k "registro" -v         # por patrón
 pytest --lf                     # solo los que fallaron la última vez
 ```
 
+Comando canónico de verificación de fases (reinstalación editable + `pytest` sin `PYTHONPATH`):
+
+```bash
+pip install -e .[dev] && pytest
+```
+
 Política: **ninguna fase se cierra sin `pytest` verde**. Prohibido marcar issues como hechos con tests rojos.
 
 ## 5. Cómo añadir una tool
