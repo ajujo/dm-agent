@@ -517,6 +517,7 @@ class _ToolAñadirEnemigo(_ToolCombateBase):
         if err:
             return err
         assert combate is not None
+        campaña_id = args["campaña_id"]
 
         try:
             enemigo = EnemigoCombate.model_validate(args.get("enemigo") or {})
@@ -580,6 +581,7 @@ class _ToolDañoEnemigo(_ToolCombateBase):
         if err:
             return err
         assert combate is not None and cantidad is not None
+        campaña_id = args["campaña_id"]
 
         enemigo_id = args.get("enemigo_id")
         enemigo = next((e for e in combate.enemigos if e.id == enemigo_id), None)
@@ -657,6 +659,7 @@ class _ToolTerminar(_ToolCombateBase):
         if err:
             return err
         assert combate is not None
+        campaña_id = args["campaña_id"]
 
         combate_actualizado = combate.model_copy(update={"estado": "terminado"})
         self.gestor.guardar(combate_actualizado)
@@ -739,6 +742,7 @@ class _ToolTirarIniciativa(_ToolCombateBase):
         if err:
             return err
         assert combate is not None
+        campaña_id = args["campaña_id"]
 
         personaje = args.get("personaje")
         if not isinstance(personaje, dict) or not personaje.get("id"):
@@ -772,7 +776,7 @@ class _ToolTirarIniciativa(_ToolCombateBase):
         entradas = [
             EntradaIniciativa(
                 participante_id=personaje_id,
-                nombre=personaje.get("nombre", personaje_id),
+                nombre=personaje.get("nombre", str(personaje_id)),
                 tipo="personaje",
                 iniciativa=iniciativa_pj,
                 es_personaje=True,
@@ -908,6 +912,7 @@ class _ToolAvanzarTurno(_ToolCombateBase):
         if err:
             return err
         assert combate is not None
+        campaña_id = args["campaña_id"]
 
         if not combate.orden_iniciativa:
             return ResultadoHerramienta(
@@ -1026,6 +1031,7 @@ class _ToolAtacarEnemigo(_ToolCombateBase):
         if err:
             return err
         assert combate is not None
+        campaña_id = args["campaña_id"]
 
         atacante_id = args.get("atacante_id")
         enemigo_id = args.get("enemigo_id")
@@ -1252,6 +1258,7 @@ class _ToolAtacarPersonaje(_ToolCombateBase):
         if err:
             return err
         assert combate is not None
+        campaña_id = args["campaña_id"]
 
         enemigo_id = args.get("enemigo_id")
         personaje_id = args.get("personaje_id")
@@ -1440,6 +1447,7 @@ class _ToolRegistrarAccionTurno(_ToolCombateBase):
         if err:
             return err
         assert combate is not None
+        campaña_id = args["campaña_id"]
 
         turno_participante_id = args.get("turno_participante_id")
         tipo = args.get("tipo")
@@ -1540,6 +1548,7 @@ class _ToolProponerReaccion(_ToolCombateBase):
         if err:
             return err
         assert combate is not None
+        campaña_id = args["campaña_id"]
 
         tipo = args.get("tipo")
         quien_reacciona_id = args.get("quien_reacciona_id")
@@ -1633,6 +1642,7 @@ class _ToolResolverReaccion(_ToolCombateBase):
         if err:
             return err
         assert combate is not None
+        campaña_id = args["campaña_id"]
 
         propuesta_id = args.get("propuesta_id")
         decision = args.get("decision")
