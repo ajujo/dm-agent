@@ -109,7 +109,10 @@ def test_registrar_accion_turno_no_avanza_turno(entorno, monkeypatch):
     combate_id = _iniciar(reg).datos["combate"]["id"]
     monkeypatch.setattr("dm_agent.herramientas.combate._tirar_d20", lambda mod, semilla: 15)
     reg.dispatch(
-        "combate.tirar_iniciativa", ctx=None, campaña_id=CAMP, combate_id=combate_id,
+        "combate.tirar_iniciativa",
+        ctx=None,
+        campaña_id=CAMP,
+        combate_id=combate_id,
         personaje={"id": "pj_tyr"},
     )
     indice_antes = gestor.cargar(CAMP, combate_id).indice_turno_actual
@@ -123,7 +126,10 @@ def test_registrar_accion_turno_no_falla_si_no_coincide_con_turno_actual(entorno
     combate_id = _iniciar(reg).datos["combate"]["id"]
     monkeypatch.setattr("dm_agent.herramientas.combate._tirar_d20", lambda mod, semilla: 15)
     reg.dispatch(
-        "combate.tirar_iniciativa", ctx=None, campaña_id=CAMP, combate_id=combate_id,
+        "combate.tirar_iniciativa",
+        ctx=None,
+        campaña_id=CAMP,
+        combate_id=combate_id,
         personaje={"id": "pj_tyr"},
     )
     # tiradas iguales -> empate -> gana el personaje: el turno actual es "pj_tyr".
@@ -253,11 +259,16 @@ def test_listar_reacciones_filtra_pendientes(entorno):
     reg, _, _ = entorno
     combate_id = _iniciar(reg).datos["combate"]["id"]
     id_1 = _proponer_reaccion(reg, combate_id).datos["propuesta"]["id"]
-    id_2 = _proponer_reaccion(reg, combate_id, descripcion="Segunda propuesta").datos["propuesta"]["id"]
+    id_2 = _proponer_reaccion(reg, combate_id, descripcion="Segunda propuesta").datos["propuesta"][
+        "id"
+    ]
     _resolver_reaccion(reg, combate_id, id_2, decision="rechazar")
 
     res = reg.dispatch(
-        "combate.listar_reacciones", ctx=None, campaña_id=CAMP, combate_id=combate_id,
+        "combate.listar_reacciones",
+        ctx=None,
+        campaña_id=CAMP,
+        combate_id=combate_id,
         estado="pendiente",
     )
     assert res.ok
@@ -271,7 +282,9 @@ def test_listar_reacciones_sin_filtro_devuelve_todas(entorno):
     _proponer_reaccion(reg, combate_id)
     _proponer_reaccion(reg, combate_id, descripcion="Segunda propuesta")
 
-    res = reg.dispatch("combate.listar_reacciones", ctx=None, campaña_id=CAMP, combate_id=combate_id)
+    res = reg.dispatch(
+        "combate.listar_reacciones", ctx=None, campaña_id=CAMP, combate_id=combate_id
+    )
     assert res.ok
     assert res.datos["total"] == 2
 
@@ -294,8 +307,13 @@ def test_dispatch_api_proponer_reaccion_funciona(entorno):
     combate_id = _iniciar(reg).datos["combate"]["id"]
 
     res = reg.dispatch_api(
-        "combate_proponer_reaccion", ctx=None, campaña_id=CAMP, combate_id=combate_id,
-        tipo="ataque_oportunidad", quien_reacciona_id="rata_1", objetivo_id="pj_tyr",
+        "combate_proponer_reaccion",
+        ctx=None,
+        campaña_id=CAMP,
+        combate_id=combate_id,
+        tipo="ataque_oportunidad",
+        quien_reacciona_id="rata_1",
+        objetivo_id="pj_tyr",
     )
     assert res.ok
     assert res.datos["propuesta"]["estado"] == "pendiente"
@@ -307,8 +325,12 @@ def test_dispatch_api_resolver_reaccion_funciona(entorno):
     propuesta_id = _proponer_reaccion(reg, combate_id).datos["propuesta"]["id"]
 
     res = reg.dispatch_api(
-        "combate_resolver_reaccion", ctx=None, campaña_id=CAMP, combate_id=combate_id,
-        propuesta_id=propuesta_id, decision="confirmar",
+        "combate_resolver_reaccion",
+        ctx=None,
+        campaña_id=CAMP,
+        combate_id=combate_id,
+        propuesta_id=propuesta_id,
+        decision="confirmar",
     )
     assert res.ok
     assert res.datos["propuesta"]["estado"] == "confirmada"
@@ -318,7 +340,9 @@ def test_esquemas_disponibles_contienen_tools_reaccion(entorno):
     reg, _, _ = entorno
     nombres = {e["function"]["name"] for e in reg.esquemas_disponibles(ctx=None)}
     esperados = {
-        "combate_registrar_accion_turno", "combate_proponer_reaccion",
-        "combate_resolver_reaccion", "combate_listar_reacciones",
+        "combate_registrar_accion_turno",
+        "combate_proponer_reaccion",
+        "combate_resolver_reaccion",
+        "combate_listar_reacciones",
     }
     assert esperados <= nombres

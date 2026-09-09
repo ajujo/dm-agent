@@ -20,15 +20,17 @@ from dm_agent.memoria.narrativa import GestorMemoriaNarrativa
 
 # -- Tipos de consecuencia -----------------------------------------------------
 
-TIPOS_CONSECUENCIA = frozenset({
-    "despertar_malherido",
-    "captura",
-    "rescate_improbable",
-    "retirada_enemigos",
-    "perdida_tiempo",
-    "despertar_en_otro_lugar",
-    "amenaza_pendiente",
-})
+TIPOS_CONSECUENCIA = frozenset(
+    {
+        "despertar_malherido",
+        "captura",
+        "rescate_improbable",
+        "retirada_enemigos",
+        "perdida_tiempo",
+        "despertar_en_otro_lugar",
+        "amenaza_pendiente",
+    }
+)
 
 SEVERIDADES = frozenset({"leve", "moderada", "grave"})
 
@@ -291,7 +293,9 @@ class _ToolResolverCaida:
         if severidad_raw not in SEVERIDADES:
             return ResultadoHerramienta(
                 ok=False,
-                errores=[f"severidad inválida: {severidad_raw!r}. Opciones: {', '.join(sorted(SEVERIDADES))}"],
+                errores=[
+                    f"severidad inválida: {severidad_raw!r}. Opciones: {', '.join(sorted(SEVERIDADES))}"
+                ],
             )
 
         # Validar tipo_preferido
@@ -377,8 +381,7 @@ class _ToolResolverCaida:
             f"**Consecuencia de caída** ({tipo}, {severidad})\n\n"
             f"{resumen}\n\n"
             f"**Nueva escena:** {nueva_escena}\n\n"
-            f"**Ganchos:**\n"
-            + "\n".join(f"- {g}" for g in ganchos)
+            f"**Ganchos:**\n" + "\n".join(f"- {g}" for g in ganchos)
         )
         if advertencias:
             contenido += "\n\n**Advertencias:**\n" + "\n".join(f"- {a}" for a in advertencias)

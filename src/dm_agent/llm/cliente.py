@@ -282,17 +282,13 @@ class ClienteLLM:
         )
 
         try:
-            resp = self._http_client.post(
-                self.url_chat, json=payload, headers=self._headers()
-            )
+            resp = self._http_client.post(self.url_chat, json=payload, headers=self._headers())
         except httpx.RequestError as e:
             # No incluimos headers (podrían llevar la API key) en el mensaje.
             raise ErrorConexionLLM(f"fallo de conexión con {self.url_chat}: {e}") from e
 
         if resp.status_code >= 400:
-            raise ErrorConexionLLM(
-                f"endpoint respondió HTTP {resp.status_code} en {self.url_chat}"
-            )
+            raise ErrorConexionLLM(f"endpoint respondió HTTP {resp.status_code} en {self.url_chat}")
 
         return self._parsear_respuesta(resp)
 

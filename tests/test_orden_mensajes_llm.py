@@ -73,7 +73,9 @@ def _combate_activo(tmp_path):
 def test_un_unico_mensaje_system_aunque_haya_memoria_y_contexto():
     historial = [{"role": "user", "content": "hola"}]
     messages = construir_mensajes_llm(
-        "SYSTEM-BASE", "MEMORIA-BLOQUE", "CONTEXTO OPERATIVO ACTUAL\n- campaña_id activa: x",
+        "SYSTEM-BASE",
+        "MEMORIA-BLOQUE",
+        "CONTEXTO OPERATIVO ACTUAL\n- campaña_id activa: x",
         historial,
     )
     systems = [m for m in messages if m["role"] == "system"]
@@ -109,8 +111,12 @@ def test_contexto_operativo_aparece_en_los_mensajes_enviados(tmp_path):
     cliente = _ClienteSecuencia([RespuestaLLM(content="ok")])
     sesion = Sesion.crear(tmp_path / "sesiones", id="s1")
     agente = AgenteDM(
-        cliente, _registro(), sesion, system_prompt="SYSTEM-BASE-DM",
-        campaña_id=CAMP, gestor_combate=gestor_combate,
+        cliente,
+        _registro(),
+        sesion,
+        system_prompt="SYSTEM-BASE-DM",
+        campaña_id=CAMP,
+        gestor_combate=gestor_combate,
     )
 
     agente.responder("¿Qué hago ahora?")
@@ -127,8 +133,12 @@ def test_todos_los_system_van_antes_del_primer_user(tmp_path):
     cliente = _ClienteSecuencia([RespuestaLLM(content="ok"), RespuestaLLM(content="ok2")])
     sesion = Sesion.crear(tmp_path / "sesiones", id="s2")
     agente = AgenteDM(
-        cliente, _registro(), sesion, system_prompt="SYSTEM-BASE-DM",
-        campaña_id=CAMP, gestor_combate=gestor_combate,
+        cliente,
+        _registro(),
+        sesion,
+        system_prompt="SYSTEM-BASE-DM",
+        campaña_id=CAMP,
+        gestor_combate=gestor_combate,
     )
 
     agente.responder("primer turno")
@@ -136,9 +146,7 @@ def test_todos_los_system_van_antes_del_primer_user(tmp_path):
 
     for llamada in cliente.llamadas:
         _assert_orden_valido(llamada)
-        idx_primer_no_system = next(
-            i for i, m in enumerate(llamada) if m["role"] != "system"
-        )
+        idx_primer_no_system = next(i for i, m in enumerate(llamada) if m["role"] != "system")
         assert all(m["role"] == "system" for m in llamada[:idx_primer_no_system])
         assert llamada[idx_primer_no_system]["role"] == "user"
 
@@ -151,8 +159,10 @@ def test_no_hay_system_despues_de_user_assistant_o_tool(tmp_path):
                 content=None,
                 tool_calls=[
                     ToolCall(
-                        id="c1", nombre_api="combate_resolver_reaccion",
-                        argumentos={}, argumentos_json="{}",
+                        id="c1",
+                        nombre_api="combate_resolver_reaccion",
+                        argumentos={},
+                        argumentos_json="{}",
                     )
                 ],
             ),
@@ -161,8 +171,12 @@ def test_no_hay_system_despues_de_user_assistant_o_tool(tmp_path):
     )
     sesion = Sesion.crear(tmp_path / "sesiones", id="s3")
     agente = AgenteDM(
-        cliente, _registro("combate.resolver_reaccion"), sesion, system_prompt="SYSTEM-BASE-DM",
-        campaña_id=CAMP, gestor_combate=gestor_combate,
+        cliente,
+        _registro("combate.resolver_reaccion"),
+        sesion,
+        system_prompt="SYSTEM-BASE-DM",
+        campaña_id=CAMP,
+        gestor_combate=gestor_combate,
     )
 
     agente.responder("Resuelve la reacción.")
@@ -186,8 +200,12 @@ def test_reprompt_tool_explicita_no_ejecutada_respeta_el_orden(tmp_path):
     )
     sesion = Sesion.crear(tmp_path / "sesiones", id="s4")
     agente = AgenteDM(
-        cliente, registro, sesion, system_prompt="SYSTEM-BASE-DM",
-        campaña_id=CAMP, gestor_combate=gestor_combate,
+        cliente,
+        registro,
+        sesion,
+        system_prompt="SYSTEM-BASE-DM",
+        campaña_id=CAMP,
+        gestor_combate=gestor_combate,
     )
 
     agente.responder("Usa combate_resolver_reaccion para confirmar reaccion_f8b95457.")
@@ -207,15 +225,17 @@ def test_contenido_prohibe_placeholders(tmp_path):
     cliente = _ClienteSecuencia([RespuestaLLM(content="ok")])
     sesion = Sesion.crear(tmp_path / "sesiones", id="s5")
     agente = AgenteDM(
-        cliente, _registro(), sesion, system_prompt="SYSTEM-BASE-DM",
-        campaña_id=CAMP, gestor_combate=gestor_combate,
+        cliente,
+        _registro(),
+        sesion,
+        system_prompt="SYSTEM-BASE-DM",
+        campaña_id=CAMP,
+        gestor_combate=gestor_combate,
     )
 
     agente.responder("¿Qué hago ahora?")
 
-    contenido_system = next(
-        m["content"] for m in cliente.llamadas[0] if m["role"] == "system"
-    )
+    contenido_system = next(m["content"] for m in cliente.llamadas[0] if m["role"] == "system")
     assert "campaña_actual" in contenido_system
     assert "combate_actual" in contenido_system
     assert "personaje_actual" in contenido_system

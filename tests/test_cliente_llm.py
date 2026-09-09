@@ -174,8 +174,10 @@ def test_response_normal_parsea_content(tmp_path):
             json={
                 "model": "qwen3.6-27b",
                 "choices": [
-                    {"message": {"role": "assistant", "content": "narración"},
-                     "finish_reason": "stop"}
+                    {
+                        "message": {"role": "assistant", "content": "narración"},
+                        "finish_reason": "stop",
+                    }
                 ],
                 "usage": {"total_tokens": 10},
             },
@@ -207,7 +209,7 @@ def test_response_con_tool_calls_se_parsea(tmp_path):
                                     "type": "function",
                                     "function": {
                                         "name": "dados_tirar",
-                                        "arguments": "{\"expresion\": \"1d20+3\"}",
+                                        "arguments": '{"expresion": "1d20+3"}',
                                     },
                                 }
                             ],
@@ -458,7 +460,8 @@ def test_chat_reutiliza_mismo_client(tmp_path):
         nonlocal call_count
         call_count += 1
         return httpx.Response(
-            200, json={"choices": [{"message": {"role": "assistant", "content": f"resp {call_count}"}}]}
+            200,
+            json={"choices": [{"message": {"role": "assistant", "content": f"resp {call_count}"}}]},
         )
 
     cliente = _cliente_con_handler(tmp_path, handler)

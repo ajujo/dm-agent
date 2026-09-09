@@ -145,7 +145,5 @@ class Sesion:
             elif tipo == "tool_result":
                 nombre = ev.get("nombre_api", "?")
                 res = ev.get("resultado", {})
-                lineas.append(
-                    f"Resultado {nombre}: {_recorta(str(res), max_chars_por_registro)}"
-                )
+                lineas.append(f"Resultado {nombre}: {_recorta(str(res), max_chars_por_registro)}")
         return "\n".join(lineas)

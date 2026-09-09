@@ -106,17 +106,13 @@ class TestPlantillasSinDano:
     def _verificar_sin_dano(self, habilidad: str, resultado: str) -> None:
         texto = self._texto_completo(habilidad, resultado)
         for palabra in PALABRAS_DANO_SIMPLES:
-            assert palabra not in texto, (
-                f"{habilidad}/{resultado} contiene '{palabra}': '{texto}'"
-            )
+            assert palabra not in texto, f"{habilidad}/{resultado} contiene '{palabra}': '{texto}'"
         # "daño" se permite en contexto negativo ("sin sufrir daño mecánico")
         # pero no en afirmativo ("sufre daño", "se hace daño", "daño real")
         for frase in PALABRAS_DANO_COMPLEJAS:
             if frase == "daño mecánico" and "sin sufrir daño mecánico" in texto:
                 continue  # negación explícita está bien
-            assert frase not in texto, (
-                f"{habilidad}/{resultado} contiene '{frase}': '{texto}'"
-            )
+            assert frase not in texto, f"{habilidad}/{resultado} contiene '{frase}': '{texto}'"
 
     # -- Fallo crítico por habilidad --
 
@@ -162,27 +158,44 @@ class TestPlantillasSinDano:
 
     def test_atletismo_fallo_critico_contiene_complicacion(self) -> None:
         texto = self._texto_completo("atletismo", "fallo_critico")
-        assert any(p in texto for p in ["ruido", "estruendo", "posición", "caer", "caída", "atención", "delata"])
+        assert any(
+            p in texto
+            for p in ["ruido", "estruendo", "posición", "caer", "caída", "atención", "delata"]
+        )
 
     def test_sigilo_fallo_critico_contiene_complicacion(self) -> None:
         texto = self._texto_completo("sigilo", "fallo_critico")
-        assert any(p in texto for p in ["ruido", "crujido", "posición", "delata", "atención", "eco"])
+        assert any(
+            p in texto for p in ["ruido", "crujido", "posición", "delata", "atención", "eco"]
+        )
 
     def test_acrobacias_fallo_critico_contiene_complicacion(self) -> None:
         texto = self._texto_completo("acrobacias", "fallo_critico")
-        assert any(p in texto for p in ["retroceder", "ruido", "atención", "posición", "avance", "oportunidad"])
+        assert any(
+            p in texto
+            for p in ["retroceder", "ruido", "atención", "posición", "avance", "oportunidad"]
+        )
 
     def test_percepcion_fallo_critico_contiene_complicacion(self) -> None:
         texto = self._texto_completo("percepcion", "fallo_critico")
-        assert any(p in texto for p in ["distrae", "equivocada", "irrelevante", "rastro", "señal", "dirección"])
+        assert any(
+            p in texto
+            for p in ["distrae", "equivocada", "irrelevante", "rastro", "señal", "dirección"]
+        )
 
     def test_investigacion_fallo_critico_contiene_complicacion(self) -> None:
         texto = self._texto_completo("investigacion", "fallo_critico")
-        assert any(p in texto for p in ["errónea", "equivocada", "mal camino", "conclusión", "tiempo", "irrelevante"])
+        assert any(
+            p in texto
+            for p in ["errónea", "equivocada", "mal camino", "conclusión", "tiempo", "irrelevante"]
+        )
 
     def test_supervivencia_fallo_critico_contiene_complicacion(self) -> None:
         texto = self._texto_completo("supervivencia", "fallo_critico")
-        assert any(p in texto for p in ["equivocada", "mal camino", "rastro", "dirección", "pista", "objetivo"])
+        assert any(
+            p in texto
+            for p in ["equivocada", "mal camino", "rastro", "dirección", "pista", "objetivo"]
+        )
 
 
 # -- Tests de prompt sin daño automático -------------------------------------
@@ -193,7 +206,13 @@ class TestPromptSinDano:
 
     @pytest.fixture(autouse=True)
     def _cargar_prompt(self) -> None:
-        prompt_path = Path(__file__).resolve().parent.parent / "src" / "dm_agent" / "prompts" / "system_dm_minimo.md"
+        prompt_path = (
+            Path(__file__).resolve().parent.parent
+            / "src"
+            / "dm_agent"
+            / "prompts"
+            / "system_dm_minimo.md"
+        )
         self.prompt_text = prompt_path.read_text(encoding="utf-8")
 
     def test_contiene_seccion_fallos_sin_dano(self) -> None:
@@ -292,6 +311,7 @@ class TestSeleccionContextualF592b:
     @pytest.fixture(autouse=True)
     def _importar_seleccion(self) -> None:
         from dm_agent.nucleo import seleccion_tools
+
         self.st = seleccion_tools
 
     def test_me_acerco_en_silencio_al_tunel(self) -> None:

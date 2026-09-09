@@ -71,13 +71,17 @@ class GestorCombateNarrativo:
         for ruta in sorted(dir_combates.glob("*.json")):
             if ruta.name == _FICHERO_ACTIVO:
                 continue
-            combates.append(CombateNarrativo.model_validate(json.loads(ruta.read_text(encoding="utf-8"))))
+            combates.append(
+                CombateNarrativo.model_validate(json.loads(ruta.read_text(encoding="utf-8")))
+            )
         return combates
 
     # -- Combate activo (referencia, F5.1: uno por campaña) -------------------
 
     def marcar_activo(self, combate: CombateNarrativo) -> None:
-        _escribir_json_atomico(self._ruta_activo(combate.campaña_id), json.dumps({"combate_id": combate.id}, indent=2))
+        _escribir_json_atomico(
+            self._ruta_activo(combate.campaña_id), json.dumps({"combate_id": combate.id}, indent=2)
+        )
 
     def limpiar_activo(self, campaña_id: str) -> None:
         self._ruta_activo(campaña_id).unlink(missing_ok=True)

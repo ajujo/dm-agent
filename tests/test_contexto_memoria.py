@@ -23,9 +23,16 @@ def test_vacio_si_no_hay_entradas(tmp_path):
 
 def test_incluye_resumen_reciente(tmp_path):
     mem = _memoria(tmp_path)
-    mem.registrar_entrada(_entrada(tipo="resumen", contenido="Tyr está en la taberna.",
-                                   titulo="Resumen", tags=["resumen"], importancia=5,
-                                   origen="resumen"))
+    mem.registrar_entrada(
+        _entrada(
+            tipo="resumen",
+            contenido="Tyr está en la taberna.",
+            titulo="Resumen",
+            tags=["resumen"],
+            importancia=5,
+            origen="resumen",
+        )
+    )
     bloque = ConstructorContextoMemoria(mem).construir_bloque_memoria(CAMP)
     assert "# Memoria narrativa de campaña" in bloque
     assert "## Resumen reciente" in bloque
@@ -53,8 +60,15 @@ def test_respeta_limite_de_entradas(tmp_path):
 
 def test_prioriza_ultimo_resumen_aunque_no_este_entre_recientes(tmp_path):
     mem = _memoria(tmp_path)
-    mem.registrar_entrada(_entrada(tipo="resumen", contenido="RESUMEN VIEJO PERO PRESENTE",
-                                   tags=["resumen"], importancia=5, origen="resumen"))
+    mem.registrar_entrada(
+        _entrada(
+            tipo="resumen",
+            contenido="RESUMEN VIEJO PERO PRESENTE",
+            tags=["resumen"],
+            importancia=5,
+            origen="resumen",
+        )
+    )
     for i in range(10):
         mem.registrar_entrada(_entrada(contenido=f"nota {i}"))
     bloque = ConstructorContextoMemoria(mem, limite_entradas=3).construir_bloque_memoria(CAMP)
@@ -63,8 +77,15 @@ def test_prioriza_ultimo_resumen_aunque_no_este_entre_recientes(tmp_path):
 
 def test_incluir_resumenes_false(tmp_path):
     mem = _memoria(tmp_path)
-    mem.registrar_entrada(_entrada(tipo="resumen", contenido="no debería salir",
-                                   tags=["resumen"], importancia=5, origen="resumen"))
+    mem.registrar_entrada(
+        _entrada(
+            tipo="resumen",
+            contenido="no debería salir",
+            tags=["resumen"],
+            importancia=5,
+            origen="resumen",
+        )
+    )
     mem.registrar_entrada(_entrada(contenido="esto sí"))
     bloque = ConstructorContextoMemoria(mem, incluir_resumenes=False).construir_bloque_memoria(CAMP)
     assert "no debería salir" not in bloque

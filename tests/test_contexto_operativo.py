@@ -59,11 +59,17 @@ def test_incluye_turno_actual_si_hay_iniciativa(tmp_path):
     combate = _combate(
         orden_iniciativa=[
             EntradaIniciativa(
-                participante_id="tyr", nombre="Tyr", tipo="personaje", iniciativa=15,
+                participante_id="tyr",
+                nombre="Tyr",
+                tipo="personaje",
+                iniciativa=15,
                 es_personaje=True,
             ),
             EntradaIniciativa(
-                participante_id="rata_1", nombre="Rata", tipo="enemigo", iniciativa=8,
+                participante_id="rata_1",
+                nombre="Rata",
+                tipo="enemigo",
+                iniciativa=8,
             ),
         ],
         indice_turno_actual=1,
@@ -100,11 +106,17 @@ def test_indice_turno_fuera_de_rango_no_lanza_index_error(tmp_path):
     combate = _combate(
         orden_iniciativa=[
             EntradaIniciativa(
-                participante_id="tyr", nombre="Tyr", tipo="personaje", iniciativa=15,
+                participante_id="tyr",
+                nombre="Tyr",
+                tipo="personaje",
+                iniciativa=15,
                 es_personaje=True,
             ),
             EntradaIniciativa(
-                participante_id="rata_1", nombre="Rata", tipo="enemigo", iniciativa=8,
+                participante_id="rata_1",
+                nombre="Rata",
+                tipo="enemigo",
+                iniciativa=8,
             ),
         ],
         indice_turno_actual=5,  # fuera de rango (solo 2 entradas)

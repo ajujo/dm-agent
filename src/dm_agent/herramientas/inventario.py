@@ -161,7 +161,9 @@ class _ToolInventarioAñadir(_ToolInventarioBase):
         except ValidationError as e:
             return ResultadoHerramienta(
                 ok=False,
-                errores=[f"{'.'.join(str(x) for x in err['loc'])}: {err['msg']}" for err in e.errors()],
+                errores=[
+                    f"{'.'.join(str(x) for x in err['loc'])}: {err['msg']}" for err in e.errors()
+                ],
             )
 
         ficha, err = self._cargar(args.get("campaña_id"), args.get("personaje_id"))
@@ -186,7 +188,9 @@ class _ToolInventarioAñadir(_ToolInventarioBase):
 
         actualizada = self._guardar_con_inventario(campaña_id, ficha, inventario)
         self._registrar(
-            campaña_id, "objeto_añadido", self.nombre,
+            campaña_id,
+            "objeto_añadido",
+            self.nombre,
             {
                 "personaje_id": ficha.id,
                 "objeto_id": nuevo.id,
@@ -256,7 +260,9 @@ class _ToolInventarioQuitar(_ToolInventarioBase):
 
         actualizada = self._guardar_con_inventario(campaña_id, ficha, inventario)
         self._registrar(
-            campaña_id, "objeto_quitado", self.nombre,
+            campaña_id,
+            "objeto_quitado",
+            self.nombre,
             {
                 "personaje_id": ficha.id,
                 "objeto_id": objeto_id,
@@ -273,7 +279,9 @@ class _ToolInventarioQuitar(_ToolInventarioBase):
 class _ToolInventarioEquipar(_ToolInventarioBase):
     _equipar = True
     nombre = "inventario.equipar"
-    descripcion = "Marca un objeto como equipado. Guarda y registra evento. Sin slots ni exclusividad."
+    descripcion = (
+        "Marca un objeto como equipado. Guarda y registra evento. Sin slots ni exclusividad."
+    )
     modifica = ["ficha", "eventos"]
     _tipo_evento = "objeto_equipado"
     schema: dict[str, Any] = {
@@ -307,7 +315,9 @@ class _ToolInventarioEquipar(_ToolInventarioBase):
 
         actualizada = self._guardar_con_inventario(campaña_id, ficha, inventario)
         self._registrar(
-            campaña_id, self._tipo_evento, self.nombre,
+            campaña_id,
+            self._tipo_evento,
+            self.nombre,
             {
                 "personaje_id": ficha.id,
                 "objeto_id": objeto_id,
@@ -406,9 +416,7 @@ class _ToolUsarConsumibleCuracion(_ToolInventarioBase):
                     ok=False, errores=["'cantidad_curacion' debe ser un entero"]
                 )
             if cantidad_curacion <= 0:
-                return ResultadoHerramienta(
-                    ok=False, errores=["'cantidad_curacion' debe ser > 0"]
-                )
+                return ResultadoHerramienta(ok=False, errores=["'cantidad_curacion' debe ser > 0"])
 
         ficha, err = self._cargar(campaña_id, personaje_id)
         if err:
@@ -432,9 +440,7 @@ class _ToolUsarConsumibleCuracion(_ToolInventarioBase):
         if obj_idx is None:
             return ResultadoHerramienta(
                 ok=False,
-                errores=[
-                    f"No se encontró una poción de curación en el inventario de {ficha.id}."
-                ],
+                errores=[f"No se encontró una poción de curación en el inventario de {ficha.id}."],
             )
 
         obj = inventario[obj_idx]

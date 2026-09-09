@@ -21,10 +21,16 @@ def entorno(tmp_path):
 def test_registrar_persiste_entrada(entorno):
     reg, gestor = entorno
     res = reg.dispatch(
-        "narrativa.registrar", ctx=None,
-        campaña_id=CAMP, sesion_id="sesion_001", tipo="decision",
-        titulo="Acepta el pacto", contenido="Tyr acepta llevar el medallón.",
-        tags=["bruja", "pacto"], importancia=4, origen="agente",
+        "narrativa.registrar",
+        ctx=None,
+        campaña_id=CAMP,
+        sesion_id="sesion_001",
+        tipo="decision",
+        titulo="Acepta el pacto",
+        contenido="Tyr acepta llevar el medallón.",
+        tags=["bruja", "pacto"],
+        importancia=4,
+        origen="agente",
     )
     assert res.ok
     assert res.datos["entrada"]["tipo"] == "decision"
@@ -35,7 +41,9 @@ def test_registrar_persiste_entrada(entorno):
 
 def test_registrar_rechaza_contenido_vacio(entorno):
     reg, _ = entorno
-    res = reg.dispatch("narrativa.registrar", ctx=None, campaña_id=CAMP, tipo="nota", contenido="  ")
+    res = reg.dispatch(
+        "narrativa.registrar", ctx=None, campaña_id=CAMP, tipo="nota", contenido="  "
+    )
     assert res.ok is False
     assert res.errores
 
@@ -43,8 +51,12 @@ def test_registrar_rechaza_contenido_vacio(entorno):
 def test_registrar_rechaza_importancia_invalida(entorno):
     reg, _ = entorno
     res = reg.dispatch(
-        "narrativa.registrar", ctx=None, campaña_id=CAMP, tipo="nota",
-        contenido="algo", importancia=9,
+        "narrativa.registrar",
+        ctx=None,
+        campaña_id=CAMP,
+        tipo="nota",
+        contenido="algo",
+        importancia=9,
     )
     assert res.ok is False
 
@@ -52,8 +64,9 @@ def test_registrar_rechaza_importancia_invalida(entorno):
 def test_reciente_devuelve_ultimas(entorno):
     reg, _ = entorno
     for i in range(3):
-        reg.dispatch("narrativa.registrar", ctx=None, campaña_id=CAMP, tipo="nota",
-                     contenido=f"nota {i}")
+        reg.dispatch(
+            "narrativa.registrar", ctx=None, campaña_id=CAMP, tipo="nota", contenido=f"nota {i}"
+        )
     res = reg.dispatch("narrativa.reciente", ctx=None, campaña_id=CAMP, limite=2)
     assert res.ok
     assert len(res.datos["entradas"]) == 2
@@ -84,7 +97,10 @@ def test_reciente_campaña_vacia(entorno):
 def test_dispatch_api_narrativa_registrar(entorno):
     reg, gestor = entorno
     res = reg.dispatch_api(
-        "narrativa_registrar", ctx=None, campaña_id=CAMP, tipo="pista",
+        "narrativa_registrar",
+        ctx=None,
+        campaña_id=CAMP,
+        tipo="pista",
         contenido="Hay marcas de garras en la puerta.",
     )
     assert res.ok

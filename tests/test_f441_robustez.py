@@ -58,24 +58,28 @@ def _crear_config(tmp_path: Path) -> Path:
     config_dir = tmp_path / "config"
     config_dir.mkdir()
     (config_dir / "perfiles.json").write_text(
-        json.dumps({
-            "rapido": {
-                "base_url": "http://localhost:11434/v1",
-                "modelo": "qwen2.5:14b",
-                "temperatura": 0.7,
+        json.dumps(
+            {
+                "rapido": {
+                    "base_url": "http://localhost:11434/v1",
+                    "modelo": "qwen2.5:14b",
+                    "temperatura": 0.7,
+                }
             }
-        }),
+        ),
         encoding="utf-8",
     )
     (config_dir / "modelos.json").write_text(json.dumps({}), encoding="utf-8")
     (config_dir / "proyecto.json").write_text(
-        json.dumps({
-            "perfil_por_defecto": "rapido",
-            "campaña_activa": CAMP,
-            "max_iter_turno": 2,
-            "memoria": {"inyectar_narrativa": False},
-            "rutas": {"storage": str(tmp_path / "storage")},
-        }),
+        json.dumps(
+            {
+                "perfil_por_defecto": "rapido",
+                "campaña_activa": CAMP,
+                "max_iter_turno": 2,
+                "memoria": {"inyectar_narrativa": False},
+                "rutas": {"storage": str(tmp_path / "storage")},
+            }
+        ),
         encoding="utf-8",
     )
     return config_dir
@@ -93,8 +97,12 @@ def _guardar_ficha(storage: Path, personaje_id: str = "pj:tyr") -> Ficha:
         raza="Humano",
         trasfondo="Soldado",
         atributos=Atributos(
-            fuerza=16, destreza=12, constitucion=14,
-            inteligencia=10, sabiduria=12, carisma=8,
+            fuerza=16,
+            destreza=12,
+            constitucion=14,
+            inteligencia=10,
+            sabiduria=12,
+            carisma=8,
         ),
         hp_max=12,
         hp_actual=0,
@@ -118,8 +126,12 @@ def _guardar_combate_terminado(storage: Path, personaje_id: str = "pj:tyr") -> C
         ronda=3,
         enemigos=[
             EnemigoCombate(
-                id="enemigo:rata_1", nombre="Rata gigante 1",
-                hp_max=11, hp_actual=0, ca=12, estado="derrotado",
+                id="enemigo:rata_1",
+                nombre="Rata gigante 1",
+                hp_max=11,
+                hp_actual=0,
+                ca=12,
+                estado="derrotado",
             ),
         ],
     )
@@ -139,8 +151,12 @@ def _guardar_combate_activo(storage: Path, personaje_id: str = "pj:tyr") -> Comb
         ronda=2,
         enemigos=[
             EnemigoCombate(
-                id="enemigo:goblin_1", nombre="Goblin 1",
-                hp_max=7, hp_actual=3, ca=12, estado="activo",
+                id="enemigo:goblin_1",
+                nombre="Goblin 1",
+                hp_max=7,
+                hp_actual=3,
+                ca=12,
+                estado="activo",
             ),
         ],
     )
@@ -150,8 +166,11 @@ def _guardar_combate_activo(storage: Path, personaje_id: str = "pj:tyr") -> Comb
 
 
 def _crear_si_mock(
-    tmp_path: Path, config_dir: Path, storage: Path,
-    sesion: Sesion, cliente_class=FakeClienteOk,
+    tmp_path: Path,
+    config_dir: Path,
+    storage: Path,
+    sesion: Sesion,
+    cliente_class=FakeClienteOk,
 ):
     """Crea una SesionInteractiva con cliente mock para tests."""
     from dm_agent.estado.combate import GestorCombateNarrativo

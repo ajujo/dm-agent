@@ -23,13 +23,25 @@ PJ = "pj_tyr"
 
 def _ficha_inicial():
     return {
-        "id": PJ, "nombre": "Tyr", "clase": "Guerrero", "nivel": 1,
-        "raza": "Humano", "trasfondo": "Soldado",
+        "id": PJ,
+        "nombre": "Tyr",
+        "clase": "Guerrero",
+        "nivel": 1,
+        "raza": "Humano",
+        "trasfondo": "Soldado",
         "atributos": {
-            "fuerza": 15, "destreza": 12, "constitucion": 14,
-            "inteligencia": 10, "sabiduria": 11, "carisma": 9,
+            "fuerza": 15,
+            "destreza": 12,
+            "constitucion": 14,
+            "inteligencia": 10,
+            "sabiduria": 11,
+            "carisma": 9,
         },
-        "hp_max": 12, "hp_actual": 12, "ca": 15, "bonificador_competencia": 2, "xp": 0,
+        "hp_max": 12,
+        "hp_actual": 12,
+        "ca": 15,
+        "bonificador_competencia": 2,
+        "xp": 0,
         "inventario": [],
     }
 
@@ -52,7 +64,10 @@ def test_combate_narrativo_extremo_a_extremo(tmp_path, monkeypatch):
 
     # 2. Iniciar combate (escena: Tyr baja al sótano, una rata gigante emerge).
     res = reg.dispatch(
-        "combate.iniciar", ctx=None, campaña_id=CAMP, personaje_id=PJ,
+        "combate.iniciar",
+        ctx=None,
+        campaña_id=CAMP,
+        personaje_id=PJ,
         descripcion_escena="Tyr baja al sótano y una rata gigante emerge entre barriles rotos.",
     )
     assert res.ok
@@ -60,9 +75,16 @@ def test_combate_narrativo_extremo_a_extremo(tmp_path, monkeypatch):
 
     # 3. Añadir enemigo.
     res = reg.dispatch(
-        "combate.añadir_enemigo", ctx=None, campaña_id=CAMP, combate_id=combate_id,
+        "combate.añadir_enemigo",
+        ctx=None,
+        campaña_id=CAMP,
+        combate_id=combate_id,
         enemigo={
-            "id": "rata_1", "nombre": "Rata gigante", "hp_max": 7, "hp_actual": 7, "ca": 12,
+            "id": "rata_1",
+            "nombre": "Rata gigante",
+            "hp_max": 7,
+            "hp_actual": 7,
+            "ca": 12,
             "distancia": "cuerpo_a_cuerpo",
         },
     )
@@ -71,7 +93,10 @@ def test_combate_narrativo_extremo_a_extremo(tmp_path, monkeypatch):
     # 4. Tirar iniciativa (tiradas mockeadas: Tyr 15+2=17, rata 15+0=15 -> Tyr primero).
     monkeypatch.setattr("dm_agent.herramientas.combate._tirar_d20", lambda mod, semilla: 15 + mod)
     res = reg.dispatch(
-        "combate.tirar_iniciativa", ctx=None, campaña_id=CAMP, combate_id=combate_id,
+        "combate.tirar_iniciativa",
+        ctx=None,
+        campaña_id=CAMP,
+        combate_id=combate_id,
         personaje={"id": PJ, "mod_destreza": 2},
     )
     assert res.ok
@@ -88,9 +113,17 @@ def test_combate_narrativo_extremo_a_extremo(tmp_path, monkeypatch):
     )
     monkeypatch.setattr("dm_agent.herramientas.combate._tirar_dano", lambda expr, semilla: 4)
     res = reg.dispatch(
-        "combate.atacar_enemigo", ctx=None, campaña_id=CAMP, combate_id=combate_id,
-        atacante_id=PJ, enemigo_id="rata_1", modificador_ataque=5, dano="1d8+3",
-        tipo_dano="cortante", motivo="Tyr ataca con su espada larga", modo_tirada="ventaja",
+        "combate.atacar_enemigo",
+        ctx=None,
+        campaña_id=CAMP,
+        combate_id=combate_id,
+        atacante_id=PJ,
+        enemigo_id="rata_1",
+        modificador_ataque=5,
+        dano="1d8+3",
+        tipo_dano="cortante",
+        motivo="Tyr ataca con su espada larga",
+        modo_tirada="ventaja",
     )
     assert res.ok
     assert res.datos["impacta"] is True
@@ -98,16 +131,26 @@ def test_combate_narrativo_extremo_a_extremo(tmp_path, monkeypatch):
 
     # 7. Registrar acción de turno.
     res = reg.dispatch(
-        "combate.registrar_accion_turno", ctx=None, campaña_id=CAMP, combate_id=combate_id,
-        turno_participante_id=PJ, tipo="accion",
-        descripcion="Tyr ataca a la rata con su espada larga.", consumida=True,
+        "combate.registrar_accion_turno",
+        ctx=None,
+        campaña_id=CAMP,
+        combate_id=combate_id,
+        turno_participante_id=PJ,
+        tipo="accion",
+        descripcion="Tyr ataca a la rata con su espada larga.",
+        consumida=True,
     )
     assert res.ok
 
     # 8. Proponer reacción (ataque de oportunidad) cuando Tyr se retira sin cubrirse.
     res = reg.dispatch(
-        "combate.proponer_reaccion", ctx=None, campaña_id=CAMP, combate_id=combate_id,
-        tipo="ataque_oportunidad", quien_reacciona_id="rata_1", objetivo_id=PJ,
+        "combate.proponer_reaccion",
+        ctx=None,
+        campaña_id=CAMP,
+        combate_id=combate_id,
+        tipo="ataque_oportunidad",
+        quien_reacciona_id="rata_1",
+        objetivo_id=PJ,
         descripcion="La rata podría morder a Tyr si se retira de cuerpo_a_cuerpo sin cubrirse.",
         motivo="Tyr abandona cuerpo_a_cuerpo sin cubrirse.",
     )
@@ -117,8 +160,12 @@ def test_combate_narrativo_extremo_a_extremo(tmp_path, monkeypatch):
 
     # 9. Resolver la reacción: confirmar.
     res = reg.dispatch(
-        "combate.resolver_reaccion", ctx=None, campaña_id=CAMP, combate_id=combate_id,
-        propuesta_id=propuesta_id, decision="confirmar",
+        "combate.resolver_reaccion",
+        ctx=None,
+        campaña_id=CAMP,
+        combate_id=combate_id,
+        propuesta_id=propuesta_id,
+        decision="confirmar",
         motivo="Sergio acepta que la rata tenga ataque de oportunidad.",
     )
     assert res.ok
@@ -134,9 +181,16 @@ def test_combate_narrativo_extremo_a_extremo(tmp_path, monkeypatch):
     )
     monkeypatch.setattr("dm_agent.herramientas.combate._tirar_dano", lambda expr, semilla: 3)
     res = reg.dispatch(
-        "combate.atacar_personaje", ctx=None, campaña_id=CAMP, combate_id=combate_id,
-        enemigo_id="rata_1", personaje_id=PJ, modificador_ataque=4, dano="1d6+2",
-        tipo_dano="perforante", motivo="La rata aprovecha el ataque de oportunidad confirmado.",
+        "combate.atacar_personaje",
+        ctx=None,
+        campaña_id=CAMP,
+        combate_id=combate_id,
+        enemigo_id="rata_1",
+        personaje_id=PJ,
+        modificador_ataque=4,
+        dano="1d6+2",
+        tipo_dano="perforante",
+        motivo="La rata aprovecha el ataque de oportunidad confirmado.",
     )
     assert res.ok
     assert res.datos["impacta"] is True
@@ -147,7 +201,10 @@ def test_combate_narrativo_extremo_a_extremo(tmp_path, monkeypatch):
     combate_antes = gestor_combate.cargar(CAMP, combate_id)
     assert combate_antes.indice_turno_actual == 0
     res = reg.dispatch(
-        "combate.avanzar_turno", ctx=None, campaña_id=CAMP, combate_id=combate_id,
+        "combate.avanzar_turno",
+        ctx=None,
+        campaña_id=CAMP,
+        combate_id=combate_id,
         motivo="Tyr termina su turno.",
     )
     assert res.ok
@@ -156,7 +213,10 @@ def test_combate_narrativo_extremo_a_extremo(tmp_path, monkeypatch):
 
     # 12. Terminar combate.
     res = reg.dispatch(
-        "combate.terminar", ctx=None, campaña_id=CAMP, combate_id=combate_id,
+        "combate.terminar",
+        ctx=None,
+        campaña_id=CAMP,
+        combate_id=combate_id,
         resultado="Tyr derrota a la rata y encuentra una trampilla bajo los barriles.",
         motivo="enemigo derrotado",
     )

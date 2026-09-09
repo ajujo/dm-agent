@@ -104,7 +104,10 @@ def test_añadir_enemigo(entorno):
     res1 = _iniciar(reg, enemigos=[])
     combate_id = res1.datos["combate"]["id"]
     res = reg.dispatch(
-        "combate.añadir_enemigo", ctx=None, campaña_id=CAMP, combate_id=combate_id,
+        "combate.añadir_enemigo",
+        ctx=None,
+        campaña_id=CAMP,
+        combate_id=combate_id,
         enemigo={**_ENEMIGO_RATA, "id": "rata_2"},
     )
     assert res.ok
@@ -117,7 +120,10 @@ def test_añadir_enemigo_rechaza_id_duplicado(entorno):
     res1 = _iniciar(reg)
     combate_id = res1.datos["combate"]["id"]
     res = reg.dispatch(
-        "combate.añadir_enemigo", ctx=None, campaña_id=CAMP, combate_id=combate_id,
+        "combate.añadir_enemigo",
+        ctx=None,
+        campaña_id=CAMP,
+        combate_id=combate_id,
         enemigo=_ENEMIGO_RATA,
     )
     assert res.ok is False
@@ -129,8 +135,13 @@ def test_daño_enemigo_reduce_hp(entorno):
     res1 = _iniciar(reg)
     combate_id = res1.datos["combate"]["id"]
     res = reg.dispatch(
-        "combate.daño_enemigo", ctx=None, campaña_id=CAMP, combate_id=combate_id,
-        enemigo_id="rata_1", cantidad=4, motivo="Tyr golpea con su espada",
+        "combate.daño_enemigo",
+        ctx=None,
+        campaña_id=CAMP,
+        combate_id=combate_id,
+        enemigo_id="rata_1",
+        cantidad=4,
+        motivo="Tyr golpea con su espada",
     )
     assert res.ok
     assert res.datos["hp_antes"] == 7
@@ -143,8 +154,12 @@ def test_daño_enemigo_no_baja_de_cero(entorno):
     res1 = _iniciar(reg)
     combate_id = res1.datos["combate"]["id"]
     res = reg.dispatch(
-        "combate.daño_enemigo", ctx=None, campaña_id=CAMP, combate_id=combate_id,
-        enemigo_id="rata_1", cantidad=999,
+        "combate.daño_enemigo",
+        ctx=None,
+        campaña_id=CAMP,
+        combate_id=combate_id,
+        enemigo_id="rata_1",
+        cantidad=999,
     )
     assert res.ok
     assert res.datos["hp_despues"] == 0
@@ -155,8 +170,12 @@ def test_daño_enemigo_actualiza_estado_a_derrotado(entorno):
     res1 = _iniciar(reg)
     combate_id = res1.datos["combate"]["id"]
     res = reg.dispatch(
-        "combate.daño_enemigo", ctx=None, campaña_id=CAMP, combate_id=combate_id,
-        enemigo_id="rata_1", cantidad=7,
+        "combate.daño_enemigo",
+        ctx=None,
+        campaña_id=CAMP,
+        combate_id=combate_id,
+        enemigo_id="rata_1",
+        cantidad=7,
     )
     assert res.ok
     assert res.datos["estado"] == "derrotado"
@@ -168,8 +187,12 @@ def test_daño_enemigo_rechaza_cantidad_invalida(entorno, cantidad):
     res1 = _iniciar(reg)
     combate_id = res1.datos["combate"]["id"]
     res = reg.dispatch(
-        "combate.daño_enemigo", ctx=None, campaña_id=CAMP, combate_id=combate_id,
-        enemigo_id="rata_1", cantidad=cantidad,
+        "combate.daño_enemigo",
+        ctx=None,
+        campaña_id=CAMP,
+        combate_id=combate_id,
+        enemigo_id="rata_1",
+        cantidad=cantidad,
     )
     assert res.ok is False
 
@@ -179,8 +202,12 @@ def test_terminar_marca_terminado_y_limpia_activo(entorno):
     res1 = _iniciar(reg)
     combate_id = res1.datos["combate"]["id"]
     res = reg.dispatch(
-        "combate.terminar", ctx=None, campaña_id=CAMP, combate_id=combate_id,
-        resultado="Tyr derrota a las ratas.", motivo="enemigos derrotados",
+        "combate.terminar",
+        ctx=None,
+        campaña_id=CAMP,
+        combate_id=combate_id,
+        resultado="Tyr derrota a las ratas.",
+        motivo="enemigos derrotados",
     )
     assert res.ok
     assert res.datos["combate"]["estado"] == "terminado"
@@ -193,12 +220,19 @@ def test_cada_mutacion_registra_evento(entorno):
     res1 = _iniciar(reg)
     combate_id = res1.datos["combate"]["id"]
     reg.dispatch(
-        "combate.añadir_enemigo", ctx=None, campaña_id=CAMP, combate_id=combate_id,
+        "combate.añadir_enemigo",
+        ctx=None,
+        campaña_id=CAMP,
+        combate_id=combate_id,
         enemigo={**_ENEMIGO_RATA, "id": "rata_2"},
     )
     reg.dispatch(
-        "combate.daño_enemigo", ctx=None, campaña_id=CAMP, combate_id=combate_id,
-        enemigo_id="rata_1", cantidad=2,
+        "combate.daño_enemigo",
+        ctx=None,
+        campaña_id=CAMP,
+        combate_id=combate_id,
+        enemigo_id="rata_1",
+        cantidad=2,
     )
     reg.dispatch("combate.terminar", ctx=None, campaña_id=CAMP, combate_id=combate_id)
     tipos = [e.tipo for e in eventos.listar(CAMP)]
@@ -210,8 +244,12 @@ def test_dispatch_api_dano_enemigo(entorno):
     res1 = _iniciar(reg)
     combate_id = res1.datos["combate"]["id"]
     res = reg.dispatch_api(
-        "combate_dano_enemigo", ctx=None, campaña_id=CAMP, combate_id=combate_id,
-        enemigo_id="rata_1", cantidad=1,
+        "combate_dano_enemigo",
+        ctx=None,
+        campaña_id=CAMP,
+        combate_id=combate_id,
+        enemigo_id="rata_1",
+        cantidad=1,
     )
     assert res.ok
     assert res.datos["hp_despues"] == 6
@@ -221,12 +259,20 @@ def test_esquemas_disponibles_contienen_tools_combate(entorno):
     reg, _, _ = entorno
     nombres = {e["function"]["name"] for e in reg.esquemas_disponibles(ctx=None)}
     esperados = {
-        "combate_iniciar", "combate_estado", "combate_anadir_enemigo",
-        "combate_dano_enemigo", "combate_terminar",
-        "combate_tirar_iniciativa", "combate_turno_actual", "combate_avanzar_turno",
-        "combate_atacar_enemigo", "combate_atacar_personaje",
-        "combate_registrar_accion_turno", "combate_proponer_reaccion",
-        "combate_resolver_reaccion", "combate_listar_reacciones",
+        "combate_iniciar",
+        "combate_estado",
+        "combate_anadir_enemigo",
+        "combate_dano_enemigo",
+        "combate_terminar",
+        "combate_tirar_iniciativa",
+        "combate_turno_actual",
+        "combate_avanzar_turno",
+        "combate_atacar_enemigo",
+        "combate_atacar_personaje",
+        "combate_registrar_accion_turno",
+        "combate_proponer_reaccion",
+        "combate_resolver_reaccion",
+        "combate_listar_reacciones",
     }
     assert esperados <= nombres
 
@@ -235,11 +281,12 @@ def test_dispatch_api_tirar_iniciativa(entorno, monkeypatch):
     reg, _, _ = entorno
     res1 = _iniciar(reg)
     combate_id = res1.datos["combate"]["id"]
-    monkeypatch.setattr(
-        "dm_agent.herramientas.combate._tirar_d20", lambda mod, semilla: 10 + mod
-    )
+    monkeypatch.setattr("dm_agent.herramientas.combate._tirar_d20", lambda mod, semilla: 10 + mod)
     res = reg.dispatch_api(
-        "combate_tirar_iniciativa", ctx=None, campaña_id=CAMP, combate_id=combate_id,
+        "combate_tirar_iniciativa",
+        ctx=None,
+        campaña_id=CAMP,
+        combate_id=combate_id,
         personaje={"id": "pj_tyr", "mod_destreza": 2},
     )
     assert res.ok
@@ -255,8 +302,14 @@ def test_dispatch_api_atacar_enemigo(entorno, monkeypatch):
     )
     monkeypatch.setattr("dm_agent.herramientas.combate._tirar_dano", lambda expr, semilla: 4)
     res = reg.dispatch_api(
-        "combate_atacar_enemigo", ctx=None, campaña_id=CAMP, combate_id=combate_id,
-        atacante_id="pj_tyr", enemigo_id="rata_1", modificador_ataque=5, dano="1d8+3",
+        "combate_atacar_enemigo",
+        ctx=None,
+        campaña_id=CAMP,
+        combate_id=combate_id,
+        atacante_id="pj_tyr",
+        enemigo_id="rata_1",
+        modificador_ataque=5,
+        dano="1d8+3",
     )
     assert res.ok
     assert res.datos["impacta"] is True
@@ -271,8 +324,12 @@ def _ficha_dict(personaje_id="pj_tyr", hp_actual=20, hp_max=20, ca=14):
         "nivel": 2,
         "raza": "Humano",
         "atributos": {
-            "fuerza": 16, "destreza": 12, "constitucion": 14,
-            "inteligencia": 10, "sabiduria": 11, "carisma": 8,
+            "fuerza": 16,
+            "destreza": 12,
+            "constitucion": 14,
+            "inteligencia": 10,
+            "sabiduria": 11,
+            "carisma": 8,
         },
         "hp_max": hp_max,
         "hp_actual": hp_actual,
@@ -293,8 +350,14 @@ def test_dispatch_api_atacar_personaje(entorno, monkeypatch):
     )
     monkeypatch.setattr("dm_agent.herramientas.combate._tirar_dano", lambda expr, semilla: 4)
     res = reg.dispatch_api(
-        "combate_atacar_personaje", ctx=None, campaña_id=CAMP, combate_id=combate_id,
-        enemigo_id="rata_1", personaje_id="pj_tyr", modificador_ataque=4, dano="1d6+2",
+        "combate_atacar_personaje",
+        ctx=None,
+        campaña_id=CAMP,
+        combate_id=combate_id,
+        enemigo_id="rata_1",
+        personaje_id="pj_tyr",
+        modificador_ataque=4,
+        dano="1d6+2",
     )
     assert res.ok
     assert res.datos["impacta"] is True

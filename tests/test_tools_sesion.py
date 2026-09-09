@@ -39,7 +39,10 @@ def _entorno(tmp_path):
 def test_cerrar_texto_dispatch(tmp_path):
     reg, memoria, _ = _entorno(tmp_path)
     res = reg.dispatch(
-        "sesion.cerrar_texto", ctx=None, campaña_id=CAMP, sesion_id="manual_001",
+        "sesion.cerrar_texto",
+        ctx=None,
+        campaña_id=CAMP,
+        sesion_id="manual_001",
         texto="Lo que ocurrió en la sesión.",
     )
     assert res.ok
@@ -51,7 +54,11 @@ def test_cerrar_texto_dispatch(tmp_path):
 def test_cerrar_texto_dispatch_api(tmp_path):
     reg, memoria, _ = _entorno(tmp_path)
     res = reg.dispatch_api(
-        "sesion_cerrar_texto", ctx=None, campaña_id=CAMP, sesion_id="m1", texto="algo",
+        "sesion_cerrar_texto",
+        ctx=None,
+        campaña_id=CAMP,
+        sesion_id="m1",
+        texto="algo",
     )
     assert res.ok
     assert len(memoria.listar_entradas(CAMP)) == 2

@@ -204,7 +204,12 @@ def _semilla_participante(semilla_base: int | None, indice: int) -> int | None:
 
 def _orden_iniciativa_orden(entrada: EntradaIniciativa) -> tuple[int, int, str, str]:
     """Clave de orden: iniciativa descendente; empate -> personaje gana; luego nombre/id estable."""
-    return (-entrada.iniciativa, 0 if entrada.es_personaje else 1, entrada.nombre, entrada.participante_id)
+    return (
+        -entrada.iniciativa,
+        0 if entrada.es_personaje else 1,
+        entrada.nombre,
+        entrada.participante_id,
+    )
 
 
 @dataclass(slots=True)
@@ -366,7 +371,9 @@ class _ToolCombateBase:
     requiere: list[str] = []
     modifica: list[str] = []
 
-    def __init__(self, gestor: GestorCombateNarrativo, registro_eventos: RegistroEventosEstado) -> None:
+    def __init__(
+        self, gestor: GestorCombateNarrativo, registro_eventos: RegistroEventosEstado
+    ) -> None:
         self.gestor = gestor
         self.eventos = registro_eventos
 
@@ -593,7 +600,9 @@ class _ToolDañoEnemigo(_ToolCombateBase):
         hp_antes = enemigo.hp_actual
         hp_despues = max(0, hp_antes - cantidad)
         nuevo_estado = _estado_tras_daño(hp_despues, enemigo.hp_max)
-        enemigo_actualizado = enemigo.model_copy(update={"hp_actual": hp_despues, "estado": nuevo_estado})
+        enemigo_actualizado = enemigo.model_copy(
+            update={"hp_actual": hp_despues, "estado": nuevo_estado}
+        )
         nuevos_enemigos = [
             enemigo_actualizado if e.id == enemigo_id else e for e in combate.enemigos
         ]
@@ -765,7 +774,9 @@ class _ToolTirarIniciativa(_ToolCombateBase):
         overrides: dict[str, Any] = {}
         for o in overrides_raw:
             if not isinstance(o, dict) or not o.get("id"):
-                return ResultadoHerramienta(ok=False, errores=["cada entrada de 'enemigos' requiere 'id'"])
+                return ResultadoHerramienta(
+                    ok=False, errores=["cada entrada de 'enemigos' requiere 'id'"]
+                )
             overrides[o["id"]] = o
 
         semilla = args.get("semilla")
@@ -1021,7 +1032,14 @@ class _ToolAtacarEnemigo(_ToolCombateBase):
                 "description": "Semilla opcional para tiradas reproducibles (tests/depuración).",
             },
         },
-        "required": ["campaña_id", "combate_id", "atacante_id", "enemigo_id", "modificador_ataque", "dano"],
+        "required": [
+            "campaña_id",
+            "combate_id",
+            "atacante_id",
+            "enemigo_id",
+            "modificador_ataque",
+            "dano",
+        ],
         "additionalProperties": False,
     }
 
@@ -1052,7 +1070,9 @@ class _ToolAtacarEnemigo(_ToolCombateBase):
             avisos.append("no se ha tirado iniciativa")
         elif combate.orden_iniciativa:
             # Hay iniciativa: verificamos si es el turno del atacante.
-            entrada_actual = combate.orden_iniciativa[combate.indice_turno_actual % len(combate.orden_iniciativa)]
+            entrada_actual = combate.orden_iniciativa[
+                combate.indice_turno_actual % len(combate.orden_iniciativa)
+            ]
             if entrada_actual.participante_id != atacante_id:
                 avisos.append(
                     f"el atacante '{atacante_id}' no coincide con el turno actual '{entrada_actual.participante_id}'"
@@ -1158,9 +1178,7 @@ class _ToolAtacarEnemigo(_ToolCombateBase):
         todos_derrotados = _todos_los_enemigos_derrotados(combate_actualizado)
         # F6.5.2c: si tras el ataque todos los enemigos están derrotados,
         # se añade el aviso (puede que ya estuviera antes del ataque).
-        if todos_derrotados and not any(
-            "todos los enemigos están derrotados" in a for a in avisos
-        ):
+        if todos_derrotados and not any("todos los enemigos están derrotados" in a for a in avisos):
             avisos.append("todos los enemigos están derrotados; debería terminar el combate")
         return ResultadoHerramienta(
             ok=True,
@@ -1238,7 +1256,12 @@ class _ToolAtacarPersonaje(_ToolCombateBase):
             },
         },
         "required": [
-            "campaña_id", "combate_id", "enemigo_id", "personaje_id", "modificador_ataque", "dano",
+            "campaña_id",
+            "combate_id",
+            "enemigo_id",
+            "personaje_id",
+            "modificador_ataque",
+            "dano",
         ],
         "additionalProperties": False,
     }
@@ -1263,7 +1286,9 @@ class _ToolAtacarPersonaje(_ToolCombateBase):
         enemigo_id = args.get("enemigo_id")
         personaje_id = args.get("personaje_id")
         if not enemigo_id or not personaje_id:
-            return ResultadoHerramienta(ok=False, errores=["faltan 'enemigo_id' y/o 'personaje_id'"])
+            return ResultadoHerramienta(
+                ok=False, errores=["faltan 'enemigo_id' y/o 'personaje_id'"]
+            )
 
         enemigo = next((e for e in combate.enemigos if e.id == enemigo_id), None)
         if enemigo is None:
@@ -1351,7 +1376,9 @@ class _ToolAtacarPersonaje(_ToolCombateBase):
         hp_despues = hp_antes
         if resultado.impacta:
             hp_despues = max(0, hp_antes - resultado.dano)
-            ficha_actualizada = Ficha.model_validate({**ficha.model_dump(), "hp_actual": hp_despues})
+            ficha_actualizada = Ficha.model_validate(
+                {**ficha.model_dump(), "hp_actual": hp_despues}
+            )
             self.gestor_estado.guardar_ficha(campaña_id, ficha_actualizada)
 
         self.eventos.registrar(
@@ -1406,7 +1433,9 @@ class _ToolAtacarPersonaje(_ToolCombateBase):
                 "tipo_dano": tipo_dano,
                 "hp_antes": hp_antes,
                 "hp_despues": hp_despues,
-                "estado_vital": estado_vital(hp_despues, ficha.hp_max, 0, 0, getattr(ficha, "estabilizado", False)),
+                "estado_vital": estado_vital(
+                    hp_despues, ficha.hp_max, 0, 0, getattr(ficha, "estabilizado", False)
+                ),
                 "motivo_modificador": motivo_modificador,
                 # F6.5.3a: avisos no bloqueantes (simétrico a _ToolAtacarEnemigo).
                 "avisos": avisos,
@@ -1666,7 +1695,8 @@ class _ToolResolverReaccion(_ToolCombateBase):
             update={"estado": estado_nuevo, "confirmada": confirmada_nueva}
         )
         nuevas_propuestas = [
-            propuesta_actualizada if p.id == propuesta_id else p for p in combate.propuestas_reaccion
+            propuesta_actualizada if p.id == propuesta_id else p
+            for p in combate.propuestas_reaccion
         ]
         combate_actualizado = combate.model_copy(update={"propuestas_reaccion": nuevas_propuestas})
         self.gestor.guardar(combate_actualizado)

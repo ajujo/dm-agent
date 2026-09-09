@@ -72,13 +72,15 @@ def _crear_config(tmp_path: Path) -> Path:
     config_dir = tmp_path / "config"
     config_dir.mkdir()
     (config_dir / "perfiles.json").write_text(
-        json.dumps({
-            "rapido": {
-                "base_url": "http://localhost:11434/v1",
-                "modelo": "qwen2.5:14b",
-                "temperatura": 0.7,
+        json.dumps(
+            {
+                "rapido": {
+                    "base_url": "http://localhost:11434/v1",
+                    "modelo": "qwen2.5:14b",
+                    "temperatura": 0.7,
+                }
             }
-        }),
+        ),
         encoding="utf-8",
     )
     (config_dir / "modelos.json").write_text(
@@ -86,15 +88,17 @@ def _crear_config(tmp_path: Path) -> Path:
         encoding="utf-8",
     )
     (config_dir / "proyecto.json").write_text(
-        json.dumps({
-            "perfil_por_defecto": "rapido",
-            "campaña_activa": CAMP,
-            "max_iter_turno": 2,
-            "memoria": {
-                "inyectar_narrativa": False,
-            },
-            "rutas": {"storage": str(tmp_path / "storage")},
-        }),
+        json.dumps(
+            {
+                "perfil_por_defecto": "rapido",
+                "campaña_activa": CAMP,
+                "max_iter_turno": 2,
+                "memoria": {
+                    "inyectar_narrativa": False,
+                },
+                "rutas": {"storage": str(tmp_path / "storage")},
+            }
+        ),
         encoding="utf-8",
     )
     return config_dir
@@ -113,8 +117,12 @@ def _guardar_ficha(storage: Path, personaje_id: str = "pj:tyr") -> Ficha:
         raza="Humano",
         trasfondo="Soldado",
         atributos=Atributos(
-            fuerza=16, destreza=12, constitucion=14,
-            inteligencia=10, sabiduria=12, carisma=8,
+            fuerza=16,
+            destreza=12,
+            constitucion=14,
+            inteligencia=10,
+            sabiduria=12,
+            carisma=8,
         ),
         hp_max=12,
         hp_actual=6,
@@ -139,12 +147,20 @@ def _guardar_combate(storage: Path, personaje_id: str = "pj:tyr") -> CombateNarr
         ronda=2,
         enemigos=[
             EnemigoCombate(
-                id="enemigo:rata_1", nombre="Rata gigante 1",
-                hp_max=11, hp_actual=4, ca=12, estado="activo",
+                id="enemigo:rata_1",
+                nombre="Rata gigante 1",
+                hp_max=11,
+                hp_actual=4,
+                ca=12,
+                estado="activo",
             ),
             EnemigoCombate(
-                id="enemigo:rata_2", nombre="Rata gigante 2",
-                hp_max=11, hp_actual=0, ca=12, estado="derrotado",
+                id="enemigo:rata_2",
+                nombre="Rata gigante 2",
+                hp_max=11,
+                hp_actual=0,
+                ca=12,
+                estado="derrotado",
             ),
         ],
     )
@@ -249,9 +265,7 @@ def entorno_completo(tmp_path: Path):
     dir_sesiones = tmp_path / "sesiones"
     sesion = Sesion.crear(dir_sesiones, id="sesion-test-001")
     sesion.registrar_usuario("Exploro el sótano húmedo.")
-    sesion.registrar_asistente(
-        "El sótano está oscuro y húmedo. Dos ratas gigantes te observan."
-    )
+    sesion.registrar_asistente("El sótano está oscuro y húmedo. Dos ratas gigantes te observan.")
     sesion.registrar_tool_call("dados_tirar", {"dados": "1d20"})
     sesion.registrar_tool_result("dados_tirar", {"resultado": [15]}, ok=True)
 
@@ -376,8 +390,7 @@ def test_cierre_sin_ficha_no_rompe(tmp_path: Path):
     sesion.registrar_usuario("Exploro el bosque.")
     sesion.registrar_asistente("El bosque es denso y silencioso.")
 
-    entorno = {"tmp_path": tmp_path, "config_dir": config_dir,
-               "storage": storage, "sesion": sesion}
+    entorno = {"tmp_path": tmp_path, "config_dir": config_dir, "storage": storage, "sesion": sesion}
     si, _ = _crear_si_mock(entorno)
     resultado = si.cerrar_sesion()
     assert "[cierre de sesión]" in resultado
@@ -398,6 +411,7 @@ def test_cierre_con_condiciones(entorno_completo):
 
 
 # --- F5.7a.2: estado_vital en /cerrar fallback -----------------------------
+
 
 def test_cierre_muestra_estado_vital_caido_a_0_hp(entorno_completo):
     """F5.7a.2: /cerrar muestra 'Estado vital: caido' cuando HP=0."""
@@ -466,6 +480,7 @@ def test_cierre_no_muestra_estado_vital_con_hp_positivo(entorno_completo):
 
 
 # --- F5.7a.3: estado estable persistente ------------------------------------
+
 
 def test_cierre_muestra_estado_vital_estable_despues_estabilizar(entorno_completo):
     """F5.7a.3: /cerrar muestra 'Estado vital: estable' cuando HP=0 y estabilizado=True."""

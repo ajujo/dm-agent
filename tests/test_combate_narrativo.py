@@ -71,8 +71,16 @@ def test_entrada_iniciativa_valida():
 
 def test_combate_acepta_orden_de_iniciativa():
     entradas = [
-        EntradaIniciativa(participante_id="pj_tyr", nombre="Tyr", tipo="personaje", iniciativa=15, es_personaje=True),
-        EntradaIniciativa(participante_id="rata_1", nombre="Rata gigante", tipo="enemigo", iniciativa=8),
+        EntradaIniciativa(
+            participante_id="pj_tyr",
+            nombre="Tyr",
+            tipo="personaje",
+            iniciativa=15,
+            es_personaje=True,
+        ),
+        EntradaIniciativa(
+            participante_id="rata_1", nombre="Rata gigante", tipo="enemigo", iniciativa=8
+        ),
     ]
     combate = _combate(orden_iniciativa=entradas, indice_turno_actual=0, ronda=1)
     assert len(combate.orden_iniciativa) == 2
@@ -105,8 +113,12 @@ def test_crear_accion_turno_valida():
 
 def test_crear_propuesta_reaccion_valida():
     propuesta = PropuestaReaccion(
-        id="reaccion_1", combate_id="combate_001", ronda=1, tipo="ataque_oportunidad",
-        quien_reacciona_id="rata_1", objetivo_id="pj_tyr",
+        id="reaccion_1",
+        combate_id="combate_001",
+        ronda=1,
+        tipo="ataque_oportunidad",
+        quien_reacciona_id="rata_1",
+        objetivo_id="pj_tyr",
     )
     assert propuesta.estado == "pendiente"
     assert propuesta.confirmada is False
@@ -116,8 +128,12 @@ def test_crear_propuesta_reaccion_valida():
 def test_combate_acepta_acciones_turno_y_propuestas_reaccion():
     accion = AccionTurno(id="accion_1", turno_participante_id="pj_tyr", tipo="accion")
     propuesta = PropuestaReaccion(
-        id="reaccion_1", combate_id="combate_001", ronda=1, tipo="ataque_oportunidad",
-        quien_reacciona_id="rata_1", objetivo_id="pj_tyr",
+        id="reaccion_1",
+        combate_id="combate_001",
+        ronda=1,
+        tipo="ataque_oportunidad",
+        quien_reacciona_id="rata_1",
+        objetivo_id="pj_tyr",
     )
     combate = _combate(acciones_turno=[accion], propuestas_reaccion=[propuesta])
     assert len(combate.acciones_turno) == 1

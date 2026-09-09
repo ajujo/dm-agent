@@ -78,7 +78,13 @@ class TestPromptTransicion:
 
     @pytest.fixture(autouse=True)
     def _cargar_prompt(self) -> None:
-        prompt_path = Path(__file__).resolve().parent.parent / "src" / "dm_agent" / "prompts" / "system_dm_minimo.md"
+        prompt_path = (
+            Path(__file__).resolve().parent.parent
+            / "src"
+            / "dm_agent"
+            / "prompts"
+            / "system_dm_minimo.md"
+        )
         self.prompt_text = prompt_path.read_text(encoding="utf-8")
 
     def test_contiene_seccion_disciplina_transicion(self) -> None:
@@ -107,7 +113,10 @@ class TestPromptTransicion:
 
     def test_contiene_regla_exito_no_decision(self) -> None:
         """El prompt contiene la regla de que éxito no implica decisión adicional."""
-        assert "No conviertas un éxito de tirada en una decisión adicional del jugador" in self.prompt_text
+        assert (
+            "No conviertas un éxito de tirada en una decisión adicional del jugador"
+            in self.prompt_text
+        )
 
     def test_contiene_ofrecer_opciones(self) -> None:
         """El prompt indica ofrecer opciones de continuación."""
@@ -123,7 +132,14 @@ class TestPlantillasPorHabilidad:
 
     def test_estructura_por_habilidad(self) -> None:
         """La estructura es {habilidad: {resultado: [plantillas]}}."""
-        for h in ("atletismo", "sigilo", "acrobacias", "percepcion", "investigacion", "supervivencia"):
+        for h in (
+            "atletismo",
+            "sigilo",
+            "acrobacias",
+            "percepcion",
+            "investigacion",
+            "supervivencia",
+        ):
             assert h in PLANTILLAS_TIRADA_HABILIDAD
             for r in ("exito_critico", "exito", "fallo", "fallo_critico"):
                 assert r in PLANTILLAS_TIRADA_HABILIDAD[h]
@@ -134,43 +150,89 @@ class TestPlantillasPorHabilidad:
         resumen_bajo = p["resumen"].lower()
         assert "trabajo duro" not in resumen_bajo
         # Debe contener palabras relacionadas con sigilo
-        assert any(palabra in resumen_bajo for palabra in ["silencio", "respiración", "peso", "piedra", "avanza", "suelo"])
+        assert any(
+            palabra in resumen_bajo
+            for palabra in ["silencio", "respiración", "peso", "piedra", "avanza", "suelo"]
+        )
 
     def test_sigilo_contiene_palabras_de_sigilo(self) -> None:
         """Sigilo contiene palabras relacionadas con silencio y movimiento sigiloso."""
         p = _seleccionar_plantilla_tirada("sigilo", "exito")
         texto = p["resumen"].lower() + " ".join(p.get("detalles", [])).lower()
-        assert any(palabra in texto for palabra in ["silencio", "respiración", "peso", "piedra", "suelo", "cruje"])
+        assert any(
+            palabra in texto
+            for palabra in ["silencio", "respiración", "peso", "piedra", "suelo", "cruje"]
+        )
 
     def test_atletismo_contiene_esfuerzo_fisico(self) -> None:
         """Atletismo devuelve texto relacionado con esfuerzo físico."""
         p = _seleccionar_plantilla_tirada("atletismo", "exito")
         texto = p["resumen"].lower() + " ".join(p.get("detalles", [])).lower()
-        assert any(palabra in texto for palabra in ["empuja", "fuerza", "músculo", "espalda", "pierna", "hombro", "resistencia"])
+        assert any(
+            palabra in texto
+            for palabra in [
+                "empuja",
+                "fuerza",
+                "músculo",
+                "espalda",
+                "pierna",
+                "hombro",
+                "resistencia",
+            ]
+        )
 
     def test_percepcion_contiene_sentidos(self) -> None:
         """Percepción devuelve texto relacionado con sentidos/escucha/observación."""
         p = _seleccionar_plantilla_tirada("percepcion", "exito")
         texto = p["resumen"].lower() + " ".join(p.get("detalles", [])).lower()
-        assert any(palabra in texto for palabra in ["escucha", "observa", "sentido", "detecta", "ruido", "señal", "inmóvil"])
+        assert any(
+            palabra in texto
+            for palabra in ["escucha", "observa", "sentido", "detecta", "ruido", "señal", "inmóvil"]
+        )
 
     def test_investigacion_contiene_examinar(self) -> None:
         """Investigación devuelve texto relacionado con examinar/deducir."""
         p = _seleccionar_plantilla_tirada("investigacion", "exito")
         texto = p["resumen"].lower() + " ".join(p.get("detalles", [])).lower()
-        assert any(palabra in texto for palabra in ["examina", "deducir", "detalle", "patrón", "marca", "superficie", "inspección"])
+        assert any(
+            palabra in texto
+            for palabra in [
+                "examina",
+                "deducir",
+                "detalle",
+                "patrón",
+                "marca",
+                "superficie",
+                "inspección",
+            ]
+        )
 
     def test_supervivencia_contiene_rastros(self) -> None:
         """Supervivencia devuelve texto relacionado con rastros/terreno/señales."""
         p = _seleccionar_plantilla_tirada("supervivencia", "exito")
         texto = p["resumen"].lower() + " ".join(p.get("detalles", [])).lower()
-        assert any(palabra in texto for palabra in ["rastro", "terreno", "señal", "humedad", "olor", "huella", "viento", "vegetación"])
+        assert any(
+            palabra in texto
+            for palabra in [
+                "rastro",
+                "terreno",
+                "señal",
+                "humedad",
+                "olor",
+                "huella",
+                "viento",
+                "vegetación",
+            ]
+        )
 
     def test_acrobacias_contiene_equilibrio(self) -> None:
         """Acrobacias devuelve texto relacionado con equilibrio/coordinación."""
         p = _seleccionar_plantilla_tirada("acrobacias", "exito")
         texto = p["resumen"].lower() + " ".join(p.get("detalles", [])).lower()
-        assert any(palabra in texto for palabra in ["equilibrio", "coordinación", "apoyo", "peso", "brazo", "movimiento"])
+        assert any(
+            palabra in texto
+            for palabra in ["equilibrio", "coordinación", "apoyo", "peso", "brazo", "movimiento"]
+        )
 
     def test_cada_habilidad_tiene_textos_unicos(self) -> None:
         """Las plantillas de cada habilidad son distintas entre sí."""
@@ -220,31 +282,71 @@ class TestToolPlantillasEspecificas:
         r = self._ejecutar(tool, habilidad="atletismo", accion="forzar la puerta")
         assert r.ok is True
         texto = r.datos["resumen"].lower()
-        assert any(palabra in texto for palabra in ["empuja", "fuerza", "músculo", "espalda", "pierna", "hombro", "resistencia"])
+        assert any(
+            palabra in texto
+            for palabra in [
+                "empuja",
+                "fuerza",
+                "músculo",
+                "espalda",
+                "pierna",
+                "hombro",
+                "resistencia",
+            ]
+        )
 
     def test_percepcion_resumen_especifico(self, tool: Any) -> None:
         r = self._ejecutar(tool, habilidad="percepcion", accion="buscar trampas")
         assert r.ok is True
         texto = r.datos["resumen"].lower()
-        assert any(palabra in texto for palabra in ["escucha", "observa", "sentido", "detecta", "ruido", "señal", "inmóvil"])
+        assert any(
+            palabra in texto
+            for palabra in ["escucha", "observa", "sentido", "detecta", "ruido", "señal", "inmóvil"]
+        )
 
     def test_investigacion_resumen_especifico(self, tool: Any) -> None:
         r = self._ejecutar(tool, habilidad="investigacion", accion="investigar la pared")
         assert r.ok is True
         texto = r.datos["resumen"].lower()
-        assert any(palabra in texto for palabra in ["examina", "deducir", "detalle", "patrón", "marca", "superficie", "inspección"])
+        assert any(
+            palabra in texto
+            for palabra in [
+                "examina",
+                "deducir",
+                "detalle",
+                "patrón",
+                "marca",
+                "superficie",
+                "inspección",
+            ]
+        )
 
     def test_supervivencia_resumen_especifico(self, tool: Any) -> None:
         r = self._ejecutar(tool, habilidad="supervivencia", accion="rastrear huellas")
         assert r.ok is True
         texto = r.datos["resumen"].lower()
-        assert any(palabra in texto for palabra in ["rastro", "terreno", "señal", "humedad", "olor", "huella", "viento", "vegetación"])
+        assert any(
+            palabra in texto
+            for palabra in [
+                "rastro",
+                "terreno",
+                "señal",
+                "humedad",
+                "olor",
+                "huella",
+                "viento",
+                "vegetación",
+            ]
+        )
 
     def test_acrobacias_resumen_especifico(self, tool: Any) -> None:
         r = self._ejecutar(tool, habilidad="acrobacias", accion="escalar la pared")
         assert r.ok is True
         texto = r.datos["resumen"].lower()
-        assert any(palabra in texto for palabra in ["equilibrio", "coordinación", "apoyo", "peso", "brazo", "movimiento"])
+        assert any(
+            palabra in texto
+            for palabra in ["equilibrio", "coordinación", "apoyo", "peso", "brazo", "movimiento"]
+        )
 
 
 # -- Tests de selección contextual (F5.9.2a) ---------------------------------
@@ -256,6 +358,7 @@ class TestSeleccionContextualF592a:
     @pytest.fixture(autouse=True)
     def _importar_seleccion(self) -> None:
         from dm_agent.nucleo import seleccion_tools
+
         self.st = seleccion_tools
 
     def test_busco_una_salida_del_sotano(self) -> None:

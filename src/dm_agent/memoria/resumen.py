@@ -37,9 +37,7 @@ class ResumenVacio(ErrorResumen):
 
 
 class ResumidorNarrativo:
-    def __init__(
-        self, cliente_llm: ClienteLLM, gestor_memoria: GestorMemoriaNarrativa
-    ) -> None:
+    def __init__(self, cliente_llm: ClienteLLM, gestor_memoria: GestorMemoriaNarrativa) -> None:
         self.cliente = cliente_llm
         self.memoria = gestor_memoria
         self.system_prompt = cargar_prompt(RESUMEN_NARRATIVO)

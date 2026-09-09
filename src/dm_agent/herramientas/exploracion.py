@@ -27,15 +27,17 @@ from dm_agent.memoria.narrativa import GestorMemoriaNarrativa
 
 # -- Acciones soportadas -------------------------------------------------------
 
-ACCIONES = frozenset({
-    "escuchar",
-    "buscar_rastros",
-    "inspeccionar_zona",
-    "buscar_salida",
-    "investigar_objeto",
-    "moverse",
-    "explorar_direccion",
-})
+ACCIONES = frozenset(
+    {
+        "escuchar",
+        "buscar_rastros",
+        "inspeccionar_zona",
+        "buscar_salida",
+        "investigar_objeto",
+        "moverse",
+        "explorar_direccion",
+    }
+)
 
 ENFOQUES = frozenset({"cauto", "rapido", "detallado", "sigiloso"})
 
@@ -486,9 +488,7 @@ PLANTILLAS: dict[str, list[dict[str, Any]]] = {
 }
 
 
-def _seleccionar_plantilla(
-    accion: str, personaje_id: str, enfoque: str
-) -> dict[str, Any]:
+def _seleccionar_plantilla(accion: str, personaje_id: str, enfoque: str) -> dict[str, Any]:
     """Selecciona una plantilla determinísticamente según acción, personaje y enfoque."""
     plantillas = PLANTILLAS.get(accion, PLANTILLAS_INSPECCIONAR_ZONA)
     semilla = f"{personaje_id}:{accion}:{enfoque}"
@@ -876,9 +876,7 @@ class _ToolResolverExploracion:
             "accion": {
                 "type": "string",
                 "enum": list(ACCIONES),
-                "description": (
-                    f"Acción de exploración. Opciones: {', '.join(sorted(ACCIONES))}."
-                ),
+                "description": (f"Acción de exploración. Opciones: {', '.join(sorted(ACCIONES))}."),
             },
             "descripcion": {
                 "type": "string",
@@ -935,8 +933,7 @@ class _ToolResolverExploracion:
             return ResultadoHerramienta(
                 ok=False,
                 errores=[
-                    f"acción no reconocida: {accion!r}. "
-                    f"Opciones: {', '.join(sorted(ACCIONES))}"
+                    f"acción no reconocida: {accion!r}. Opciones: {', '.join(sorted(ACCIONES))}"
                 ],
             )
 
@@ -1007,8 +1004,7 @@ class _ToolResolverExploracion:
             f"**Exploración** ({accion}, {enfoque})\n\n"
             f"{descripcion}\n\n"
             f"{resumen}\n\n"
-            f"**Información nueva:**\n"
-            + "\n".join(f"- {i}" for i in nueva_informacion)
+            f"**Información nueva:**\n" + "\n".join(f"- {i}" for i in nueva_informacion)
         )
         if ganchos:
             contenido += "\n\n**Ganchos:**\n" + "\n".join(f"- {g}" for g in ganchos)

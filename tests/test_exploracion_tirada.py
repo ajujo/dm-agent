@@ -85,7 +85,14 @@ def tool(gestor_memoria_mock: MagicMock, gestor_estado_mock: MagicMock):
 class TestConstantes:
     def test_seis_habilidades(self) -> None:
         assert len(HABILIDADES) == 6
-        for h in ("percepcion", "investigacion", "supervivencia", "sigilo", "atletismo", "acrobacias"):
+        for h in (
+            "percepcion",
+            "investigacion",
+            "supervivencia",
+            "sigilo",
+            "atletismo",
+            "acrobacias",
+        ):
             assert h in HABILIDADES
 
     def test_mapeo_completo(self) -> None:
@@ -335,7 +342,9 @@ class TestToolEjecucion:
         assert r.datos["dc"] == 25
 
     def test_dc_por_defecto_normal(self, tool: Any) -> None:
-        r = tool.ejecutar(None, campaña_id="c", personaje_id="p", habilidad="sigilo", accion="a", semilla=42)
+        r = tool.ejecutar(
+            None, campaña_id="c", personaje_id="p", habilidad="sigilo", accion="a", semilla=42
+        )
         assert r.datos["dc"] == 15
 
     def test_con_ventaja(self, tool: Any) -> None:
@@ -402,9 +411,7 @@ class TestToolEjecucion:
         entrada = gestor_memoria_mock.registrar_entrada.call_args[0][0]
         assert "sigilo" in entrada.contenido.lower()
 
-    def test_tipo_entrada_tirada_habilidad(
-        self, tool: Any, gestor_memoria_mock: MagicMock
-    ) -> None:
+    def test_tipo_entrada_tirada_habilidad(self, tool: Any, gestor_memoria_mock: MagicMock) -> None:
         self._ejecutar(tool)
         entrada = gestor_memoria_mock.registrar_entrada.call_args[0][0]
         assert entrada.tipo == "tirada_habilidad"
@@ -425,15 +432,28 @@ class TestToolEjecucion:
         r = self._ejecutar(tool)
         d = r.datos
         for campo in (
-            "habilidad", "atributo", "valor_atributo", "mod_atributo",
-            "competente", "mod_competencia", "modificador_total",
-            "dificultad", "dc", "dado_base", "total",
-            "ventaja", "desventaja", "resultado", "accion", "personaje_id",
+            "habilidad",
+            "atributo",
+            "valor_atributo",
+            "mod_atributo",
+            "competente",
+            "mod_competencia",
+            "modificador_total",
+            "dificultad",
+            "dc",
+            "dado_base",
+            "total",
+            "ventaja",
+            "desventaja",
+            "resultado",
+            "accion",
+            "personaje_id",
         ):
             assert campo in d, f"falta campo {campo!r}"
 
     def test_error_estado_propaga(self, tool: Any, gestor_estado_mock: MagicMock) -> None:
         from dm_agent.estado.gestor import ErrorEstado
+
         gestor_estado_mock.cargar_ficha.side_effect = ErrorEstado("ficha no encontrada")
         r = self._ejecutar(tool, personaje_id="pj:inexistente")
         assert r.ok is False
@@ -443,8 +463,12 @@ class TestToolEjecucion:
 class TestToolCompetencia:
     def test_no_competente_sin_bonus(self, tool: Any) -> None:
         r = tool.ejecutar(
-            None, campaña_id="c", personaje_id="pj:thalindra",
-            habilidad="sigilo", accion="a", semilla=42,
+            None,
+            campaña_id="c",
+            personaje_id="pj:thalindra",
+            habilidad="sigilo",
+            accion="a",
+            semilla=42,
         )
         assert r.datos["competente"] is False
         assert r.datos["mod_competencia"] == 0
@@ -452,14 +476,19 @@ class TestToolCompetencia:
     def test_competente_con_bonus(self, tool: Any, gestor_estado_mock: MagicMock) -> None:
         ficha_mock = MagicMock(spec=Ficha)
         ficha_mock.nombre = "Thalindra"
-        ficha_mock.atributos = Atributos(fuerza=10, destreza=16, constitucion=14,
-                                         inteligencia=12, sabiduria=14, carisma=13)
+        ficha_mock.atributos = Atributos(
+            fuerza=10, destreza=16, constitucion=14, inteligencia=12, sabiduria=14, carisma=13
+        )
         ficha_mock.bonificador_competencia = 2
         ficha_mock.competencias = ["sigilo", "atletismo"]
         gestor_estado_mock.cargar_ficha.return_value = ficha_mock
         r = tool.ejecutar(
-            None, campaña_id="c", personaje_id="pj:thalindra",
-            habilidad="sigilo", accion="a", semilla=42,
+            None,
+            campaña_id="c",
+            personaje_id="pj:thalindra",
+            habilidad="sigilo",
+            accion="a",
+            semilla=42,
         )
         assert r.datos["competente"] is True
         assert r.datos["mod_competencia"] == 2
@@ -475,6 +504,7 @@ class TestSeleccionContextual:
     @pytest.fixture(autouse=True)
     def _importar_seleccion(self) -> None:
         from dm_agent.nucleo import seleccion_tools
+
         self.st = seleccion_tools
 
     def test_fuerzo_la_puerta(self) -> None:

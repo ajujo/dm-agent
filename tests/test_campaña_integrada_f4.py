@@ -46,11 +46,25 @@ class FakeClienteFijo:
 
 def _ficha_inicial():
     return {
-        "id": PJ, "nombre": "Tyr", "clase": "Guerrero", "nivel": 1,
-        "raza": "Humano", "trasfondo": "Soldado",
-        "atributos": {"fuerza": 15, "destreza": 12, "constitucion": 14,
-                      "inteligencia": 10, "sabiduria": 11, "carisma": 9},
-        "hp_max": 12, "hp_actual": 12, "ca": 15, "bonificador_competencia": 2, "xp": 0,
+        "id": PJ,
+        "nombre": "Tyr",
+        "clase": "Guerrero",
+        "nivel": 1,
+        "raza": "Humano",
+        "trasfondo": "Soldado",
+        "atributos": {
+            "fuerza": 15,
+            "destreza": 12,
+            "constitucion": 14,
+            "inteligencia": 10,
+            "sabiduria": 11,
+            "carisma": 9,
+        },
+        "hp_max": 12,
+        "hp_actual": 12,
+        "ca": 15,
+        "bonificador_competencia": 2,
+        "xp": 0,
         "inventario": [],
     }
 
@@ -82,21 +96,33 @@ def test_campaña_persistente_basica_extremo_a_extremo(tmp_path):
 
     # 3. Entrada narrativa inicial (escena).
     res = reg.dispatch(
-        "narrativa.registrar", ctx=None, campaña_id=CAMP, sesion_id=SES, tipo="escena",
+        "narrativa.registrar",
+        ctx=None,
+        campaña_id=CAMP,
+        sesion_id=SES,
+        tipo="escena",
         titulo="Llegada a la taberna",
-        contenido="Tyr entra en una taberna bajo la lluvia.", origen="agente",
+        contenido="Tyr entra en una taberna bajo la lluvia.",
+        origen="agente",
     )
     assert res.ok
 
     # 4. Mutaciones mecánicas: añadir objeto + aplicar daño.
     res = reg.dispatch(
-        "inventario.añadir", ctx=None, campaña_id=CAMP, personaje_id=PJ,
+        "inventario.añadir",
+        ctx=None,
+        campaña_id=CAMP,
+        personaje_id=PJ,
         objeto={"id": "obj_llave_oxidada", "nombre": "Llave oxidada", "cantidad": 1},
     )
     assert res.ok
     res = reg.dispatch(
-        "hp_xp.aplicar_daño", ctx=None, campaña_id=CAMP, personaje_id=PJ,
-        cantidad=3, motivo="trampa sencilla",
+        "hp_xp.aplicar_daño",
+        ctx=None,
+        campaña_id=CAMP,
+        personaje_id=PJ,
+        cantidad=3,
+        motivo="trampa sencilla",
     )
     assert res.ok and res.datos["hp_despues"] == 9
 
@@ -121,8 +147,12 @@ def test_campaña_persistente_basica_extremo_a_extremo(tmp_path):
     cliente_agente = FakeClienteFijo("Tyr recuerda la llave y los pasos en la escalera.")
     sesion2 = Sesion.crear(storage / "sesiones", id="sesion-int-002")
     agente = AgenteDM(
-        cliente_agente, reg, sesion2, system_prompt="SYSTEM-BASE-DM",
-        constructor_memoria=constructor, campaña_id=CAMP,
+        cliente_agente,
+        reg,
+        sesion2,
+        system_prompt="SYSTEM-BASE-DM",
+        constructor_memoria=constructor,
+        campaña_id=CAMP,
     )
     salida = agente.responder("Continúa desde donde lo dejamos. ¿Qué recuerda Tyr?")
     assert salida
@@ -136,10 +166,13 @@ def test_campaña_persistente_basica_extremo_a_extremo(tmp_path):
     assert systems[0]["content"].startswith("SYSTEM-BASE-DM")  # base no sustituido
     bloque = systems[0]["content"]
     assert "Memoria narrativa de campaña" in bloque
-    assert "encontró una llave oxidada" in bloque          # resumen de cierre
-    assert "junto al fuego" in bloque                       # preparación próxima sesión
-    idx_mem = next(i for i, m in enumerate(msgs)
-                   if m["role"] == "system" and "Memoria narrativa" in m["content"])
+    assert "encontró una llave oxidada" in bloque  # resumen de cierre
+    assert "junto al fuego" in bloque  # preparación próxima sesión
+    idx_mem = next(
+        i
+        for i, m in enumerate(msgs)
+        if m["role"] == "system" and "Memoria narrativa" in m["content"]
+    )
     idx_user = next(i for i, m in enumerate(msgs) if m["role"] == "user")
     assert idx_mem < idx_user
 

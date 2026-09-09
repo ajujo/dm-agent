@@ -76,11 +76,7 @@ def validar_config(modelos: dict, perfiles: dict, proyecto: dict) -> list[str]:
             errores.append(
                 f"endpoint '{nombre}': 'tipo' = {tipo!r}, se esperaba {_TIPO_ESPERADO!r}"
             )
-        if (
-            not permitir_cloud
-            and not ep.get("desactivado", False)
-            and _endpoint_parece_cloud(ep)
-        ):
+        if not permitir_cloud and not ep.get("desactivado", False) and _endpoint_parece_cloud(ep):
             errores.append(
                 f"endpoint '{nombre}': parece cloud ({ep.get('base_url')!r}) "
                 "pero 'permitir_cloud' es false y no está marcado 'desactivado': true"
@@ -95,9 +91,7 @@ def validar_config(modelos: dict, perfiles: dict, proyecto: dict) -> list[str]:
         if not ep_ref:
             errores.append(f"perfil '{nombre}': falta 'endpoint'")
         elif ep_ref not in endpoints:
-            errores.append(
-                f"perfil '{nombre}': apunta a endpoint inexistente {ep_ref!r}"
-            )
+            errores.append(f"perfil '{nombre}': apunta a endpoint inexistente {ep_ref!r}")
 
     # --- Proyecto ---
     por_defecto = proyecto.get("perfil_por_defecto")

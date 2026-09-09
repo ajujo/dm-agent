@@ -70,8 +70,13 @@ def test_aplicar_daño_reduce_hp(entorno):
     reg, _ = entorno
     _crear_ficha(reg, hp_actual=18)
     res = reg.dispatch(
-        "hp_xp.aplicar_daño", ctx=None, campaña_id=CAMP, personaje_id=PJ, cantidad=7,
-        tipo_daño="cortante", motivo="ataque de goblin",
+        "hp_xp.aplicar_daño",
+        ctx=None,
+        campaña_id=CAMP,
+        personaje_id=PJ,
+        cantidad=7,
+        tipo_daño="cortante",
+        motivo="ataque de goblin",
     )
     assert res.ok
     assert res.datos["hp_antes"] == 18
@@ -83,7 +88,9 @@ def test_aplicar_daño_reduce_hp(entorno):
 def test_aplicar_daño_no_baja_de_cero(entorno):
     reg, _ = entorno
     _crear_ficha(reg, hp_actual=5)
-    res = reg.dispatch("hp_xp.aplicar_daño", ctx=None, campaña_id=CAMP, personaje_id=PJ, cantidad=999)
+    res = reg.dispatch(
+        "hp_xp.aplicar_daño", ctx=None, campaña_id=CAMP, personaje_id=PJ, cantidad=999
+    )
     assert res.ok
     assert res.datos["hp_despues"] == 0
     assert res.datos["estado_vital"] == "caido"
@@ -107,7 +114,9 @@ def test_aplicar_daño_rechaza_cantidad_no_positiva(entorno):
     reg, _ = entorno
     _crear_ficha(reg)
     for mala in (0, -3):
-        res = reg.dispatch("hp_xp.aplicar_daño", ctx=None, campaña_id=CAMP, personaje_id=PJ, cantidad=mala)
+        res = reg.dispatch(
+            "hp_xp.aplicar_daño", ctx=None, campaña_id=CAMP, personaje_id=PJ, cantidad=mala
+        )
         assert res.ok is False
         assert res.errores
 
@@ -118,7 +127,14 @@ def test_aplicar_daño_rechaza_cantidad_no_positiva(entorno):
 def test_aplicar_curacion_sube_hp(entorno):
     reg, _ = entorno
     _crear_ficha(reg, hp_actual=6)
-    res = reg.dispatch("hp_xp.aplicar_curacion", ctx=None, campaña_id=CAMP, personaje_id=PJ, cantidad=5, motivo="poción menor")
+    res = reg.dispatch(
+        "hp_xp.aplicar_curacion",
+        ctx=None,
+        campaña_id=CAMP,
+        personaje_id=PJ,
+        cantidad=5,
+        motivo="poción menor",
+    )
     assert res.ok
     assert res.datos["hp_antes"] == 6
     assert res.datos["hp_despues"] == 11
@@ -129,7 +145,9 @@ def test_aplicar_curacion_sube_hp(entorno):
 def test_aplicar_curacion_no_supera_hp_max(entorno):
     reg, _ = entorno
     _crear_ficha(reg, hp_actual=18, hp_max=20)
-    res = reg.dispatch("hp_xp.aplicar_curacion", ctx=None, campaña_id=CAMP, personaje_id=PJ, cantidad=999)
+    res = reg.dispatch(
+        "hp_xp.aplicar_curacion", ctx=None, campaña_id=CAMP, personaje_id=PJ, cantidad=999
+    )
     assert res.ok
     assert res.datos["hp_despues"] == 20
     assert res.datos["estado_vital_despues"] == "sano"
@@ -139,7 +157,9 @@ def test_aplicar_curacion_no_supera_hp_max(entorno):
 def test_aplicar_curacion_rechaza_cantidad_no_positiva(entorno):
     reg, _ = entorno
     _crear_ficha(reg)
-    res = reg.dispatch("hp_xp.aplicar_curacion", ctx=None, campaña_id=CAMP, personaje_id=PJ, cantidad=0)
+    res = reg.dispatch(
+        "hp_xp.aplicar_curacion", ctx=None, campaña_id=CAMP, personaje_id=PJ, cantidad=0
+    )
     assert res.ok is False
 
 
@@ -307,7 +327,14 @@ def test_curacion_incluye_fuente_y_motivo(entorno):
 def test_otorgar_xp_suma(entorno):
     reg, _ = entorno
     _crear_ficha(reg, xp=100)
-    res = reg.dispatch("hp_xp.otorgar_xp", ctx=None, campaña_id=CAMP, personaje_id=PJ, cantidad=50, motivo="encuentro social")
+    res = reg.dispatch(
+        "hp_xp.otorgar_xp",
+        ctx=None,
+        campaña_id=CAMP,
+        personaje_id=PJ,
+        cantidad=50,
+        motivo="encuentro social",
+    )
     assert res.ok
     assert res.datos["xp_antes"] == 100
     assert res.datos["xp_despues"] == 150
@@ -378,7 +405,9 @@ def test_consultar_estado_vital_no_registra_evento(entorno):
 
 def test_error_si_ficha_no_existe(entorno):
     reg, _ = entorno
-    res = reg.dispatch("hp_xp.aplicar_daño", ctx=None, campaña_id="nope", personaje_id=PJ, cantidad=5)
+    res = reg.dispatch(
+        "hp_xp.aplicar_daño", ctx=None, campaña_id="nope", personaje_id=PJ, cantidad=5
+    )
     assert res.ok is False
     assert res.errores
 
@@ -387,7 +416,9 @@ def test_dispatch_api_aplicar_dano(entorno):
     reg, _ = entorno
     _crear_ficha(reg, hp_actual=20)
     # El nombre API translitera la ñ a ASCII: hp_xp_aplicar_dano.
-    res = reg.dispatch_api("hp_xp_aplicar_dano", ctx=None, campaña_id=CAMP, personaje_id=PJ, cantidad=4)
+    res = reg.dispatch_api(
+        "hp_xp_aplicar_dano", ctx=None, campaña_id=CAMP, personaje_id=PJ, cantidad=4
+    )
     assert res.ok
     assert res.datos["hp_despues"] == 16
 
@@ -423,9 +454,7 @@ def _crear_ficha_con_campos(reg, **kw):
 def test_tirar_salvacion_muerte_rechaza_hp_positivo(entorno):
     reg, _ = entorno
     _crear_ficha(reg, hp_actual=10)
-    res = reg.dispatch(
-        "hp_xp.tirar_salvacion_muerte", ctx=None, campaña_id=CAMP, personaje_id=PJ
-    )
+    res = reg.dispatch("hp_xp.tirar_salvacion_muerte", ctx=None, campaña_id=CAMP, personaje_id=PJ)
     assert res.ok is False
     assert "tiene HP > 0" in res.errores[0]
 
@@ -433,9 +462,7 @@ def test_tirar_salvacion_muerte_rechaza_hp_positivo(entorno):
 def test_tirar_salvacion_muerte_rechaza_resultado_final(entorno):
     reg, _ = entorno
     _crear_ficha_con_campos(reg, hp_actual=0, salvaciones_muerte_exitos=3)
-    res = reg.dispatch(
-        "hp_xp.tirar_salvacion_muerte", ctx=None, campaña_id=CAMP, personaje_id=PJ
-    )
+    res = reg.dispatch("hp_xp.tirar_salvacion_muerte", ctx=None, campaña_id=CAMP, personaje_id=PJ)
     assert res.ok is False
     assert "resultado final" in res.errores[0]
 
@@ -547,9 +574,7 @@ def test_tirar_salvacion_muerte_registra_evento(entorno):
 def test_estabilizar_personaje_rechaza_hp_positivo(entorno):
     reg, _ = entorno
     _crear_ficha(reg, hp_actual=10)
-    res = reg.dispatch(
-        "hp_xp.estabilizar_personaje", ctx=None, campaña_id=CAMP, personaje_id=PJ
-    )
+    res = reg.dispatch("hp_xp.estabilizar_personaje", ctx=None, campaña_id=CAMP, personaje_id=PJ)
     assert res.ok is False
     assert "tiene HP > 0" in res.errores[0]
 
@@ -557,9 +582,7 @@ def test_estabilizar_personaje_rechaza_hp_positivo(entorno):
 def test_estabilizar_personaje_rechaza_moribundo(entorno):
     reg, _ = entorno
     _crear_ficha_con_campos(reg, hp_actual=0, salvaciones_muerte_fallos=3)
-    res = reg.dispatch(
-        "hp_xp.estabilizar_personaje", ctx=None, campaña_id=CAMP, personaje_id=PJ
-    )
+    res = reg.dispatch("hp_xp.estabilizar_personaje", ctx=None, campaña_id=CAMP, personaje_id=PJ)
     assert res.ok is False
     assert "moribundo" in res.errores[0]
 
@@ -567,9 +590,7 @@ def test_estabilizar_personaje_rechaza_moribundo(entorno):
 def test_estabilizar_personaje_rechaza_ya_estable(entorno):
     reg, _ = entorno
     _crear_ficha_con_campos(reg, hp_actual=0, salvaciones_muerte_exitos=3)
-    res = reg.dispatch(
-        "hp_xp.estabilizar_personaje", ctx=None, campaña_id=CAMP, personaje_id=PJ
-    )
+    res = reg.dispatch("hp_xp.estabilizar_personaje", ctx=None, campaña_id=CAMP, personaje_id=PJ)
     assert res.ok is False
     assert "ya está estable" in res.errores[0]
 
@@ -619,9 +640,7 @@ def test_consultar_estado_vital_incluye_salvaciones_muerte(entorno):
     _crear_ficha_con_campos(
         reg, hp_actual=0, salvaciones_muerte_exitos=1, salvaciones_muerte_fallos=1
     )
-    res = reg.dispatch(
-        "hp_xp.consultar_estado_vital", ctx=None, campaña_id=CAMP, personaje_id=PJ
-    )
+    res = reg.dispatch("hp_xp.consultar_estado_vital", ctx=None, campaña_id=CAMP, personaje_id=PJ)
     assert res.ok
     assert res.datos["estado_vital"] == "caido"
     assert res.datos["puede_actuar_normalmente"] is False
@@ -633,9 +652,7 @@ def test_consultar_estado_vital_incluye_salvaciones_muerte(entorno):
 def test_consultar_estado_vital_estable_no_requiere_salvaciones(entorno):
     reg, _ = entorno
     _crear_ficha_con_campos(reg, hp_actual=0, salvaciones_muerte_exitos=3)
-    res = reg.dispatch(
-        "hp_xp.consultar_estado_vital", ctx=None, campaña_id=CAMP, personaje_id=PJ
-    )
+    res = reg.dispatch("hp_xp.consultar_estado_vital", ctx=None, campaña_id=CAMP, personaje_id=PJ)
     assert res.ok
     assert res.datos["estado_vital"] == "estable"
     assert res.datos["requiere_salvaciones_muerte"] is False
@@ -644,9 +661,7 @@ def test_consultar_estado_vital_estable_no_requiere_salvaciones(entorno):
 def test_consultar_estado_vital_moribundo_no_requiere_salvaciones(entorno):
     reg, _ = entorno
     _crear_ficha_con_campos(reg, hp_actual=0, salvaciones_muerte_fallos=3)
-    res = reg.dispatch(
-        "hp_xp.consultar_estado_vital", ctx=None, campaña_id=CAMP, personaje_id=PJ
-    )
+    res = reg.dispatch("hp_xp.consultar_estado_vital", ctx=None, campaña_id=CAMP, personaje_id=PJ)
     assert res.ok
     assert res.datos["estado_vital"] == "moribundo"
     assert res.datos["requiere_salvaciones_muerte"] is False
@@ -655,9 +670,7 @@ def test_consultar_estado_vital_moribundo_no_requiere_salvaciones(entorno):
 def test_consultar_estado_vital_hp_positivo_sin_salvaciones(entorno):
     reg, _ = entorno
     _crear_ficha(reg, hp_actual=10)
-    res = reg.dispatch(
-        "hp_xp.consultar_estado_vital", ctx=None, campaña_id=CAMP, personaje_id=PJ
-    )
+    res = reg.dispatch("hp_xp.consultar_estado_vital", ctx=None, campaña_id=CAMP, personaje_id=PJ)
     assert res.ok
     assert res.datos["puede_actuar_normalmente"] is True
     assert "requiere_salvaciones_muerte" not in res.datos
@@ -680,9 +693,7 @@ def test_estabilizar_personaje_persiste_estado_estable(entorno):
         personaje_id=PJ,
         motivo="medicina",
     )
-    res = reg.dispatch(
-        "hp_xp.consultar_estado_vital", ctx=None, campaña_id=CAMP, personaje_id=PJ
-    )
+    res = reg.dispatch("hp_xp.consultar_estado_vital", ctx=None, campaña_id=CAMP, personaje_id=PJ)
     assert res.ok
     assert res.datos["estado_vital"] == "estable"
     assert res.datos["estabilizado"] is True
@@ -701,9 +712,7 @@ def test_estabilizar_requiere_salvaciones_muerte_false(entorno):
         personaje_id=PJ,
         motivo="medicina",
     )
-    res = reg.dispatch(
-        "hp_xp.consultar_estado_vital", ctx=None, campaña_id=CAMP, personaje_id=PJ
-    )
+    res = reg.dispatch("hp_xp.consultar_estado_vital", ctx=None, campaña_id=CAMP, personaje_id=PJ)
     assert res.ok
     assert res.datos["requiere_salvaciones_muerte"] is False
 
@@ -712,9 +721,7 @@ def test_hp_0_sin_estabilizar_sigue_caido(entorno):
     """F5.7a.3: HP 0 sin estabilizado sigue siendo 'caido'."""
     reg, _ = entorno
     _crear_ficha_con_campos(reg, hp_actual=0)
-    res = reg.dispatch(
-        "hp_xp.consultar_estado_vital", ctx=None, campaña_id=CAMP, personaje_id=PJ
-    )
+    res = reg.dispatch("hp_xp.consultar_estado_vital", ctx=None, campaña_id=CAMP, personaje_id=PJ)
     assert res.ok
     assert res.datos["estado_vital"] == "caido"
 
@@ -723,9 +730,7 @@ def test_tres_fallos_sigue_moribundo(entorno):
     """F5.7a.3: 3 fallos sigue mostrando 'moribundo'."""
     reg, _ = entorno
     _crear_ficha_con_campos(reg, hp_actual=0, salvaciones_muerte_fallos=3)
-    res = reg.dispatch(
-        "hp_xp.consultar_estado_vital", ctx=None, campaña_id=CAMP, personaje_id=PJ
-    )
+    res = reg.dispatch("hp_xp.consultar_estado_vital", ctx=None, campaña_id=CAMP, personaje_id=PJ)
     assert res.ok
     assert res.datos["estado_vital"] == "moribundo"
 
@@ -744,9 +749,7 @@ def test_dano_a_0_hp_elimina_estabilizacion(entorno):
         motivo="medicina",
     )
     # Verificar que está estable
-    res = reg.dispatch(
-        "hp_xp.consultar_estado_vital", ctx=None, campaña_id=CAMP, personaje_id=PJ
-    )
+    res = reg.dispatch("hp_xp.consultar_estado_vital", ctx=None, campaña_id=CAMP, personaje_id=PJ)
     assert res.datos["estado_vital"] == "estable"
     # Aplicar daño (aunque ya está en 0 HP, el daño lo desestabiliza)
     reg.dispatch(
@@ -757,9 +760,7 @@ def test_dano_a_0_hp_elimina_estabilizacion(entorno):
         cantidad=1,
         motivo="golpe de goblin",
     )
-    res = reg.dispatch(
-        "hp_xp.consultar_estado_vital", ctx=None, campaña_id=CAMP, personaje_id=PJ
-    )
+    res = reg.dispatch("hp_xp.consultar_estado_vital", ctx=None, campaña_id=CAMP, personaje_id=PJ)
     assert res.ok
     assert res.datos["estado_vital"] == "caido"
 
@@ -778,9 +779,7 @@ def test_curacion_hp_positivo_elimina_estabilizacion(entorno):
         motivo="medicina",
     )
     # Verificar que está estable
-    res = reg.dispatch(
-        "hp_xp.consultar_estado_vital", ctx=None, campaña_id=CAMP, personaje_id=PJ
-    )
+    res = reg.dispatch("hp_xp.consultar_estado_vital", ctx=None, campaña_id=CAMP, personaje_id=PJ)
     assert res.datos["estado_vital"] == "estable"
     # Aplicar curación
     reg.dispatch(
@@ -791,9 +790,7 @@ def test_curacion_hp_positivo_elimina_estabilizacion(entorno):
         cantidad=5,
         motivo="poción menor",
     )
-    res = reg.dispatch(
-        "hp_xp.consultar_estado_vital", ctx=None, campaña_id=CAMP, personaje_id=PJ
-    )
+    res = reg.dispatch("hp_xp.consultar_estado_vital", ctx=None, campaña_id=CAMP, personaje_id=PJ)
     assert res.ok
     assert res.datos["hp_actual"] == 5
     assert res.datos["estado_vital"] == "critico"
@@ -811,9 +808,7 @@ def test_backward_compat_ficha_sin_estabilizado(entorno):
     res = reg.dispatch("ficha.guardar", ctx=None, campaña_id=CAMP, ficha=d)
     assert res.ok
     # Consultar debe funcionar y devolver "caido"
-    res = reg.dispatch(
-        "hp_xp.consultar_estado_vital", ctx=None, campaña_id=CAMP, personaje_id=PJ
-    )
+    res = reg.dispatch("hp_xp.consultar_estado_vital", ctx=None, campaña_id=CAMP, personaje_id=PJ)
     assert res.ok
     assert res.datos["estado_vital"] == "caido"
 
@@ -831,9 +826,7 @@ def test_tirar_salvacion_rechaza_estabilizado(entorno):
         personaje_id=PJ,
         motivo="medicina",
     )
-    res = reg.dispatch(
-        "hp_xp.tirar_salvacion_muerte", ctx=None, campaña_id=CAMP, personaje_id=PJ
-    )
+    res = reg.dispatch("hp_xp.tirar_salvacion_muerte", ctx=None, campaña_id=CAMP, personaje_id=PJ)
     assert res.ok is False
     assert "ya está estabilizado" in res.errores[0]
 
@@ -1038,9 +1031,7 @@ def test_f581b_estado_tras_curacion_muestra_hp_positivo(entorno):
         personaje_id=PJ,
         cantidad=4,
     )
-    res = reg.dispatch(
-        "hp_xp.consultar_estado_vital", ctx=None, campaña_id=CAMP, personaje_id=PJ
-    )
+    res = reg.dispatch("hp_xp.consultar_estado_vital", ctx=None, campaña_id=CAMP, personaje_id=PJ)
     assert res.ok
     assert res.datos["hp_actual"] == 4
     assert res.datos["estado_vital"] not in ("estable", "caido", "moribundo")
@@ -1165,7 +1156,10 @@ def test_f582_descanso_largo_sin_lugar_seguro_devuelve_aviso(entorno):
     )
     assert res.ok
     assert len(res.avisos) >= 1
-    assert any("seguro" in a.lower() or "riesgo" in a.lower() or "interrumpido" in a.lower() for a in res.avisos)
+    assert any(
+        "seguro" in a.lower() or "riesgo" in a.lower() or "interrumpido" in a.lower()
+        for a in res.avisos
+    )
 
 
 def test_f582_descanso_largo_con_lugar_seguro_sin_aviso_riesgo(entorno):
@@ -1181,7 +1175,10 @@ def test_f582_descanso_largo_con_lugar_seguro_sin_aviso_riesgo(entorno):
         lugar_seguro=True,
     )
     assert res.ok
-    assert not any("seguro" in a.lower() or "riesgo" in a.lower() or "interrumpido" in a.lower() for a in res.avisos)
+    assert not any(
+        "seguro" in a.lower() or "riesgo" in a.lower() or "interrumpido" in a.lower()
+        for a in res.avisos
+    )
 
 
 def test_f582_tipo_invalido_devuelve_error(entorno):
@@ -1249,9 +1246,7 @@ def test_f582_estado_tras_descanso_largo_muestra_hp_maximo(entorno):
         tipo="largo",
         lugar_seguro=True,
     )
-    res = reg.dispatch(
-        "hp_xp.consultar_estado_vital", ctx=None, campaña_id=CAMP, personaje_id=PJ
-    )
+    res = reg.dispatch("hp_xp.consultar_estado_vital", ctx=None, campaña_id=CAMP, personaje_id=PJ)
     assert res.ok
     assert res.datos["hp_actual"] == 12
     assert res.datos["estado_vital"] == "sano"

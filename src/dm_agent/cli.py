@@ -26,8 +26,12 @@ def _crear_parser() -> argparse.ArgumentParser:
         help="Perfil de modelo (rapido | grande | pequeno | …). Por defecto el de proyecto.json.",
     )
     grupo = parser.add_mutually_exclusive_group()
-    grupo.add_argument("--nueva", action="store_true", help="Empieza una sesión nueva (por defecto).")
-    grupo.add_argument("--continuar", action="store_true", help="Continúa la última sesión guardada.")
+    grupo.add_argument(
+        "--nueva", action="store_true", help="Empieza una sesión nueva (por defecto)."
+    )
+    grupo.add_argument(
+        "--continuar", action="store_true", help="Continúa la última sesión guardada."
+    )
     parser.add_argument("--debug", action="store_true", help="Activa la traza de depuración.")
     return parser
 

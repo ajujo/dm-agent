@@ -53,9 +53,7 @@ def test_crear_ficha_valida():
 
 
 def test_ficha_con_inventario_valido():
-    f = _ficha(
-        inventario=[ObjetoInventario(id="obj-1", nombre="Daga", cantidad=2, equipado=True)]
-    )
+    f = _ficha(inventario=[ObjetoInventario(id="obj-1", nombre="Daga", cantidad=2, equipado=True)])
     assert f.inventario[0].cantidad == 2
     assert f.inventario[0].equipado is True
 
@@ -76,9 +74,7 @@ def test_rechazar_atributo_fuera_de_rango():
             fuerza=31, destreza=10, constitucion=10, inteligencia=10, sabiduria=10, carisma=10
         )
     with pytest.raises(ValidationError):
-        Atributos(
-            fuerza=0, destreza=10, constitucion=10, inteligencia=10, sabiduria=10, carisma=10
-        )
+        Atributos(fuerza=0, destreza=10, constitucion=10, inteligencia=10, sabiduria=10, carisma=10)
 
 
 def test_rechazar_nivel_cero():

@@ -21,8 +21,12 @@ def _ficha_dict(inventario=None):
         "raza": "Humano",
         "trasfondo": "Soldado",
         "atributos": {
-            "fuerza": 16, "destreza": 12, "constitucion": 14,
-            "inteligencia": 10, "sabiduria": 11, "carisma": 8,
+            "fuerza": 16,
+            "destreza": 12,
+            "constitucion": 14,
+            "inteligencia": 10,
+            "sabiduria": 11,
+            "carisma": 8,
         },
         "hp_max": 20,
         "hp_actual": 20,
@@ -35,8 +39,11 @@ def _ficha_dict(inventario=None):
 
 def _obj(oid="obj_llave", nombre="Llave oxidada", cantidad=1, descripcion=None, equipado=False):
     return {
-        "id": oid, "nombre": nombre, "cantidad": cantidad,
-        "descripcion": descripcion, "equipado": equipado,
+        "id": oid,
+        "nombre": nombre,
+        "cantidad": cantidad,
+        "descripcion": descripcion,
+        "equipado": equipado,
     }
 
 
@@ -76,7 +83,9 @@ def test_listar_inventario_vacio(entorno):
 def test_añadir_objeto_nuevo(entorno):
     reg, _, gestor = entorno
     _crear_ficha(gestor)
-    res = reg.dispatch("inventario.añadir", ctx=None, campaña_id=CAMP, personaje_id=PJ, objeto=_obj())
+    res = reg.dispatch(
+        "inventario.añadir", ctx=None, campaña_id=CAMP, personaje_id=PJ, objeto=_obj()
+    )
     assert res.ok
     assert len(res.datos["inventario"]) == 1
     assert res.datos["inventario"][0]["id"] == "obj_llave"
@@ -86,7 +95,10 @@ def test_añadir_suma_cantidad_si_existe(entorno):
     reg, _, gestor = entorno
     _crear_ficha(gestor, inventario=[_obj(cantidad=2)])
     res = reg.dispatch(
-        "inventario.añadir", ctx=None, campaña_id=CAMP, personaje_id=PJ,
+        "inventario.añadir",
+        ctx=None,
+        campaña_id=CAMP,
+        personaje_id=PJ,
         objeto=_obj(cantidad=3, descripcion="actualizada"),
     )
     assert res.ok
@@ -100,7 +112,10 @@ def test_añadir_rechaza_objeto_invalido(entorno):
     reg, _, gestor = entorno
     _crear_ficha(gestor)
     res = reg.dispatch(
-        "inventario.añadir", ctx=None, campaña_id=CAMP, personaje_id=PJ,
+        "inventario.añadir",
+        ctx=None,
+        campaña_id=CAMP,
+        personaje_id=PJ,
         objeto=_obj(cantidad=0),  # cantidad < 1
     )
     assert res.ok is False
@@ -113,7 +128,14 @@ def test_añadir_rechaza_objeto_invalido(entorno):
 def test_quitar_resta_cantidad(entorno):
     reg, _, gestor = entorno
     _crear_ficha(gestor, inventario=[_obj(cantidad=5)])
-    res = reg.dispatch("inventario.quitar", ctx=None, campaña_id=CAMP, personaje_id=PJ, objeto_id="obj_llave", cantidad=2)
+    res = reg.dispatch(
+        "inventario.quitar",
+        ctx=None,
+        campaña_id=CAMP,
+        personaje_id=PJ,
+        objeto_id="obj_llave",
+        cantidad=2,
+    )
     assert res.ok
     assert res.datos["inventario"][0]["cantidad"] == 3
 
@@ -121,7 +143,14 @@ def test_quitar_resta_cantidad(entorno):
 def test_quitar_elimina_si_cantidad_cero(entorno):
     reg, _, gestor = entorno
     _crear_ficha(gestor, inventario=[_obj(cantidad=2)])
-    res = reg.dispatch("inventario.quitar", ctx=None, campaña_id=CAMP, personaje_id=PJ, objeto_id="obj_llave", cantidad=2)
+    res = reg.dispatch(
+        "inventario.quitar",
+        ctx=None,
+        campaña_id=CAMP,
+        personaje_id=PJ,
+        objeto_id="obj_llave",
+        cantidad=2,
+    )
     assert res.ok
     assert res.datos["inventario"] == []
 
@@ -129,7 +158,14 @@ def test_quitar_elimina_si_cantidad_cero(entorno):
 def test_quitar_rechaza_mas_de_lo_disponible(entorno):
     reg, _, gestor = entorno
     _crear_ficha(gestor, inventario=[_obj(cantidad=2)])
-    res = reg.dispatch("inventario.quitar", ctx=None, campaña_id=CAMP, personaje_id=PJ, objeto_id="obj_llave", cantidad=5)
+    res = reg.dispatch(
+        "inventario.quitar",
+        ctx=None,
+        campaña_id=CAMP,
+        personaje_id=PJ,
+        objeto_id="obj_llave",
+        cantidad=5,
+    )
     assert res.ok is False
     assert res.errores
     # no se modificó
@@ -140,14 +176,28 @@ def test_quitar_rechaza_cantidad_no_positiva(entorno):
     reg, _, gestor = entorno
     _crear_ficha(gestor, inventario=[_obj(cantidad=2)])
     for mala in (0, -1):
-        res = reg.dispatch("inventario.quitar", ctx=None, campaña_id=CAMP, personaje_id=PJ, objeto_id="obj_llave", cantidad=mala)
+        res = reg.dispatch(
+            "inventario.quitar",
+            ctx=None,
+            campaña_id=CAMP,
+            personaje_id=PJ,
+            objeto_id="obj_llave",
+            cantidad=mala,
+        )
         assert res.ok is False
 
 
 def test_quitar_objeto_inexistente(entorno):
     reg, _, gestor = entorno
     _crear_ficha(gestor)
-    res = reg.dispatch("inventario.quitar", ctx=None, campaña_id=CAMP, personaje_id=PJ, objeto_id="fantasma", cantidad=1)
+    res = reg.dispatch(
+        "inventario.quitar",
+        ctx=None,
+        campaña_id=CAMP,
+        personaje_id=PJ,
+        objeto_id="fantasma",
+        cantidad=1,
+    )
     assert res.ok is False
 
 
@@ -157,7 +207,9 @@ def test_quitar_objeto_inexistente(entorno):
 def test_equipar_marca_equipado(entorno):
     reg, _, gestor = entorno
     _crear_ficha(gestor, inventario=[_obj(oid="obj_espada", nombre="Espada", equipado=False)])
-    res = reg.dispatch("inventario.equipar", ctx=None, campaña_id=CAMP, personaje_id=PJ, objeto_id="obj_espada")
+    res = reg.dispatch(
+        "inventario.equipar", ctx=None, campaña_id=CAMP, personaje_id=PJ, objeto_id="obj_espada"
+    )
     assert res.ok
     assert res.datos["inventario"][0]["equipado"] is True
 
@@ -165,7 +217,9 @@ def test_equipar_marca_equipado(entorno):
 def test_desequipar_marca_no_equipado(entorno):
     reg, _, gestor = entorno
     _crear_ficha(gestor, inventario=[_obj(oid="obj_espada", nombre="Espada", equipado=True)])
-    res = reg.dispatch("inventario.desequipar", ctx=None, campaña_id=CAMP, personaje_id=PJ, objeto_id="obj_espada")
+    res = reg.dispatch(
+        "inventario.desequipar", ctx=None, campaña_id=CAMP, personaje_id=PJ, objeto_id="obj_espada"
+    )
     assert res.ok
     assert res.datos["inventario"][0]["equipado"] is False
 
@@ -173,14 +227,18 @@ def test_desequipar_marca_no_equipado(entorno):
 def test_equipar_objeto_inexistente(entorno):
     reg, _, gestor = entorno
     _crear_ficha(gestor)
-    res = reg.dispatch("inventario.equipar", ctx=None, campaña_id=CAMP, personaje_id=PJ, objeto_id="fantasma")
+    res = reg.dispatch(
+        "inventario.equipar", ctx=None, campaña_id=CAMP, personaje_id=PJ, objeto_id="fantasma"
+    )
     assert res.ok is False
 
 
 def test_desequipar_objeto_inexistente(entorno):
     reg, _, gestor = entorno
     _crear_ficha(gestor)
-    res = reg.dispatch("inventario.desequipar", ctx=None, campaña_id=CAMP, personaje_id=PJ, objeto_id="fantasma")
+    res = reg.dispatch(
+        "inventario.desequipar", ctx=None, campaña_id=CAMP, personaje_id=PJ, objeto_id="fantasma"
+    )
     assert res.ok is False
 
 
@@ -190,10 +248,23 @@ def test_desequipar_objeto_inexistente(entorno):
 def test_cada_cambio_registra_evento(entorno):
     reg, eventos, gestor = entorno
     _crear_ficha(gestor, inventario=[_obj(oid="obj_espada", nombre="Espada", cantidad=1)])
-    reg.dispatch("inventario.añadir", ctx=None, campaña_id=CAMP, personaje_id=PJ, objeto=_obj(cantidad=1))
-    reg.dispatch("inventario.equipar", ctx=None, campaña_id=CAMP, personaje_id=PJ, objeto_id="obj_espada")
-    reg.dispatch("inventario.desequipar", ctx=None, campaña_id=CAMP, personaje_id=PJ, objeto_id="obj_espada")
-    reg.dispatch("inventario.quitar", ctx=None, campaña_id=CAMP, personaje_id=PJ, objeto_id="obj_espada", cantidad=1)
+    reg.dispatch(
+        "inventario.añadir", ctx=None, campaña_id=CAMP, personaje_id=PJ, objeto=_obj(cantidad=1)
+    )
+    reg.dispatch(
+        "inventario.equipar", ctx=None, campaña_id=CAMP, personaje_id=PJ, objeto_id="obj_espada"
+    )
+    reg.dispatch(
+        "inventario.desequipar", ctx=None, campaña_id=CAMP, personaje_id=PJ, objeto_id="obj_espada"
+    )
+    reg.dispatch(
+        "inventario.quitar",
+        ctx=None,
+        campaña_id=CAMP,
+        personaje_id=PJ,
+        objeto_id="obj_espada",
+        cantidad=1,
+    )
 
     tipos = [e.tipo for e in eventos.listar(CAMP)]
     assert tipos == ["objeto_añadido", "objeto_equipado", "objeto_desequipado", "objeto_quitado"]
@@ -216,7 +287,9 @@ def test_listar_no_registra_evento(entorno):
 def test_dispatch_api_inventario_anadir(entorno):
     reg, _, gestor = entorno
     _crear_ficha(gestor)
-    res = reg.dispatch_api("inventario_anadir", ctx=None, campaña_id=CAMP, personaje_id=PJ, objeto=_obj())
+    res = reg.dispatch_api(
+        "inventario_anadir", ctx=None, campaña_id=CAMP, personaje_id=PJ, objeto=_obj()
+    )
     assert res.ok
     assert res.datos["inventario"][0]["id"] == "obj_llave"
 
@@ -238,7 +311,9 @@ def test_schemas_disponibles_incluyen_inventario(entorno):
 # --- F5.8.3: usar_consumible_curacion ----------------------------------------
 
 
-def _ficha_dict_hp(hp_actual=10, hp_max=20, salvaciones_exitos=0, salvaciones_fallos=0, estabilizado=False):
+def _ficha_dict_hp(
+    hp_actual=10, hp_max=20, salvaciones_exitos=0, salvaciones_fallos=0, estabilizado=False
+):
     return {
         "id": PJ,
         "nombre": "Tyr",
@@ -247,8 +322,12 @@ def _ficha_dict_hp(hp_actual=10, hp_max=20, salvaciones_exitos=0, salvaciones_fa
         "raza": "Humano",
         "trasfondo": "Soldado",
         "atributos": {
-            "fuerza": 16, "destreza": 12, "constitucion": 14,
-            "inteligencia": 10, "sabiduria": 11, "carisma": 8,
+            "fuerza": 16,
+            "destreza": 12,
+            "constitucion": 14,
+            "inteligencia": 10,
+            "sabiduria": 11,
+            "carisma": 8,
         },
         "hp_max": hp_max,
         "hp_actual": hp_actual,
@@ -264,8 +343,11 @@ def _ficha_dict_hp(hp_actual=10, hp_max=20, salvaciones_exitos=0, salvaciones_fa
 
 def _pocion(nombre="Poción de curación", cantidad=1):
     return {
-        "id": "obj_pocion", "nombre": nombre, "cantidad": cantidad,
-        "descripcion": "Restaura HP", "equipado": False,
+        "id": "obj_pocion",
+        "nombre": nombre,
+        "cantidad": cantidad,
+        "descripcion": "Restaura HP",
+        "equipado": False,
     }
 
 
@@ -280,8 +362,10 @@ def test_usar_consumible_curacion_existoso(entorno):
     reg, eventos, gestor = entorno
     _crear_ficha_hp(gestor, hp_actual=10, hp_max=20, inventario=[_pocion(cantidad=2)])
     res = reg.dispatch(
-        "inventario.usar_consumible_curacion", ctx=None,
-        campaña_id=CAMP, personaje_id=PJ,
+        "inventario.usar_consumible_curacion",
+        ctx=None,
+        campaña_id=CAMP,
+        personaje_id=PJ,
         item_nombre="poción de curación",
         cantidad_curacion=4,
     )
@@ -299,8 +383,10 @@ def test_usar_consumible_curacion_consumes_ultima_unidad(entorno):
     reg, _, gestor = entorno
     _crear_ficha_hp(gestor, hp_actual=10, hp_max=20, inventario=[_pocion(cantidad=1)])
     res = reg.dispatch(
-        "inventario.usar_consumible_curacion", ctx=None,
-        campaña_id=CAMP, personaje_id=PJ,
+        "inventario.usar_consumible_curacion",
+        ctx=None,
+        campaña_id=CAMP,
+        personaje_id=PJ,
     )
     assert res.ok
     # Verify potion is gone from persisted ficha
@@ -313,8 +399,10 @@ def test_usar_consumible_curacion_no_supera_hp_max(entorno):
     reg, _, gestor = entorno
     _crear_ficha_hp(gestor, hp_actual=18, hp_max=20, inventario=[_pocion()])
     res = reg.dispatch(
-        "inventario.usar_consumible_curacion", ctx=None,
-        campaña_id=CAMP, personaje_id=PJ,
+        "inventario.usar_consumible_curacion",
+        ctx=None,
+        campaña_id=CAMP,
+        personaje_id=PJ,
         cantidad_curacion=10,
     )
     assert res.ok
@@ -326,13 +414,19 @@ def test_usar_consumible_curacion_desde_0_hp(entorno):
     """Healing from 0 HP clears stabilized and resets death saves."""
     reg, _, gestor = entorno
     _crear_ficha_hp(
-        gestor, hp_actual=0, hp_max=20,
-        salvaciones_exitos=2, salvaciones_fallos=1, estabilizado=True,
+        gestor,
+        hp_actual=0,
+        hp_max=20,
+        salvaciones_exitos=2,
+        salvaciones_fallos=1,
+        estabilizado=True,
         inventario=[_pocion()],
     )
     res = reg.dispatch(
-        "inventario.usar_consumible_curacion", ctx=None,
-        campaña_id=CAMP, personaje_id=PJ,
+        "inventario.usar_consumible_curacion",
+        ctx=None,
+        campaña_id=CAMP,
+        personaje_id=PJ,
         cantidad_curacion=4,
     )
     assert res.ok
@@ -347,8 +441,10 @@ def test_usar_consumible_curacion_sin_pocion(entorno):
     reg, _, gestor = entorno
     _crear_ficha_hp(gestor, hp_actual=10, hp_max=20, inventario=[])
     res = reg.dispatch(
-        "inventario.usar_consumible_curacion", ctx=None,
-        campaña_id=CAMP, personaje_id=PJ,
+        "inventario.usar_consumible_curacion",
+        ctx=None,
+        campaña_id=CAMP,
+        personaje_id=PJ,
     )
     assert res.ok is False
     assert "No se encontró" in res.errores[0]
@@ -357,10 +453,14 @@ def test_usar_consumible_curacion_sin_pocion(entorno):
 def test_usar_consumible_curacion_coincide_nombre_sin_acentos(entorno):
     """Name matching is accent-insensitive."""
     reg, _, gestor = entorno
-    _crear_ficha_hp(gestor, hp_actual=10, hp_max=20, inventario=[_pocion(nombre="Pocion de curacion")])
+    _crear_ficha_hp(
+        gestor, hp_actual=10, hp_max=20, inventario=[_pocion(nombre="Pocion de curacion")]
+    )
     res = reg.dispatch(
-        "inventario.usar_consumible_curacion", ctx=None,
-        campaña_id=CAMP, personaje_id=PJ,
+        "inventario.usar_consumible_curacion",
+        ctx=None,
+        campaña_id=CAMP,
+        personaje_id=PJ,
         item_nombre="poción de curación",
         cantidad_curacion=4,
     )
@@ -372,8 +472,10 @@ def test_usar_consumible_curacion_coincide_nombre_corto(entorno):
     reg, _, gestor = entorno
     _crear_ficha_hp(gestor, hp_actual=10, hp_max=20, inventario=[_pocion(nombre="Pocion")])
     res = reg.dispatch(
-        "inventario.usar_consumible_curacion", ctx=None,
-        campaña_id=CAMP, personaje_id=PJ,
+        "inventario.usar_consumible_curacion",
+        ctx=None,
+        campaña_id=CAMP,
+        personaje_id=PJ,
         cantidad_curacion=4,
     )
     assert res.ok
@@ -384,8 +486,10 @@ def test_usar_consumible_curacion_coincide_nombre_curativa(entorno):
     reg, _, gestor = entorno
     _crear_ficha_hp(gestor, hp_actual=10, hp_max=20, inventario=[_pocion(nombre="Poción curativa")])
     res = reg.dispatch(
-        "inventario.usar_consumible_curacion", ctx=None,
-        campaña_id=CAMP, personaje_id=PJ,
+        "inventario.usar_consumible_curacion",
+        ctx=None,
+        campaña_id=CAMP,
+        personaje_id=PJ,
         cantidad_curacion=4,
     )
     assert res.ok
@@ -396,8 +500,10 @@ def test_usar_consumible_curacion_rechaza_objeto_no_pocion(entorno):
     reg, _, gestor = entorno
     _crear_ficha_hp(gestor, hp_actual=10, hp_max=20, inventario=[_obj(nombre="Espada")])
     res = reg.dispatch(
-        "inventario.usar_consumible_curacion", ctx=None,
-        campaña_id=CAMP, personaje_id=PJ,
+        "inventario.usar_consumible_curacion",
+        ctx=None,
+        campaña_id=CAMP,
+        personaje_id=PJ,
     )
     assert res.ok is False
 
@@ -407,8 +513,10 @@ def test_usar_consumible_curacion_cantidad_curacion_personalizada(entorno):
     reg, _, gestor = entorno
     _crear_ficha_hp(gestor, hp_actual=10, hp_max=20, inventario=[_pocion()])
     res = reg.dispatch(
-        "inventario.usar_consumible_curacion", ctx=None,
-        campaña_id=CAMP, personaje_id=PJ,
+        "inventario.usar_consumible_curacion",
+        ctx=None,
+        campaña_id=CAMP,
+        personaje_id=PJ,
         cantidad_curacion=6,
     )
     assert res.ok
@@ -422,8 +530,10 @@ def test_usar_consumible_curacion_rechaza_cantidad_no_positiva(entorno):
     _crear_ficha_hp(gestor, hp_actual=10, hp_max=20, inventario=[_pocion()])
     for mala in (0, -1):
         res = reg.dispatch(
-            "inventario.usar_consumible_curacion", ctx=None,
-            campaña_id=CAMP, personaje_id=PJ,
+            "inventario.usar_consumible_curacion",
+            ctx=None,
+            campaña_id=CAMP,
+            personaje_id=PJ,
             cantidad_curacion=mala,
         )
         assert res.ok is False
@@ -434,8 +544,10 @@ def test_usar_consumible_curacion_rechaza_cantidad_booleana(entorno):
     reg, _, gestor = entorno
     _crear_ficha_hp(gestor, hp_actual=10, hp_max=20, inventario=[_pocion()])
     res = reg.dispatch(
-        "inventario.usar_consumible_curacion", ctx=None,
-        campaña_id=CAMP, personaje_id=PJ,
+        "inventario.usar_consumible_curacion",
+        ctx=None,
+        campaña_id=CAMP,
+        personaje_id=PJ,
         cantidad_curacion=True,
     )
     assert res.ok is False
@@ -446,8 +558,10 @@ def test_usar_consumible_curacion_falta_parametros(entorno):
     reg, _, gestor = entorno
     _crear_ficha_hp(gestor, hp_actual=10, hp_max=20, inventario=[_pocion()])
     res = reg.dispatch(
-        "inventario.usar_consumible_curacion", ctx=None,
-        campaña_id=None, personaje_id=PJ,
+        "inventario.usar_consumible_curacion",
+        ctx=None,
+        campaña_id=None,
+        personaje_id=PJ,
     )
     assert res.ok is False
 
@@ -457,8 +571,10 @@ def test_usar_consumible_curacion_registra_eventos(entorno):
     reg, eventos, gestor = entorno
     _crear_ficha_hp(gestor, hp_actual=10, hp_max=20, inventario=[_pocion()])
     reg.dispatch(
-        "inventario.usar_consumible_curacion", ctx=None,
-        campaña_id=CAMP, personaje_id=PJ,
+        "inventario.usar_consumible_curacion",
+        ctx=None,
+        campaña_id=CAMP,
+        personaje_id=PJ,
         cantidad_curacion=4,
     )
     tipos = [e.tipo for e in eventos.listar(CAMP)]
@@ -470,8 +586,10 @@ def test_usar_consumible_curacion_evento_consumible_datos(entorno):
     reg, eventos, gestor = entorno
     _crear_ficha_hp(gestor, hp_actual=10, hp_max=20, inventario=[_pocion(cantidad=3)])
     reg.dispatch(
-        "inventario.usar_consumible_curacion", ctx=None,
-        campaña_id=CAMP, personaje_id=PJ,
+        "inventario.usar_consumible_curacion",
+        ctx=None,
+        campaña_id=CAMP,
+        personaje_id=PJ,
         cantidad_curacion=4,
         motivo="prueba",
     )
@@ -488,8 +606,10 @@ def test_usar_consumible_curacion_evento_curacion_datos(entorno):
     reg, eventos, gestor = entorno
     _crear_ficha_hp(gestor, hp_actual=10, hp_max=20, inventario=[_pocion()])
     reg.dispatch(
-        "inventario.usar_consumible_curacion", ctx=None,
-        campaña_id=CAMP, personaje_id=PJ,
+        "inventario.usar_consumible_curacion",
+        ctx=None,
+        campaña_id=CAMP,
+        personaje_id=PJ,
         cantidad_curacion=5,
     )
     ev = eventos.listar(CAMP)[1]
@@ -504,8 +624,10 @@ def test_usar_consumible_curacion_dispatch_api(entorno):
     reg, _, gestor = entorno
     _crear_ficha_hp(gestor, hp_actual=10, hp_max=20, inventario=[_pocion()])
     res = reg.dispatch_api(
-        "inventario_usar_consumible_curacion", ctx=None,
-        campaña_id=CAMP, personaje_id=PJ,
+        "inventario_usar_consumible_curacion",
+        ctx=None,
+        campaña_id=CAMP,
+        personaje_id=PJ,
         cantidad_curacion=4,
     )
     assert res.ok
@@ -516,8 +638,10 @@ def test_usar_consumible_curacion_estado_vital_incluido(entorno):
     reg, _, gestor = entorno
     _crear_ficha_hp(gestor, hp_actual=10, hp_max=20, inventario=[_pocion()])
     res = reg.dispatch(
-        "inventario.usar_consumible_curacion", ctx=None,
-        campaña_id=CAMP, personaje_id=PJ,
+        "inventario.usar_consumible_curacion",
+        ctx=None,
+        campaña_id=CAMP,
+        personaje_id=PJ,
         cantidad_curacion=4,
     )
     assert res.ok
@@ -532,8 +656,10 @@ def test_usar_consumible_curacion_default_item_nombre(entorno):
     reg, _, gestor = entorno
     _crear_ficha_hp(gestor, hp_actual=10, hp_max=20, inventario=[_pocion()])
     res = reg.dispatch(
-        "inventario.usar_consumible_curacion", ctx=None,
-        campaña_id=CAMP, personaje_id=PJ,
+        "inventario.usar_consumible_curacion",
+        ctx=None,
+        campaña_id=CAMP,
+        personaje_id=PJ,
         cantidad_curacion=4,
         # no item_nombre provided
     )
@@ -548,8 +674,10 @@ def test_usar_consumible_curacion_formula_2d4_mas_2(entorno):
     reg, _, gestor = entorno
     _crear_ficha_hp(gestor, hp_actual=10, hp_max=20, inventario=[_pocion()])
     res = reg.dispatch(
-        "inventario.usar_consumible_curacion", ctx=None,
-        campaña_id=CAMP, personaje_id=PJ,
+        "inventario.usar_consumible_curacion",
+        ctx=None,
+        campaña_id=CAMP,
+        personaje_id=PJ,
     )
     assert res.ok
     assert res.datos["curacion_formula"] == "2d4+2"
@@ -566,8 +694,10 @@ def test_usar_consumible_curacion_formula_rango(entorno):
     reg, _, gestor = entorno
     _crear_ficha_hp(gestor, hp_actual=10, hp_max=20, inventario=[_pocion()])
     res = reg.dispatch(
-        "inventario.usar_consumible_curacion", ctx=None,
-        campaña_id=CAMP, personaje_id=PJ,
+        "inventario.usar_consumible_curacion",
+        ctx=None,
+        campaña_id=CAMP,
+        personaje_id=PJ,
     )
     assert res.ok
     total = res.datos["curacion_tirada"]["total"]
@@ -606,8 +736,10 @@ def test_usar_consumible_curacion_formula_no_supera_hp_max(entorno):
     reg, _, gestor = entorno
     _crear_ficha_hp(gestor, hp_actual=8, hp_max=12, inventario=[_pocion()])
     res = reg.dispatch(
-        "inventario.usar_consumible_curacion", ctx=None,
-        campaña_id=CAMP, personaje_id=PJ,
+        "inventario.usar_consumible_curacion",
+        ctx=None,
+        campaña_id=CAMP,
+        personaje_id=PJ,
     )
     assert res.ok
     assert res.datos["hp_despues"] <= 12
@@ -618,13 +750,19 @@ def test_usar_consumible_curacion_formula_desde_0_hp(entorno):
     """2d4+2 from 0 HP clears stabilized and resets death saves."""
     reg, _, gestor = entorno
     _crear_ficha_hp(
-        gestor, hp_actual=0, hp_max=20,
-        salvaciones_exitos=2, salvaciones_fallos=1, estabilizado=True,
+        gestor,
+        hp_actual=0,
+        hp_max=20,
+        salvaciones_exitos=2,
+        salvaciones_fallos=1,
+        estabilizado=True,
         inventario=[_pocion()],
     )
     res = reg.dispatch(
-        "inventario.usar_consumible_curacion", ctx=None,
-        campaña_id=CAMP, personaje_id=PJ,
+        "inventario.usar_consumible_curacion",
+        ctx=None,
+        campaña_id=CAMP,
+        personaje_id=PJ,
     )
     assert res.ok
     assert res.datos["curacion_formula"] == "2d4+2"
@@ -639,8 +777,10 @@ def test_usar_consumible_curacion_sin_pocion_no_tira_dados(entorno):
     reg, _, gestor = entorno
     _crear_ficha_hp(gestor, hp_actual=10, hp_max=20, inventario=[])
     res = reg.dispatch(
-        "inventario.usar_consumible_curacion", ctx=None,
-        campaña_id=CAMP, personaje_id=PJ,
+        "inventario.usar_consumible_curacion",
+        ctx=None,
+        campaña_id=CAMP,
+        personaje_id=PJ,
     )
     assert res.ok is False
     # Verify HP didn't change
@@ -653,8 +793,10 @@ def test_usar_consumible_curacion_cantidad_explicita_respetada(entorno):
     reg, _, gestor = entorno
     _crear_ficha_hp(gestor, hp_actual=10, hp_max=20, inventario=[_pocion()])
     res = reg.dispatch(
-        "inventario.usar_consumible_curacion", ctx=None,
-        campaña_id=CAMP, personaje_id=PJ,
+        "inventario.usar_consumible_curacion",
+        ctx=None,
+        campaña_id=CAMP,
+        personaje_id=PJ,
         cantidad_curacion=7,
     )
     assert res.ok
@@ -669,8 +811,10 @@ def test_usar_consumible_curacion_formula_consumo_pocion(entorno):
     reg, _, gestor = entorno
     _crear_ficha_hp(gestor, hp_actual=10, hp_max=20, inventario=[_pocion(cantidad=1)])
     res = reg.dispatch(
-        "inventario.usar_consumible_curacion", ctx=None,
-        campaña_id=CAMP, personaje_id=PJ,
+        "inventario.usar_consumible_curacion",
+        ctx=None,
+        campaña_id=CAMP,
+        personaje_id=PJ,
     )
     assert res.ok
     assert res.datos["consumido"] is True
@@ -684,8 +828,10 @@ def test_usar_consumible_curacion_formula_evento_incluye_formula(entorno):
     reg, eventos, gestor = entorno
     _crear_ficha_hp(gestor, hp_actual=10, hp_max=20, inventario=[_pocion()])
     reg.dispatch(
-        "inventario.usar_consumible_curacion", ctx=None,
-        campaña_id=CAMP, personaje_id=PJ,
+        "inventario.usar_consumible_curacion",
+        ctx=None,
+        campaña_id=CAMP,
+        personaje_id=PJ,
     )
     ev = eventos.listar(CAMP)[1]
     assert ev.tipo == "curacion_aplicada"
@@ -697,8 +843,10 @@ def test_usar_consumible_curacion_cantidad_explicita_evento_sin_formula(entorno)
     reg, eventos, gestor = entorno
     _crear_ficha_hp(gestor, hp_actual=10, hp_max=20, inventario=[_pocion()])
     reg.dispatch(
-        "inventario.usar_consumible_curacion", ctx=None,
-        campaña_id=CAMP, personaje_id=PJ,
+        "inventario.usar_consumible_curacion",
+        ctx=None,
+        campaña_id=CAMP,
+        personaje_id=PJ,
         cantidad_curacion=5,
     )
     ev = eventos.listar(CAMP)[1]

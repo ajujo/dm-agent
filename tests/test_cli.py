@@ -74,9 +74,7 @@ def test_repl_tool_con_espacios_iniciales_se_reconoce_como_comando():
         procesar=lambda t: llamadas_procesar.append(t) or "no debería llamarse",
         ejecutar_tool_manual=lambda linea: llamadas_tool.append(linea) or "[tool] ok",
     )
-    code, salidas = _repl_con_inputs(
-        ctx, ['   /tool combate_atacar_enemigo {"a": 1}', "/salir"]
-    )
+    code, salidas = _repl_con_inputs(ctx, ['   /tool combate_atacar_enemigo {"a": 1}', "/salir"])
 
     assert code == 0
     assert llamadas_procesar == []  # nunca se envió al LLM
@@ -183,7 +181,9 @@ def test_ejecutar_tool_manual_invoca_dispatch_api_con_argumentos_correctos(tmp_p
     sesion = Sesion.crear(tmp_path / "sesiones", id="s-tool-1")
     ctx = _CtxFakeTool(registro, sesion)
 
-    salida = ctx.ejecutar_tool_manual(' ficha_leer {"campaña_id": "campana_tyr", "personaje_id": "tyr"}')
+    salida = ctx.ejecutar_tool_manual(
+        ' ficha_leer {"campaña_id": "campana_tyr", "personaje_id": "tyr"}'
+    )
 
     assert tool.llamadas == [{"campaña_id": "campana_tyr", "personaje_id": "tyr"}]
     assert "[tool] ficha_leer -> ok=True" in salida
@@ -247,9 +247,7 @@ def test_repl_tool_no_llama_al_cliente_llm():
         procesar=lambda t: llamadas_procesar.append(t) or "no debería llamarse",
         ejecutar_tool_manual=lambda linea: f"[tool] eco:{linea.strip()}",
     )
-    code, salidas = _repl_con_inputs(
-        ctx, ['/tool ficha_leer {"personaje_id": "tyr"}', "/salir"]
-    )
+    code, salidas = _repl_con_inputs(ctx, ['/tool ficha_leer {"personaje_id": "tyr"}', "/salir"])
 
     assert code == 0
     assert any("[tool] eco:ficha_leer" in s for s in salidas)
@@ -303,8 +301,12 @@ def _ficha_dict(personaje_id="tyr", hp_actual=1, hp_max=12, ca=16):
         "nivel": 2,
         "raza": "Humano",
         "atributos": {
-            "fuerza": 16, "destreza": 12, "constitucion": 14,
-            "inteligencia": 10, "sabiduria": 11, "carisma": 8,
+            "fuerza": 16,
+            "destreza": 12,
+            "constitucion": 14,
+            "inteligencia": 10,
+            "sabiduria": 11,
+            "carisma": 8,
         },
         "hp_max": hp_max,
         "hp_actual": hp_actual,
@@ -354,7 +356,13 @@ def test_comando_turno_usa_combate_activo(tmp_path):
     ctx, gestor_combate, _ = _entorno_comandos(tmp_path)
     combate = _combate_activo_dict(
         orden_iniciativa=[
-            {"participante_id": "tyr", "nombre": "Tyr", "tipo": "personaje", "iniciativa": 15, "es_personaje": True},
+            {
+                "participante_id": "tyr",
+                "nombre": "Tyr",
+                "tipo": "personaje",
+                "iniciativa": 15,
+                "es_personaje": True,
+            },
             {"participante_id": "rata_1", "nombre": "Rata", "tipo": "enemigo", "iniciativa": 8},
         ],
     )
@@ -376,8 +384,12 @@ def test_comando_reacciones_usa_combate_activo(tmp_path):
     combate = _combate_activo_dict(
         propuestas_reaccion=[
             PropuestaReaccion(
-                id="reaccion_f8b95457", combate_id="combate_aa6049b2", ronda=1,
-                tipo="ataque_oportunidad", quien_reacciona_id="rata_1", objetivo_id="tyr",
+                id="reaccion_f8b95457",
+                combate_id="combate_aa6049b2",
+                ronda=1,
+                tipo="ataque_oportunidad",
+                quien_reacciona_id="rata_1",
+                objetivo_id="tyr",
             )
         ]
     )
@@ -408,17 +420,25 @@ def test_comando_ficha_usa_personaje_activo(tmp_path):
 
 def test_comando_ficha_sin_personaje_activo(tmp_path):
     ctx, _, _ = _entorno_comandos(tmp_path)
-    assert ctx.comando_ficha() == "[comando] No se conoce personaje activo. Usa /tool ficha_leer {...}"
+    assert (
+        ctx.comando_ficha() == "[comando] No se conoce personaje activo. Usa /tool ficha_leer {...}"
+    )
 
 
 def test_comando_estado_resumen_compacto(tmp_path):
     ctx, gestor_combate, gestor_estado = _entorno_comandos(tmp_path)
-    gestor_estado.guardar_ficha(CAMP_COMANDOS, Ficha.model_validate(_ficha_dict(hp_actual=1, hp_max=12, ca=16)))
+    gestor_estado.guardar_ficha(
+        CAMP_COMANDOS, Ficha.model_validate(_ficha_dict(hp_actual=1, hp_max=12, ca=16))
+    )
     combate = _combate_activo_dict(
         ronda=3,
         enemigos=[
-            EnemigoCombate(id="rata_1", nombre="Rata 1", hp_max=5, hp_actual=0, ca=12, estado="derrotado"),
-            EnemigoCombate(id="rata_2", nombre="Rata 2", hp_max=5, hp_actual=0, ca=12, estado="derrotado"),
+            EnemigoCombate(
+                id="rata_1", nombre="Rata 1", hp_max=5, hp_actual=0, ca=12, estado="derrotado"
+            ),
+            EnemigoCombate(
+                id="rata_2", nombre="Rata 2", hp_max=5, hp_actual=0, ca=12, estado="derrotado"
+            ),
         ],
     )
     gestor_combate.guardar(combate)
@@ -493,6 +513,7 @@ def test_repl_enruta_comandos_comodos_sin_tocar_procesar():
 
 # --- F5.7a.2: estado_vital en /estado y /cerrar ---------------------------
 
+
 def _ficha_dict_0hp(
     personaje_id="tyr",
     hp_max=12,
@@ -509,8 +530,12 @@ def _ficha_dict_0hp(
         "nivel": 2,
         "raza": "Humano",
         "atributos": {
-            "fuerza": 16, "destreza": 12, "constitucion": 14,
-            "inteligencia": 10, "sabiduria": 11, "carisma": 8,
+            "fuerza": 16,
+            "destreza": 12,
+            "constitucion": 14,
+            "inteligencia": 10,
+            "sabiduria": 11,
+            "carisma": 8,
         },
         "hp_max": hp_max,
         "hp_actual": 0,
@@ -590,6 +615,7 @@ def test_comando_estado_no_muestra_estado_vital_con_hp_positivo(tmp_path):
 
 # --- F5.7a.3: estado estable persistente ------------------------------------
 
+
 def test_comando_estado_muestra_estable_despues_estabilizar(tmp_path):
     """F5.7a.3: /estado muestra 'estable' cuando HP=0 y estabilizado=True."""
     ctx, gestor_combate, gestor_estado = _entorno_comandos(tmp_path)
@@ -607,6 +633,7 @@ def test_comando_estado_muestra_estable_despues_estabilizar(tmp_path):
 
 
 # --- A-3: Debug logging en _inferir_personaje_id fallback --------------------
+
 
 def test_inferir_personaje_id_debug_log_cuando_no_se_puede_inferir(tmp_path, capfd):
     """A-3: _inferir_personaje_id emite un mensaje de debug cuando retorna None."""

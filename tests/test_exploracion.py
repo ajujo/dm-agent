@@ -37,8 +37,12 @@ def _ficha_hp(
         raza="Humano",
         trasfondo="Soldado",
         atributos=Atributos(
-            fuerza=16, destreza=14, constitucion=14,
-            inteligencia=10, sabiduria=12, carisma=8,
+            fuerza=16,
+            destreza=14,
+            constitucion=14,
+            inteligencia=10,
+            sabiduria=12,
+            carisma=8,
         ),
         hp_max=hp_max,
         hp_actual=hp_actual,
@@ -191,7 +195,9 @@ def test_moverse_devuelve_continuidad(entorno):
     assert res.datos["accion"] == "moverse"
     assert "resumen" in res.datos
     # No inicia combate automáticamente
-    assert res.datos.get("cambia_escena") is not True or True  # puede cambiar escena pero no combate
+    assert (
+        res.datos.get("cambia_escena") is not True or True
+    )  # puede cambiar escena pero no combate
 
 
 def test_explorar_direccion_devuelve_continuidad(entorno):
@@ -482,7 +488,9 @@ def test_prompt_contiene_regla_exploracion():
 
     prompt = cargar_prompt(SYSTEM_DM_MINIMO)
     assert "exploracion_resolver_accion" in prompt
-    assert "Exploración fuera de combate" in prompt or "exploración fuera de combate" in prompt.lower()
+    assert (
+        "Exploración fuera de combate" in prompt or "exploración fuera de combate" in prompt.lower()
+    )
 
 
 def test_prompt_prohibe_inventar_dano_trampas():

@@ -77,7 +77,9 @@ class _ToolFichaLeer(_ToolFichaBase):
         campaña_id = args.get("campaña_id")
         personaje_id = args.get("personaje_id")
         if not campaña_id or not personaje_id:
-            return ResultadoHerramienta(ok=False, errores=["faltan 'campaña_id' y/o 'personaje_id'"])
+            return ResultadoHerramienta(
+                ok=False, errores=["faltan 'campaña_id' y/o 'personaje_id'"]
+            )
         if not self.gestor.existe_campaña(campaña_id):
             return ResultadoHerramienta(ok=False, errores=[f"campaña no existe: {campaña_id!r}"])
         try:
@@ -172,7 +174,9 @@ class _ToolFichaActualizar(_ToolFichaBase):
         personaje_id = args.get("personaje_id")
         cambios = args.get("cambios")
         if not campaña_id or not personaje_id:
-            return ResultadoHerramienta(ok=False, errores=["faltan 'campaña_id' y/o 'personaje_id'"])
+            return ResultadoHerramienta(
+                ok=False, errores=["faltan 'campaña_id' y/o 'personaje_id'"]
+            )
         if not isinstance(cambios, dict) or not cambios:
             return ResultadoHerramienta(ok=False, errores=["'cambios' debe ser un objeto no vacío"])
 

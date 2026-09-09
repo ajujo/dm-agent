@@ -97,7 +97,9 @@ class ConstructorContextoMemoria:
 
         bloques: list[str] = []
         if pnjs:
-            bloques += ["### PNJ", ""] + [_linea_entidad(p, sufijo_nombre=p.rol or "") for p in pnjs]
+            bloques += ["### PNJ", ""] + [
+                _linea_entidad(p, sufijo_nombre=p.rol or "") for p in pnjs
+            ]
         if lugares:
             if bloques:
                 bloques.append("")

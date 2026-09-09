@@ -17,8 +17,9 @@ def _entrada(contenido="Tyr acepta el pacto.", **kw):
 
 
 def test_crear_entrada_valida():
-    e = _entrada(titulo="El pacto", tags=["bruja"], importancia=4, origen="agente",
-                 sesion_id="sesion_001")
+    e = _entrada(
+        titulo="El pacto", tags=["bruja"], importancia=4, origen="agente", sesion_id="sesion_001"
+    )
     assert isinstance(e, EntradaNarrativa)
     assert e.id and e.timestamp
     assert e.campaña_id == CAMP
@@ -55,8 +56,9 @@ def test_origen_invalido_rechazado():
 
 def test_registrar_crea_jsonl_y_markdown(tmp_path):
     g = GestorMemoriaNarrativa(tmp_path)
-    g.registrar_entrada(_entrada(titulo="El pacto", tags=["bruja", "ruinas"],
-                                 importancia=4, origen="agente"))
+    g.registrar_entrada(
+        _entrada(titulo="El pacto", tags=["bruja", "ruinas"], importancia=4, origen="agente")
+    )
     assert g.ruta_entradas(CAMP).is_file()
     assert g.ruta_bitacora(CAMP).is_file()
     md = g.ruta_bitacora(CAMP).read_text(encoding="utf-8")

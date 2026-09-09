@@ -31,8 +31,12 @@ def _ficha_dict(personaje_id="pj_tyr", hp_actual=20, hp_max=20, ca=14):
         "nivel": 2,
         "raza": "Humano",
         "atributos": {
-            "fuerza": 16, "destreza": 12, "constitucion": 14,
-            "inteligencia": 10, "sabiduria": 11, "carisma": 8,
+            "fuerza": 16,
+            "destreza": 12,
+            "constitucion": 14,
+            "inteligencia": 10,
+            "sabiduria": 11,
+            "carisma": 8,
         },
         "hp_max": hp_max,
         "hp_actual": hp_actual,
@@ -185,8 +189,15 @@ def test_ataque_no_rompe_campos_existentes_del_resultado(entorno, monkeypatch):
     res = _atacar_enemigo(reg, combate_id)
     assert res.ok
     campos_previos = [
-        "impacta", "critico", "pifia", "dano", "tipo_dano",
-        "hp_antes", "hp_despues", "estado", "combate",
+        "impacta",
+        "critico",
+        "pifia",
+        "dano",
+        "tipo_dano",
+        "hp_antes",
+        "hp_despues",
+        "estado",
+        "combate",
     ]
     for campo in campos_previos:
         assert campo in res.datos
@@ -270,7 +281,10 @@ def test_ataque_enemigo_no_avanza_turno(entorno, monkeypatch):
     combate_id = _iniciar(reg).datos["combate"]["id"]
     monkeypatch.setattr("dm_agent.herramientas.combate._tirar_d20", lambda mod, semilla: 15)
     reg.dispatch(
-        "combate.tirar_iniciativa", ctx=None, campaña_id=CAMP, combate_id=combate_id,
+        "combate.tirar_iniciativa",
+        ctx=None,
+        campaña_id=CAMP,
+        combate_id=combate_id,
         personaje={"id": "pj_tyr"},
     )
     indice_antes = gestor.cargar(CAMP, combate_id).indice_turno_actual
@@ -381,7 +395,10 @@ def test_ataque_personaje_no_avanza_turno(entorno, monkeypatch):
     combate_id = _iniciar(reg).datos["combate"]["id"]
     monkeypatch.setattr("dm_agent.herramientas.combate._tirar_d20", lambda mod, semilla: 15)
     reg.dispatch(
-        "combate.tirar_iniciativa", ctx=None, campaña_id=CAMP, combate_id=combate_id,
+        "combate.tirar_iniciativa",
+        ctx=None,
+        campaña_id=CAMP,
+        combate_id=combate_id,
         personaje={"id": "pj_tyr"},
     )
     indice_antes = gestor.cargar(CAMP, combate_id).indice_turno_actual
@@ -517,7 +534,10 @@ def test_eventos_incluyen_modo_tirada_y_tiradas_d20(entorno, monkeypatch):
     _mock_dano(monkeypatch, 4)
 
     _atacar_enemigo(
-        reg, combate_id, modo_tirada="ventaja", motivo_modificador="Tyr ve una abertura",
+        reg,
+        combate_id,
+        modo_tirada="ventaja",
+        motivo_modificador="Tyr ve una abertura",
     )
     evento = next(e for e in eventos.listar(CAMP) if e.tipo == "ataque_enemigo_resuelto")
     assert evento.datos["modo_tirada"] == "ventaja"
@@ -563,9 +583,17 @@ def test_dispatch_api_atacar_enemigo_acepta_campos_nuevos(entorno, monkeypatch):
     _mock_dano(monkeypatch, 4)
 
     res = reg.dispatch_api(
-        "combate_atacar_enemigo", ctx=None, campaña_id=CAMP, combate_id=combate_id,
-        atacante_id="pj_tyr", enemigo_id="rata_1", modificador_ataque=5, dano="1d8+3",
-        modo_tirada="ventaja", modificador_situacional=2, motivo_modificador="ventaja narrativa",
+        "combate_atacar_enemigo",
+        ctx=None,
+        campaña_id=CAMP,
+        combate_id=combate_id,
+        atacante_id="pj_tyr",
+        enemigo_id="rata_1",
+        modificador_ataque=5,
+        dano="1d8+3",
+        modo_tirada="ventaja",
+        modificador_situacional=2,
+        motivo_modificador="ventaja narrativa",
     )
     assert res.ok
     assert res.datos["modo_tirada"] == "ventaja"
@@ -581,9 +609,17 @@ def test_dispatch_api_atacar_personaje_acepta_campos_nuevos(entorno, monkeypatch
     _mock_dano(monkeypatch, 3)
 
     res = reg.dispatch_api(
-        "combate_atacar_personaje", ctx=None, campaña_id=CAMP, combate_id=combate_id,
-        enemigo_id="rata_1", personaje_id="pj_tyr", modificador_ataque=4, dano="1d6+2",
-        modo_tirada="desventaja", modificador_situacional=-2, motivo_modificador="desventaja narrativa",
+        "combate_atacar_personaje",
+        ctx=None,
+        campaña_id=CAMP,
+        combate_id=combate_id,
+        enemigo_id="rata_1",
+        personaje_id="pj_tyr",
+        modificador_ataque=4,
+        dano="1d6+2",
+        modo_tirada="desventaja",
+        modificador_situacional=-2,
+        motivo_modificador="desventaja narrativa",
     )
     assert res.ok
     assert res.datos["modo_tirada"] == "desventaja"
@@ -619,13 +655,19 @@ def test_f652c_ataque_fuera_de_turno_devuelve_aviso(entorno, monkeypatch):
     combate_id = _iniciar(reg).datos["combate"]["id"]
     # Tirar iniciativa: pj_tyr=15, rata_1=8 → orden: pj_tyr, rata_1
     reg.dispatch(
-        "combate.tirar_iniciativa", ctx=None, campaña_id=CAMP, combate_id=combate_id,
+        "combate.tirar_iniciativa",
+        ctx=None,
+        campaña_id=CAMP,
+        combate_id=combate_id,
         personaje={"id": "pj_tyr"},
         semilla=42,
     )
     # Avanzar turno para que sea el turno de rata_1.
     reg.dispatch(
-        "combate.avanzar_turno", ctx=None, campaña_id=CAMP, combate_id=combate_id,
+        "combate.avanzar_turno",
+        ctx=None,
+        campaña_id=CAMP,
+        combate_id=combate_id,
     )
     _mock_tiradas(monkeypatch, 10)
     _mock_dano(monkeypatch, 4)
@@ -644,7 +686,10 @@ def test_f652c_ataque_en_turno_correcto_aviso_vacio(entorno, monkeypatch):
     combate_id = _iniciar(reg).datos["combate"]["id"]
     # Tirar iniciativa: pj_tyr primero.
     reg.dispatch(
-        "combate.tirar_iniciativa", ctx=None, campaña_id=CAMP, combate_id=combate_id,
+        "combate.tirar_iniciativa",
+        ctx=None,
+        campaña_id=CAMP,
+        combate_id=combate_id,
         personaje={"id": "pj_tyr"},
         semilla=42,
     )
@@ -741,12 +786,18 @@ def test_f652c_avanzar_turno_no_regresion(entorno, monkeypatch):
     reg, _, _, _ = entorno
     combate_id = _iniciar(reg).datos["combate"]["id"]
     reg.dispatch(
-        "combate.tirar_iniciativa", ctx=None, campaña_id=CAMP, combate_id=combate_id,
+        "combate.tirar_iniciativa",
+        ctx=None,
+        campaña_id=CAMP,
+        combate_id=combate_id,
         personaje={"id": "pj_tyr"},
         semilla=42,
     )
     res = reg.dispatch(
-        "combate.avanzar_turno", ctx=None, campaña_id=CAMP, combate_id=combate_id,
+        "combate.avanzar_turno",
+        ctx=None,
+        campaña_id=CAMP,
+        combate_id=combate_id,
     )
     assert res.ok
     # El turno avanzó (ya no es pj_tyr).
@@ -777,7 +828,10 @@ def test_f653a_atacar_personaje_fuera_de_turno_genera_aviso(entorno, monkeypatch
     combate_id = _iniciar(reg).datos["combate"]["id"]
     monkeypatch.setattr("dm_agent.herramientas.combate._tirar_d20", lambda mod, semilla: 15)
     reg.dispatch(
-        "combate.tirar_iniciativa", ctx=None, campaña_id=CAMP, combate_id=combate_id,
+        "combate.tirar_iniciativa",
+        ctx=None,
+        campaña_id=CAMP,
+        combate_id=combate_id,
         personaje={"id": "pj_tyr"},
     )
     # Iniciativa creada; el turno actual es pj_tyr (índice 0).
@@ -801,17 +855,26 @@ def test_f653a_atacar_personaje_en_turno_correcto_sin_aviso(entorno, monkeypatch
     combate_id = _iniciar(reg).datos["combate"]["id"]
     monkeypatch.setattr("dm_agent.herramientas.combate._tirar_d20", lambda mod, semilla: 15)
     reg.dispatch(
-        "combate.tirar_iniciativa", ctx=None, campaña_id=CAMP, combate_id=combate_id,
+        "combate.tirar_iniciativa",
+        ctx=None,
+        campaña_id=CAMP,
+        combate_id=combate_id,
         personaje={"id": "pj_tyr"},
     )
     # Avanzamos al turno del enemigo (rata_1).
     reg.dispatch(
-        "combate.avanzar_turno", ctx=None, campaña_id=CAMP, combate_id=combate_id,
+        "combate.avanzar_turno",
+        ctx=None,
+        campaña_id=CAMP,
+        combate_id=combate_id,
     )
     combate = gestor.cargar(CAMP, combate_id)
-    assert combate.orden_iniciativa[
-        combate.indice_turno_actual % len(combate.orden_iniciativa)
-    ].participante_id == "rata_1"
+    assert (
+        combate.orden_iniciativa[
+            combate.indice_turno_actual % len(combate.orden_iniciativa)
+        ].participante_id
+        == "rata_1"
+    )
 
     _mock_tiradas(monkeypatch, 12)
     _mock_dano(monkeypatch, 3)

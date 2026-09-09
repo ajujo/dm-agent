@@ -56,9 +56,7 @@ def _parsear_cierre(texto: str) -> tuple[str, str]:
 
 
 class CierreSesionNarrativa:
-    def __init__(
-        self, cliente_llm: ClienteLLM, gestor_memoria: GestorMemoriaNarrativa
-    ) -> None:
+    def __init__(self, cliente_llm: ClienteLLM, gestor_memoria: GestorMemoriaNarrativa) -> None:
         self.cliente = cliente_llm
         self.memoria = gestor_memoria
         self.system_prompt = cargar_prompt(CIERRE_SESION)
@@ -81,16 +79,26 @@ class CierreSesionNarrativa:
         texto_resumen, texto_prep = _parsear_cierre(contenido)
 
         entrada_resumen = crear_entrada(
-            campaña_id, "resumen", texto_resumen,
-            titulo="Resumen de cierre", tags=["resumen", "cierre"],
-            importancia=5, origen="resumen", sesion_id=sesion_id,
+            campaña_id,
+            "resumen",
+            texto_resumen,
+            titulo="Resumen de cierre",
+            tags=["resumen", "cierre"],
+            importancia=5,
+            origen="resumen",
+            sesion_id=sesion_id,
         )
         self.memoria.registrar_entrada(entrada_resumen)
 
         entrada_prep = crear_entrada(
-            campaña_id, "siguiente_sesion", texto_prep,
-            titulo="Preparación de próxima sesión", tags=["preparacion", "siguiente_sesion"],
-            importancia=5, origen="resumen", sesion_id=sesion_id,
+            campaña_id,
+            "siguiente_sesion",
+            texto_prep,
+            titulo="Preparación de próxima sesión",
+            tags=["preparacion", "siguiente_sesion"],
+            importancia=5,
+            origen="resumen",
+            sesion_id=sesion_id,
         )
         self.memoria.registrar_entrada(entrada_prep)
 

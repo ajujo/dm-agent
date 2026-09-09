@@ -70,9 +70,7 @@ def test_guardar_ficha_valida(registro):
 
 
 def test_guardar_ficha_invalida(registro):
-    res = registro.dispatch(
-        "ficha.guardar", ctx=None, campaña_id=CAMP, ficha=_ficha_dict(nivel=0)
-    )
+    res = registro.dispatch("ficha.guardar", ctx=None, campaña_id=CAMP, ficha=_ficha_dict(nivel=0))
     assert res.ok is False
     assert res.errores
 
@@ -214,8 +212,6 @@ def test_schemas_disponibles_tienen_nombres_api(registro):
 
 def test_dispatch_api_ficha_leer(registro):
     registro.dispatch_api("ficha_guardar", ctx=None, campaña_id=CAMP, ficha=_ficha_dict())
-    res = registro.dispatch_api(
-        "ficha_leer", ctx=None, campaña_id=CAMP, personaje_id="pj_tyr"
-    )
+    res = registro.dispatch_api("ficha_leer", ctx=None, campaña_id=CAMP, personaje_id="pj_tyr")
     assert res.ok
     assert res.datos["ficha"]["id"] == "pj_tyr"

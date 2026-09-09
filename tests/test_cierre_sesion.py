@@ -73,7 +73,9 @@ def test_parseo_con_encabezados(entorno):
 
 def test_degradacion_sin_encabezados(tmp_path):
     memoria = GestorMemoriaNarrativa(tmp_path)
-    cierre = CierreSesionNarrativa(FakeCliente(contenido="Solo texto plano sin encabezados."), memoria)
+    cierre = CierreSesionNarrativa(
+        FakeCliente(contenido="Solo texto plano sin encabezados."), memoria
+    )
     res = cierre.cerrar_sesion(CAMP, SES, "algo")
     assert res["resumen"].contenido == "Solo texto plano sin encabezados."
     assert "Pendiente de preparar" in res["preparacion"].contenido

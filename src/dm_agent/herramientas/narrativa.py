@@ -66,13 +66,17 @@ class _ToolNarrativaRegistrar(_ToolNarrativaBase):
             return ResultadoHerramienta(
                 ok=False, errores=["faltan 'campaña_id', 'tipo' y/o 'contenido'"]
             )
-        extra = {k: args[k] for k in _CAMPOS_ENTRADA if k in args and k not in ("tipo", "contenido")}
+        extra = {
+            k: args[k] for k in _CAMPOS_ENTRADA if k in args and k not in ("tipo", "contenido")
+        }
         try:
             entrada = crear_entrada(campaña_id, tipo, contenido, **extra)
         except ValidationError as e:
             return ResultadoHerramienta(
                 ok=False,
-                errores=[f"{'.'.join(str(x) for x in err['loc'])}: {err['msg']}" for err in e.errors()],
+                errores=[
+                    f"{'.'.join(str(x) for x in err['loc'])}: {err['msg']}" for err in e.errors()
+                ],
             )
         self.gestor.registrar_entrada(entrada)
         return ResultadoHerramienta(ok=True, datos={"entrada": entrada.model_dump(mode="json")})

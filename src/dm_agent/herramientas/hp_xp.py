@@ -180,7 +180,9 @@ class _ToolAplicarDaño(_ToolHpXpBase):
             "hp_antes": hp_antes,
             "hp_despues": hp_despues,
             "hp_max": actualizada.hp_max,
-            "estado_vital": estado_vital(hp_despues, actualizada.hp_max, exitos, fallos, estabilizado),
+            "estado_vital": estado_vital(
+                hp_despues, actualizada.hp_max, exitos, fallos, estabilizado
+            ),
         }
         if hp_despues == 0:
             data["salvaciones_muerte"] = {"exitos": exitos, "fallos": fallos}
@@ -234,7 +236,9 @@ class _ToolAplicarCuracion(_ToolHpXpBase):
         exitos_antes = getattr(ficha, "salvaciones_muerte_exitos", 0)
         fallos_antes = getattr(ficha, "salvaciones_muerte_fallos", 0)
         estabilizado_antes = getattr(ficha, "estabilizado", False)
-        ev_antes = estado_vital(hp_antes, ficha.hp_max, exitos_antes, fallos_antes, estabilizado_antes)
+        ev_antes = estado_vital(
+            hp_antes, ficha.hp_max, exitos_antes, fallos_antes, estabilizado_antes
+        )
 
         # Personaje ya a máximo: aviso suave
         if hp_antes >= ficha.hp_max:
@@ -467,15 +471,13 @@ class _ToolTirarSalvacionMuerte(_ToolHpXpBase):
 
         if estabilizado:
             return ResultadoHerramienta(
-                ok=False, errores=[f"{ficha.id} ya está estabilizado, no necesita salvación de muerte"]
+                ok=False,
+                errores=[f"{ficha.id} ya está estabilizado, no necesita salvación de muerte"],
             )
         if exitos >= 3 or fallos >= 3:
             return ResultadoHerramienta(
                 ok=False,
-                errores=[
-                    f"{ficha.id} ya tiene resultado final "
-                    f"(éxitos={exitos}, fallos={fallos})"
-                ],
+                errores=[f"{ficha.id} ya tiene resultado final (éxitos={exitos}, fallos={fallos})"],
             )
 
         # Tirar d20
@@ -589,9 +591,7 @@ class _ToolAplicarDescanso(_ToolHpXpBase):
     def ejecutar(self, ctx: Any, **args: Any) -> ResultadoHerramienta:
         tipo = args.get("tipo")
         if tipo not in ("corto", "largo"):
-            return ResultadoHerramienta(
-                ok=False, errores=["'tipo' debe ser 'corto' o 'largo'"]
-            )
+            return ResultadoHerramienta(ok=False, errores=["'tipo' debe ser 'corto' o 'largo'"])
         ficha, err = self._cargar(args.get("campaña_id"), args.get("personaje_id"))
         if err:
             return err
@@ -605,7 +605,9 @@ class _ToolAplicarDescanso(_ToolHpXpBase):
         exitos_antes = getattr(ficha, "salvaciones_muerte_exitos", 0)
         fallos_antes = getattr(ficha, "salvaciones_muerte_fallos", 0)
         estabilizado_antes = getattr(ficha, "estabilizado", False)
-        ev_antes = estado_vital(hp_antes, ficha.hp_max, exitos_antes, fallos_antes, estabilizado_antes)
+        ev_antes = estado_vital(
+            hp_antes, ficha.hp_max, exitos_antes, fallos_antes, estabilizado_antes
+        )
 
         avisos: list[str] = []
 
@@ -704,7 +706,10 @@ class _ToolEstabilizarPersonaje(_ToolHpXpBase):
         "properties": {
             "campaña_id": {"type": "string"},
             "personaje_id": {"type": "string"},
-            "motivo": {"type": "string", "description": "Motivo narrativo (medicina, magia, etc.)."},
+            "motivo": {
+                "type": "string",
+                "description": "Motivo narrativo (medicina, magia, etc.).",
+            },
         },
         "required": ["campaña_id", "personaje_id"],
         "additionalProperties": False,
@@ -731,9 +736,7 @@ class _ToolEstabilizarPersonaje(_ToolHpXpBase):
             )
 
         if exitos >= 3:
-            return ResultadoHerramienta(
-                ok=False, errores=[f"{ficha.id} ya está estable."]
-            )
+            return ResultadoHerramienta(ok=False, errores=[f"{ficha.id} ya está estable."])
 
         dump = ficha.model_dump()
         dump["salvaciones_muerte_exitos"] = 0
@@ -772,9 +775,7 @@ class _ToolEstabilizarPersonaje(_ToolHpXpBase):
         )
 
 
-def crear_tools_hp_xp(
-    gestor: GestorEstado, registro_eventos: RegistroEventosEstado
-) -> list[Any]:
+def crear_tools_hp_xp(gestor: GestorEstado, registro_eventos: RegistroEventosEstado) -> list[Any]:
     """Crea las siete tools de HP/XP enlazadas a `GestorEstado` y al registro de eventos."""
     return [
         _ToolAplicarDaño(gestor, registro_eventos),

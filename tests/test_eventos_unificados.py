@@ -29,8 +29,12 @@ def _ficha_dict(hp_actual=20, hp_max=20, xp=100):
         "raza": "Humano",
         "trasfondo": "Soldado",
         "atributos": {
-            "fuerza": 16, "destreza": 12, "constitucion": 14,
-            "inteligencia": 10, "sabiduria": 11, "carisma": 8,
+            "fuerza": 16,
+            "destreza": 12,
+            "constitucion": 14,
+            "inteligencia": 10,
+            "sabiduria": 11,
+            "carisma": 8,
         },
         "hp_max": hp_max,
         "hp_actual": hp_actual,
@@ -48,8 +52,9 @@ def test_nucleo_evento_es_el_canonico():
 
 
 def test_crear_evento_canonico_valido():
-    ev = crear_evento("daño_aplicado", actor="dm", objetivo=PJ, tool="hp_xp.aplicar_daño",
-                       datos={"cantidad": 5})
+    ev = crear_evento(
+        "daño_aplicado", actor="dm", objetivo=PJ, tool="hp_xp.aplicar_daño", datos={"cantidad": 5}
+    )
     assert isinstance(ev, EventoCanonico)
     assert ev.id and ev.tipo == "daño_aplicado"
     assert ev.version_schema == 1
@@ -72,8 +77,13 @@ def test_bus_publica_evento_canonico():
 
 def test_registrar_y_leer_jsonl(tmp_path):
     reg = RegistroEventosEstado(tmp_path)
-    ev = crear_evento("daño_aplicado", actor="dm", objetivo=PJ, tool="hp_xp.aplicar_daño",
-                      datos={"cantidad": 7, "hp_antes": 18, "hp_despues": 11})
+    ev = crear_evento(
+        "daño_aplicado",
+        actor="dm",
+        objetivo=PJ,
+        tool="hp_xp.aplicar_daño",
+        datos={"cantidad": 7, "hp_antes": 18, "hp_despues": 11},
+    )
     reg.registrar(CAMP, ev)
     leidos = reg.listar(CAMP)
     assert len(leidos) == 1

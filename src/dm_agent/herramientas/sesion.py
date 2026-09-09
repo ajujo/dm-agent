@@ -108,8 +108,6 @@ class _ToolSesionCerrarTexto(_ToolSesionBase):
         return ResultadoHerramienta(ok=True, datos=_salida(entradas))
 
 
-def crear_tools_sesion(
-    cierre: CierreSesionNarrativa, dir_sesiones: Path | str
-) -> list[Any]:
+def crear_tools_sesion(cierre: CierreSesionNarrativa, dir_sesiones: Path | str) -> list[Any]:
     """Crea las tools de cierre de sesión."""
     return [_ToolSesionCerrar(cierre, dir_sesiones), _ToolSesionCerrarTexto(cierre)]

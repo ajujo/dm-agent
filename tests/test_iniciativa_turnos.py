@@ -17,7 +17,13 @@ from dm_agent.herramientas.registro import RegistroHerramientas
 CAMP = "campana_demo"
 
 _ENEMIGO_RATA = {"id": "rata_1", "nombre": "Rata gigante", "hp_max": 7, "hp_actual": 7, "ca": 12}
-_ENEMIGO_RATA_2 = {"id": "rata_2", "nombre": "Rata gigante 2", "hp_max": 7, "hp_actual": 7, "ca": 12}
+_ENEMIGO_RATA_2 = {
+    "id": "rata_2",
+    "nombre": "Rata gigante 2",
+    "hp_max": 7,
+    "hp_actual": 7,
+    "ca": 12,
+}
 
 
 @pytest.fixture
@@ -169,7 +175,10 @@ def test_avanzar_turno_avanza_al_siguiente(entorno, monkeypatch):
     _tirar_iniciativa(reg, combate_id)
 
     res = reg.dispatch(
-        "combate.avanzar_turno", ctx=None, campaña_id=CAMP, combate_id=combate_id,
+        "combate.avanzar_turno",
+        ctx=None,
+        campaña_id=CAMP,
+        combate_id=combate_id,
         motivo="Tyr termina su acción",
     )
     assert res.ok
@@ -205,7 +214,10 @@ def test_avanzar_turno_registra_evento(entorno, monkeypatch):
     _tirar_iniciativa(reg, combate_id)
 
     reg.dispatch(
-        "combate.avanzar_turno", ctx=None, campaña_id=CAMP, combate_id=combate_id,
+        "combate.avanzar_turno",
+        ctx=None,
+        campaña_id=CAMP,
+        combate_id=combate_id,
         motivo="fin de acción",
     )
     tipos = [e.tipo for e in eventos.listar(CAMP)]
@@ -251,9 +263,9 @@ def test_avanzar_turno_salta_enemigo_derrotado(entorno, monkeypatch):
 def test_avanzar_turno_llega_a_enemigo_activo_tras_varios_derrotados(entorno, monkeypatch):
     reg, _, _ = entorno
     rata_3 = {**_ENEMIGO_RATA, "id": "rata_3", "nombre": "Rata gigante 3"}
-    combate_id = _iniciar(
-        reg, enemigos=[_ENEMIGO_RATA, _ENEMIGO_RATA_2, rata_3]
-    ).datos["combate"]["id"]
+    combate_id = _iniciar(reg, enemigos=[_ENEMIGO_RATA, _ENEMIGO_RATA_2, rata_3]).datos["combate"][
+        "id"
+    ]
     _mock_tirar_d20(monkeypatch, [15, 10, 8, 5])  # orden: pj_tyr, rata_1, rata_2, rata_3
     _tirar_iniciativa(reg, combate_id)
     _dano_enemigo(reg, combate_id, "rata_1", 7)
@@ -308,12 +320,20 @@ def test_semilla_es_reproducible(entorno):
     combate_id_2 = _iniciar(reg, campaña_id="otra_campana").datos["combate"]["id"]
 
     r1 = reg.dispatch(
-        "combate.tirar_iniciativa", ctx=None, campaña_id=CAMP, combate_id=combate_id_1,
-        personaje={"id": "pj_tyr", "mod_destreza": 2}, semilla=42,
+        "combate.tirar_iniciativa",
+        ctx=None,
+        campaña_id=CAMP,
+        combate_id=combate_id_1,
+        personaje={"id": "pj_tyr", "mod_destreza": 2},
+        semilla=42,
     )
     r2 = reg.dispatch(
-        "combate.tirar_iniciativa", ctx=None, campaña_id="otra_campana", combate_id=combate_id_2,
-        personaje={"id": "pj_tyr", "mod_destreza": 2}, semilla=42,
+        "combate.tirar_iniciativa",
+        ctx=None,
+        campaña_id="otra_campana",
+        combate_id=combate_id_2,
+        personaje={"id": "pj_tyr", "mod_destreza": 2},
+        semilla=42,
     )
     assert r1.ok and r2.ok
     assert r1.datos["orden_iniciativa"] == r2.datos["orden_iniciativa"]

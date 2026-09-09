@@ -94,7 +94,15 @@ def test_prompt_indica_cero_hp_significa_no_actuar_normalmente():
 
 def test_prompt_exige_usar_campos_de_tool_tras_caida():
     """F5.7b.2: el prompt exige usar explícitamente los campos de la tool."""
-    for campo in ["tipo", "severidad", "resumen", "nueva_escena", "ganchos", "efectos", "advertencias"]:
+    for campo in [
+        "tipo",
+        "severidad",
+        "resumen",
+        "nueva_escena",
+        "ganchos",
+        "efectos",
+        "advertencias",
+    ]:
         assert campo in _PROMPT
 
 
@@ -474,7 +482,10 @@ def test_reintenta_una_vez_y_luego_devuelve_respuesta_real(tmp_path):
     cliente = FakeClienteSecuencia([_resp(simulada), _resp("Tyr abre la puerta del sótano.")])
     sesion = Sesion.crear(tmp_path / "sesiones", id="sesion-tool-disc-1")
     agente = AgenteDM(
-        cliente, RegistroHerramientas(), sesion, system_prompt="SYSTEM-BASE-DM",
+        cliente,
+        RegistroHerramientas(),
+        sesion,
+        system_prompt="SYSTEM-BASE-DM",
     )
 
     salida = agente.responder("Lee la ficha de Tyr.")
@@ -483,9 +494,7 @@ def test_reintenta_una_vez_y_luego_devuelve_respuesta_real(tmp_path):
     assert len(cliente.llamadas) == 2
     # el mensaje correctivo se inyectó como turno intermedio antes del segundo chat().
     segunda_llamada = cliente.llamadas[1]
-    assert any(
-        m["role"] == "user" and "prohibido" in m["content"].lower() for m in segunda_llamada
-    )
+    assert any(m["role"] == "user" and "prohibido" in m["content"].lower() for m in segunda_llamada)
 
 
 def test_no_reintenta_mas_de_una_vez_por_turno(tmp_path):
@@ -494,7 +503,10 @@ def test_no_reintenta_mas_de_una_vez_por_turno(tmp_path):
     cliente = FakeClienteSecuencia([_resp(simulada_1), _resp(simulada_2)])
     sesion = Sesion.crear(tmp_path / "sesiones", id="sesion-tool-disc-2")
     agente = AgenteDM(
-        cliente, RegistroHerramientas(), sesion, system_prompt="SYSTEM-BASE-DM",
+        cliente,
+        RegistroHerramientas(),
+        sesion,
+        system_prompt="SYSTEM-BASE-DM",
     )
 
     salida = agente.responder("Lee la ficha de Tyr.")
@@ -508,7 +520,10 @@ def test_respuesta_limpia_no_dispara_reintento(tmp_path):
     cliente = FakeClienteSecuencia([_resp("Tyr entra en la taberna bajo la lluvia.")])
     sesion = Sesion.crear(tmp_path / "sesiones", id="sesion-tool-disc-3")
     agente = AgenteDM(
-        cliente, RegistroHerramientas(), sesion, system_prompt="SYSTEM-BASE-DM",
+        cliente,
+        RegistroHerramientas(),
+        sesion,
+        system_prompt="SYSTEM-BASE-DM",
     )
 
     salida = agente.responder("Describe la escena.")

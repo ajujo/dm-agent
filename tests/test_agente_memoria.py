@@ -35,13 +35,18 @@ def _registro():
 def _agente(tmp_path, cliente, *, con_memoria, sembrar=True, campaña_id=CAMP):
     mem = GestorMemoriaNarrativa(tmp_path)
     if sembrar:
-        mem.registrar_entrada(crear_entrada(CAMP, "decision", "Tyr aceptó el pacto de la bruja",
-                                            titulo="El pacto"))
+        mem.registrar_entrada(
+            crear_entrada(CAMP, "decision", "Tyr aceptó el pacto de la bruja", titulo="El pacto")
+        )
     sesion = Sesion.crear(tmp_path / "sesiones", id="s1")
     constructor = ConstructorContextoMemoria(mem) if con_memoria else None
     return AgenteDM(
-        cliente, _registro(), sesion, system_prompt=SYSTEM,
-        constructor_memoria=constructor, campaña_id=campaña_id if con_memoria else None,
+        cliente,
+        _registro(),
+        sesion,
+        system_prompt=SYSTEM,
+        constructor_memoria=constructor,
+        campaña_id=campaña_id if con_memoria else None,
     )
 
 
@@ -87,10 +92,16 @@ def test_memoria_aparece_antes_del_mensaje_de_usuario(tmp_path):
     msgs = cliente.llamadas[0]
     roles = [m["role"] for m in msgs]
     # F6.5.1: la memoria vive dentro del único mensaje system fusionado.
-    idx_mem = next(i for i, m in enumerate(msgs)
-                   if m["role"] == "system" and "Memoria narrativa" in m["content"])
-    idx_user = next(i for i, m in enumerate(msgs)
-                    if m["role"] == "user" and m["content"] == "acción del jugador")
+    idx_mem = next(
+        i
+        for i, m in enumerate(msgs)
+        if m["role"] == "system" and "Memoria narrativa" in m["content"]
+    )
+    idx_user = next(
+        i
+        for i, m in enumerate(msgs)
+        if m["role"] == "user" and m["content"] == "acción del jugador"
+    )
     assert idx_mem < idx_user
     assert roles[0] == "system"  # el base sigue primero
     assert roles.count("system") == 1
@@ -98,9 +109,17 @@ def test_memoria_aparece_antes_del_mensaje_de_usuario(tmp_path):
 
 def test_memoria_presente_en_llamada_inicial_con_tool_call(tmp_path):
     respuestas = [
-        RespuestaLLM(content=None, tool_calls=[ToolCall(
-            id="c1", nombre_api="dados_tirar",
-            argumentos={"expresion": "1d6", "semilla": 1}, argumentos_json="{}")]),
+        RespuestaLLM(
+            content=None,
+            tool_calls=[
+                ToolCall(
+                    id="c1",
+                    nombre_api="dados_tirar",
+                    argumentos={"expresion": "1d6", "semilla": 1},
+                    argumentos_json="{}",
+                )
+            ],
+        ),
         RespuestaLLM(content="Resultado integrado."),
     ]
     cliente = FakeCliente(respuestas)
