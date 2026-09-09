@@ -53,6 +53,8 @@ aplicada.
 
 # R0 — Baseline e invariantes
 
+**Siguiente trabajo:** R0-03.
+
 ### R0-01 — Reparar instalación editable
 
 - **Contexto:** (resuelto) el editable ahora apunta al repo actual: `import dm_agent`
@@ -66,13 +68,18 @@ aplicada.
 
 ### R0-02 — Cerrar deuda mypy y formato
 
-- **Contexto:** 26 errores actuales en seis archivos y 49 archivos que el
-  formatter modificaría; ambas son deudas preexistentes del baseline.
+- **Contexto:** (resuelto, 2026-09-09, HEAD `5900529`) el baseline queda con
+  `mypy src/dm_agent` en 0 errores, `pytest` en 1239 passed y `ruff check .`
+  verde. El contexto original era una deuda preexistente de 26 errores mypy en
+  seis archivos y 49 archivos que el formatter modificaría. Se conserva como
+  registro de la reparación.
 - **Aceptación:** `mypy src/dm_agent` y `ruff format --check .` verdes, sin
   ignorados globales nuevos ni cambios funcionales de formato.
 - **Dep.:** R0-01. **Tipo:** AUTO. **P:** P0.
 
 ### R0-03 — Mutación validada y evento coherente
+
+**Estado:** pendiente (siguiente trabajo de R0).
 
 - **Tareas:** completar F3-05/F3-06; vía única de mutación; validar antes de
   persistir; coherencia/recuperación entre estado y evento.
