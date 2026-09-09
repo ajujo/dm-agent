@@ -376,6 +376,7 @@ class SesionInteractiva:
 
     def _formatear_cierre_ok(self, entradas: dict[str, Any], contexto_mecanico: str) -> str:
         """Formatea el resultado de un cierre exitoso con estado estructurado."""
+        assert self.sesion is not None  # garantizado por cerrar_sesion
         return (
             f"[cierre de sesión]\n\n"
             f"Campaña: {self.campaña_id}\n"
@@ -389,6 +390,7 @@ class SesionInteractiva:
         """Fallback cuando el LLM falla: registra cierre mínimo y muestra
         estado estructurado. La sesión queda registrada aunque el resumen
         narrativo no se generó."""
+        assert self.sesion is not None  # garantizado por cerrar_sesion
         # Registrar cierre mínimo en la bitácora para que la sesión no quede
         # sin rastro de cierre.
         try:
