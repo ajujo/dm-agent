@@ -161,7 +161,7 @@ Completado hasta **F6.5.1** — campaña persistente con memoria narrativa, enti
 **Contexto reciente:**
 - F6.5: Contexto operativo activo, comandos cómodos del REPL, trim de comandos, salto de enemigos derrotados, señales `todos_los_enemigos_derrotados` / `deberia_terminar_combate`.
 - F6.5.1: Corrección de compatibilidad con vLLM/Qwen — todos los bloques `system` se fusionan en un único mensaje `system` inicial.
-- Tests actuales: 472 passed. `ruff check .`: limpio. `python scripts/check_perfil.py`: configuración válida.
+- Tests actuales: 1239 passed. `ruff check .`: limpio. `python scripts/check_perfil.py`: configuración válida.
 
 ## Archivos clave para desarrollo
 

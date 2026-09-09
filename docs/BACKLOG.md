@@ -81,6 +81,11 @@ aplicada.
 
 **Estado:** pendiente (siguiente trabajo de R0).
 
+**Aclaración:** el R0-03 canónico es únicamente esta tarea (mutación validada
+y evento coherente). El commit `2f1b0c9` ("normalizar el baseline de ruff
+format") referencia R0-03 pero es solo la normalización de formato del gate de
+R0-02; **no** cierra R0-03.
+
 - **Tareas:** completar F3-05/F3-06; vía única de mutación; validar antes de
   persistir; coherencia/recuperación entre estado y evento.
 - **Aceptación:** fallos inyectados no dejan estado sin evento ni evento sin
