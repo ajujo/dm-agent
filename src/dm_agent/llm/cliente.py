@@ -27,7 +27,7 @@ from __future__ import annotations
 import json
 import os
 from pathlib import Path
-from typing import Any
+from typing import Any, Sequence
 
 import httpx
 from pydantic import BaseModel, ConfigDict, Field
@@ -228,7 +228,7 @@ class ClienteLLM:
 
     def _construir_payload(
         self,
-        messages: list[MensajeChat | dict[str, Any]],
+        messages: Sequence[MensajeChat | dict[str, Any]],
         *,
         tools: list[dict[str, Any]] | None,
         tool_choice: Any | None,
@@ -258,7 +258,7 @@ class ClienteLLM:
 
     def chat(
         self,
-        messages: list[MensajeChat | dict[str, Any]],
+        messages: Sequence[MensajeChat | dict[str, Any]],
         *,
         tools: list[dict[str, Any]] | None = None,
         tool_choice: Any | None = None,
