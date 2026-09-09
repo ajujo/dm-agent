@@ -24,11 +24,11 @@ import json
 import os
 import tempfile
 from pathlib import Path
-from typing import TypeVar
+from typing import Sequence, TypeVar
 
 from pydantic import BaseModel
 
-from dm_agent.esquemas.entidades import PNJ, FrenteAbierto, Lugar, Objetivo, Pista
+from dm_agent.esquemas.entidades import EntidadBase, FrenteAbierto, Lugar, Objetivo, PNJ, Pista
 
 _SUBDIR_CAMPAÑAS = "campañas"
 _SUBDIR_ENTIDADES = "entidades"
@@ -39,10 +39,10 @@ _FICHERO_PISTAS = "pistas.json"
 _FICHERO_OBJETIVOS = "objetivos.json"
 _FICHERO_FRENTES = "frentes.json"
 
-T = TypeVar("T", bound=BaseModel)
+T = TypeVar("T", bound=EntidadBase)
 
 
-def _escribir_lista_atomico(ruta: Path, modelos: list[BaseModel]) -> None:
+def _escribir_lista_atomico(ruta: Path, modelos: Sequence[BaseModel]) -> None:
     """Serializa `modelos` y los escribe de forma atómica (tmp + replace)."""
     ruta.parent.mkdir(parents=True, exist_ok=True)
     texto = json.dumps([m.model_dump(mode="json") for m in modelos], ensure_ascii=False, indent=2)
