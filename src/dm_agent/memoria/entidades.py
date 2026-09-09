@@ -23,12 +23,13 @@ from __future__ import annotations
 import json
 import os
 import tempfile
+from collections.abc import Sequence
 from pathlib import Path
-from typing import Sequence, TypeVar
+from typing import TypeVar
 
 from pydantic import BaseModel
 
-from dm_agent.esquemas.entidades import EntidadBase, FrenteAbierto, Lugar, Objetivo, PNJ, Pista
+from dm_agent.esquemas.entidades import PNJ, EntidadBase, FrenteAbierto, Lugar, Objetivo, Pista
 
 _SUBDIR_CAMPAÑAS = "campañas"
 _SUBDIR_ENTIDADES = "entidades"
