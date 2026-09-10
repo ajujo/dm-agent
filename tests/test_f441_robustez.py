@@ -202,7 +202,7 @@ def _crear_si_mock(
 
     registro = RegistroHerramientas()
     registro.registrar(crear_tool_dados())
-    for tool in crear_tools_ficha(gestor):
+    for tool in crear_tools_ficha(gestor, registro_eventos):
         registro.registrar(tool)
     for tool in crear_tools_hp_xp(gestor, registro_eventos):
         registro.registrar(tool)
@@ -214,7 +214,7 @@ def _crear_si_mock(
         registro.registrar(tool)
     for tool in crear_tools_sesion(cierre, dir_sesiones):
         registro.registrar(tool)
-    for tool in crear_tools_entidades(entidades_narrativas):
+    for tool in crear_tools_entidades(entidades_narrativas, registro_eventos):
         registro.registrar(tool)
     for tool in crear_tools_combate(combate_gestor, registro_eventos, gestor):
         registro.registrar(tool)

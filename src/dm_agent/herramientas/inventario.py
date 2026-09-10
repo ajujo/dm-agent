@@ -25,17 +25,20 @@ rareza, attunement, slots ni propiedades complejas.
 from __future__ import annotations
 
 import unicodedata
+from collections.abc import Sequence
 from typing import Any
 
 from pydantic import ValidationError
 
-from dm_agent.esquemas.evento import crear_evento
+from dm_agent.esquemas.evento import Evento, crear_evento
 from dm_agent.esquemas.ficha import Ficha, ObjetoInventario
 from dm_agent.estado.eventos import RegistroEventosEstado
 from dm_agent.estado.gestor import ErrorEstado, ErrorEstadoNoEncontrado, GestorEstado
+from dm_agent.estado.transicion import GestorTransiciones
 from dm_agent.herramientas.base import ResultadoHerramienta
 from dm_agent.herramientas.dados import tirar as tirar_dados
 from dm_agent.herramientas.hp_xp import estado_vital
+from dm_agent.nucleo.mutaciones import MutadorFicha, guardar_ficha_sin_conmutador
 
 _ACTOR_DM = "dm"
 
@@ -56,10 +59,25 @@ def _cantidad_positiva(valor: Any) -> tuple[int | None, ResultadoHerramienta | N
 class _ToolInventarioBase:
     requiere: list[str] = []
     modifica: list[str] = []
+    #: Ver `_ToolHpXpBase.nombre`.
+    nombre: str
 
-    def __init__(self, gestor: GestorEstado, registro_eventos: RegistroEventosEstado) -> None:
+    def __init__(
+        self,
+        gestor: GestorEstado,
+        registro_eventos: RegistroEventosEstado,
+        transiciones: GestorTransiciones | None = None,
+    ) -> None:
         self.gestor = gestor
         self.eventos = registro_eventos
+        # Toda escritura de ficha pasa por el adaptador. Sin conmutador
+        # (`transiciones=None`) escribe con `guardar_ficha` + `append`, que es
+        # exactamente lo que hacían estas tools antes de R0-03.
+        self._mutar = MutadorFicha(gestor, registro_eventos, transiciones=transiciones)
+        # El conmutador **recibido**, no el que resolvió el adaptador: hay dos caminhos
+        # que escribir y hay que saber cuál se pisa. El adaptador no sirve para
+        # averiguarlo, porque cuando no recibe conmutador construye uno propio.
+        self._conmutador = transiciones
 
     def disponible(self, ctx: Any) -> tuple[bool, str]:
         return True, ""
@@ -87,22 +105,80 @@ class _ToolInventarioBase:
     def _guardar_con_inventario(
         self, campaña_id: str, ficha: Ficha, inventario: list[dict[str, Any]]
     ) -> Ficha:
-        actualizada = Ficha.model_validate({**ficha.model_dump(), "inventario": inventario})
-        self.gestor.guardar_ficha(campaña_id, actualizada)
-        return actualizada
+        """El candidato con el inventario cambiado, **sin escribirlo**.
 
-    def _registrar(self, campaña_id: str, tipo: str, tool: str, datos: dict[str, Any]) -> None:
-        self.eventos.registrar(
-            campaña_id,
-            crear_evento(
-                tipo,
-                actor=_ACTOR_DM,
-                objetivo=datos.get("personaje_id"),
-                tool=tool,
-                motivo=datos.get("motivo"),
-                datos=datos,
-            ),
+        Devuelve el candidato y no persiste nada: quien persiste es `_comitar`, que lo
+        comita junto con su evento. Separar las dos cosas es lo que permitía escribir la
+        ficha y después fallar el `append`, dejando un inventario cambiado en el log de
+        nadie.
+        """
+        return Ficha.model_validate({**ficha.model_dump(), "inventario": inventario})
+
+    def _evento(self, tipo: str, datos: dict[str, Any]) -> Evento:
+        """El evento canónico de una mutación de inventario.
+
+        Un solo constructor para las dos vías (transición y camino directo): si cada
+        una montara su `crear_evento` por separado, el `tipo`, el `actor` o el payload
+        podrían divergir sin que ningún test lo notara, y el log contaría hechos
+        distintos según cómo estuvo cableada la campaña.
+
+        Lleva `tool` puesto porque el conmutador la lee para nombrar el pendiente: un
+        evento construido sin `tool` y rotulado más tarde sería un evento que viajó
+        por el sistema sin dueño.
+        """
+        return crear_evento(
+            tipo,
+            actor=_ACTOR_DM,
+            objetivo=datos.get("personaje_id"),
+            tool=self.nombre,
+            motivo=datos.get("motivo"),
+            datos=datos,
         )
+
+    def _registrar(self, campaña_id: str, tipo: str, datos: dict[str, Any]) -> None:
+        """Registra un evento que **no** muta estado.
+
+        Va al conmutador si lo hay: un evento suelto también deja pendiente y es
+        recuperable por `id` en lugar de perderse si el proceso cae entre la decisión
+        y el `append`.
+        """
+        self._mutar.registrar(campaña_id, self._evento(tipo, datos))
+
+    def _comitar(
+        self,
+        campaña_id: str,
+        actualizada: Ficha,
+        tipo: str,
+        datos: dict[str, Any],
+        eventos_extra: Sequence[Evento] = (),
+    ) -> None:
+        """Estado + evento(s) en una sola transición.
+
+        `eventos_extra` es para la única mutación que narra dos hechos a la vez (usar
+        un consumible: se consume **y** cura). Van en la misma transición porque son
+        una sola escritura de la misma ficha; comitarlos por separado dejaría un
+        pendiente a medias con el objeto ya consumido y la curación sin registrar.
+
+        `TransicionInterrumpida` se propaga: quien la convierte en `ok=False` es el
+        `ejecutar` de la tool, que sabe qué datos devolver. El camino sin conmutador
+        no la levanta nunca —escribe y apenda como siempre.
+        """
+        if self._conmutador is None:
+            # Sin conmutador: el primitivo central (`nucleo/mutaciones.py`), no un
+            # `guardar_ficha` de esta clase. Once herramientas necesitan el mismo
+            # camino directo; tenerlo copiado en cada una es la politica de I-2
+            # duplicada, y la auditoria de rutas no tendria un unico sitio al que
+            # exigirle cuenta. Los hechos viajan con la ficha: mismo orden (estado,
+            # luego log) y mismo dedupe por `id` que aplica la reparacion.
+            guardar_ficha_sin_conmutador(
+                self.gestor,
+                self.eventos,
+                campaña_id,
+                actualizada,
+                [self._evento(tipo, datos), *eventos_extra],
+            )
+            return
+        self._mutar.ficha(campaña_id, actualizada, [self._evento(tipo, datos), *eventos_extra])
 
     @staticmethod
     def _salida(ficha: Ficha) -> dict[str, Any]:
@@ -187,10 +263,10 @@ class _ToolInventarioAñadir(_ToolInventarioBase):
             cantidad_despues = nuevo.cantidad
 
         actualizada = self._guardar_con_inventario(campaña_id, ficha, inventario)
-        self._registrar(
+        self._comitar(
             campaña_id,
+            actualizada,
             "objeto_añadido",
-            self.nombre,
             {
                 "personaje_id": ficha.id,
                 "objeto_id": nuevo.id,
@@ -259,10 +335,10 @@ class _ToolInventarioQuitar(_ToolInventarioBase):
         cantidad_despues = cantidad_antes - cantidad
 
         actualizada = self._guardar_con_inventario(campaña_id, ficha, inventario)
-        self._registrar(
+        self._comitar(
             campaña_id,
+            actualizada,
             "objeto_quitado",
-            self.nombre,
             {
                 "personaje_id": ficha.id,
                 "objeto_id": objeto_id,
@@ -314,10 +390,10 @@ class _ToolInventarioEquipar(_ToolInventarioBase):
         obj["equipado"] = self._equipar
 
         actualizada = self._guardar_con_inventario(campaña_id, ficha, inventario)
-        self._registrar(
+        self._comitar(
             campaña_id,
+            actualizada,
             self._tipo_evento,
-            self.nombre,
             {
                 "personaje_id": ficha.id,
                 "objeto_id": objeto_id,
@@ -491,7 +567,6 @@ class _ToolUsarConsumibleCuracion(_ToolInventarioBase):
             dump["estabilizado"] = False
 
         actualizada = Ficha.model_validate(dump)
-        self.gestor.guardar_ficha(campaña_id, actualizada)
 
         # Estado vital después
         exitos_despues = getattr(actualizada, "salvaciones_muerte_exitos", 0)
@@ -501,11 +576,13 @@ class _ToolUsarConsumibleCuracion(_ToolInventarioBase):
             hp_despues, actualizada.hp_max, exitos_despues, fallos_despues, estabilizado_despues
         )
 
-        # Registrar evento de consumo
-        self._registrar(
+        # Los dos hechos de un mismo consumo (se consume el objeto y se cura el HP)
+        # se comitan con la ficha en **una** transición: dos escrituras de la misma
+        # ficha serían dos oportunidades de quedarse a medias.
+        self._comitar(
             campaña_id,
+            actualizada,
             "consumible_usado",
-            self.nombre,
             {
                 "personaje_id": ficha.id,
                 "objeto_id": obj["id"],
@@ -515,27 +592,20 @@ class _ToolUsarConsumibleCuracion(_ToolInventarioBase):
                 "cantidad_despues": cantidad_despues,
                 "motivo": motivo,
             },
-        )
-
-        # Registrar evento de curación
-        self.eventos.registrar(
-            campaña_id,
-            crear_evento(
-                "curacion_aplicada",
-                actor=_ACTOR_DM,
-                objetivo=ficha.id,
-                tool=self.nombre,
-                motivo=motivo,
-                datos={
-                    "cantidad": cantidad_curacion,
-                    "curacion_aplicada": curacion_aplicada,
-                    "hp_antes": hp_antes,
-                    "hp_despues": hp_despues,
-                    "fuente": obj["nombre"],
-                    "formula": curacion_formula,
-                    "motivo": motivo,
-                },
-            ),
+            eventos_extra=[
+                self._evento(
+                    "curacion_aplicada",
+                    {
+                        "cantidad": cantidad_curacion,
+                        "curacion_aplicada": curacion_aplicada,
+                        "hp_antes": hp_antes,
+                        "hp_despues": hp_despues,
+                        "fuente": obj["nombre"],
+                        "formula": curacion_formula,
+                        "motivo": motivo,
+                    },
+                )
+            ],
         )
 
         data: dict[str, Any] = {
@@ -568,14 +638,20 @@ class _ToolUsarConsumibleCuracion(_ToolInventarioBase):
 
 
 def crear_tools_inventario(
-    gestor: GestorEstado, registro_eventos: RegistroEventosEstado
+    gestor: GestorEstado,
+    registro_eventos: RegistroEventosEstado,
+    transiciones: GestorTransiciones | None = None,
 ) -> list[Any]:
-    """Crea las seis tools de inventario enlazadas a `GestorEstado` y al registro de eventos."""
+    """Crea las seis tools de inventario enlazadas a `GestorEstado` y al registro de eventos.
+
+    `transiciones` es el conmutador opcional: con él, las cinco tools que mutan comitan
+    ficha y eventos juntos; sin él escriben como siempre.
+    """
     return [
-        _ToolInventarioListar(gestor, registro_eventos),
-        _ToolInventarioAñadir(gestor, registro_eventos),
-        _ToolInventarioQuitar(gestor, registro_eventos),
-        _ToolInventarioEquipar(gestor, registro_eventos),
-        _ToolInventarioDesequipar(gestor, registro_eventos),
-        _ToolUsarConsumibleCuracion(gestor, registro_eventos),
+        _ToolInventarioListar(gestor, registro_eventos, transiciones),
+        _ToolInventarioAñadir(gestor, registro_eventos, transiciones),
+        _ToolInventarioQuitar(gestor, registro_eventos, transiciones),
+        _ToolInventarioEquipar(gestor, registro_eventos, transiciones),
+        _ToolInventarioDesequipar(gestor, registro_eventos, transiciones),
+        _ToolUsarConsumibleCuracion(gestor, registro_eventos, transiciones),
     ]

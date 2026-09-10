@@ -2,6 +2,7 @@
 
 import pytest
 
+from dm_agent.esquemas.ficha import Ficha
 from dm_agent.estado.eventos import RegistroEventosEstado
 from dm_agent.estado.gestor import GestorEstado
 from dm_agent.herramientas.ficha import crear_tools_ficha
@@ -51,11 +52,27 @@ def entorno(tmp_path):
     gestor = GestorEstado(tmp_path)
     eventos = RegistroEventosEstado(tmp_path)
     reg = RegistroHerramientas()
-    for tool in crear_tools_ficha(gestor):
+    for tool in crear_tools_ficha(gestor, eventos):
         reg.registrar(tool)
     for tool in crear_tools_hp_xp(gestor, eventos):
         reg.registrar(tool)
-    return reg, eventos
+    # El gestor viaja en la tupla: el montaje de escenario tiene que escribir una ficha
+    # sin abrir auditoria, y `ficha.guardar` ya no es montaje —es una accion medida que
+    # ademas deja su hecho (ver `GestorEstado.guardar_ficha`).
+    return reg, eventos, gestor
+
+
+def _montar_ficha_sin_auditoria(gestor, campaña_id, **overrides) -> None:
+    """Escribe una ficha sin abrir auditoria: montaje de escenario, no accion medida.
+
+    `ficha.guardar` y `ficha.actualizar` hoy emiten su hecho (es lo que pide I-2), así
+    que montar el escenario de un test con ellos escribe un `ficha_guardada` que no
+    provino de la accion que el test esta midiendo. El montaje tiene su via desde antes
+    de R0-03: `GestorEstado.guardar_ficha`, el escritor que no audita porque no ejecuta
+    ninguna accion. La regla esta fija en
+    `tests/test_auditoria_rutas_mutacion.py::test_el_unicato_permiso…`.
+    """
+    gestor.guardar_ficha(campaña_id, Ficha.model_validate(_ficha_dict(**overrides)))
 
 
 def _crear_ficha(reg, **kw):
@@ -67,7 +84,7 @@ def _crear_ficha(reg, **kw):
 
 
 def test_aplicar_daño_reduce_hp(entorno):
-    reg, _ = entorno
+    reg, _, _ = entorno
     _crear_ficha(reg, hp_actual=18)
     res = reg.dispatch(
         "hp_xp.aplicar_daño",
@@ -86,7 +103,7 @@ def test_aplicar_daño_reduce_hp(entorno):
 
 
 def test_aplicar_daño_no_baja_de_cero(entorno):
-    reg, _ = entorno
+    reg, _, _ = entorno
     _crear_ficha(reg, hp_actual=5)
     res = reg.dispatch(
         "hp_xp.aplicar_daño", ctx=None, campaña_id=CAMP, personaje_id=PJ, cantidad=999
@@ -97,7 +114,7 @@ def test_aplicar_daño_no_baja_de_cero(entorno):
 
 
 def test_aplicar_daño_resetea_salvaciones_muerte(entorno):
-    reg, _ = entorno
+    reg, _, _ = entorno
     _crear_ficha_con_campos(
         reg, hp_actual=5, salvaciones_muerte_exitos=2, salvaciones_muerte_fallos=1
     )
@@ -111,7 +128,7 @@ def test_aplicar_daño_resetea_salvaciones_muerte(entorno):
 
 
 def test_aplicar_daño_rechaza_cantidad_no_positiva(entorno):
-    reg, _ = entorno
+    reg, _, _ = entorno
     _crear_ficha(reg)
     for mala in (0, -3):
         res = reg.dispatch(
@@ -125,7 +142,7 @@ def test_aplicar_daño_rechaza_cantidad_no_positiva(entorno):
 
 
 def test_aplicar_curacion_sube_hp(entorno):
-    reg, _ = entorno
+    reg, _, _ = entorno
     _crear_ficha(reg, hp_actual=6)
     res = reg.dispatch(
         "hp_xp.aplicar_curacion",
@@ -143,7 +160,7 @@ def test_aplicar_curacion_sube_hp(entorno):
 
 
 def test_aplicar_curacion_no_supera_hp_max(entorno):
-    reg, _ = entorno
+    reg, _, _ = entorno
     _crear_ficha(reg, hp_actual=18, hp_max=20)
     res = reg.dispatch(
         "hp_xp.aplicar_curacion", ctx=None, campaña_id=CAMP, personaje_id=PJ, cantidad=999
@@ -155,7 +172,7 @@ def test_aplicar_curacion_no_supera_hp_max(entorno):
 
 
 def test_aplicar_curacion_rechaza_cantidad_no_positiva(entorno):
-    reg, _ = entorno
+    reg, _, _ = entorno
     _crear_ficha(reg)
     res = reg.dispatch(
         "hp_xp.aplicar_curacion", ctx=None, campaña_id=CAMP, personaje_id=PJ, cantidad=0
@@ -168,7 +185,7 @@ def test_aplicar_curacion_rechaza_cantidad_no_positiva(entorno):
 
 def test_curar_desde_cero_hp_limpiado_estabilizado(entorno):
     """F5.8.1: curar desde 0 HP limpia estabilizado."""
-    reg, _ = entorno
+    reg, _, _ = entorno
     _crear_ficha(reg, hp_actual=0, hp_max=12, estabilizado=True)
     res = reg.dispatch(
         "hp_xp.aplicar_curacion",
@@ -194,7 +211,7 @@ def test_curar_desde_cero_hp_limpiado_estabilizado(entorno):
 
 def test_curar_desde_cero_hp_resetea_salvaciones(entorno):
     """F5.8.1: curar desde 0 HP resetea salvaciones de muerte a 0/0."""
-    reg, _ = entorno
+    reg, _, _ = entorno
     _crear_ficha(
         reg,
         hp_actual=0,
@@ -218,7 +235,7 @@ def test_curar_desde_cero_hp_resetea_salvaciones(entorno):
 
 def test_curar_desde_cero_hp_cambia_estado_vital(entorno):
     """F5.8.1: curar desde 0 HP hace que estado_vital deje de ser estable/caído/moribundo."""
-    reg, _ = entorno
+    reg, _, _ = entorno
     _crear_ficha(reg, hp_actual=0, hp_max=12, estabilizado=True)
     res = reg.dispatch(
         "hp_xp.aplicar_curacion",
@@ -234,7 +251,7 @@ def test_curar_desde_cero_hp_cambia_estado_vital(entorno):
 
 def test_curar_no_supera_hp_max_desde_cero(entorno):
     """F5.8.1: curar con cantidad superior a HP máximo no supera hp_max."""
-    reg, _ = entorno
+    reg, _, _ = entorno
     _crear_ficha(reg, hp_actual=0, hp_max=12, estabilizado=True)
     res = reg.dispatch(
         "hp_xp.aplicar_curacion",
@@ -250,7 +267,7 @@ def test_curar_no_supera_hp_max_desde_cero(entorno):
 
 def test_curar_personaje_herido_suma_hasta_maximo(entorno):
     """F5.8.1: curar a personaje ya herido suma hasta máximo."""
-    reg, _ = entorno
+    reg, _, _ = entorno
     _crear_ficha(reg, hp_actual=6, hp_max=12)
     res = reg.dispatch(
         "hp_xp.aplicar_curacion",
@@ -266,7 +283,7 @@ def test_curar_personaje_herido_suma_hasta_maximo(entorno):
 
 def test_curar_personaje_a_maximo_no_rompe(entorno):
     """F5.8.1: curar a personaje con HP máximo no rompe nada."""
-    reg, _ = entorno
+    reg, _, _ = entorno
     _crear_ficha(reg, hp_actual=12, hp_max=12)
     res = reg.dispatch(
         "hp_xp.aplicar_curacion",
@@ -283,7 +300,7 @@ def test_curar_personaje_a_maximo_no_rompe(entorno):
 
 def test_curacion_registra_evento(entorno):
     """F5.8.1: se registra evento auditable de curación."""
-    reg, eventos = entorno
+    reg, eventos, gestor = entorno
     _crear_ficha(reg, hp_actual=0, hp_max=12, estabilizado=True)
     reg.dispatch(
         "hp_xp.aplicar_curacion",
@@ -305,7 +322,7 @@ def test_curacion_registra_evento(entorno):
 
 def test_curacion_incluye_fuente_y_motivo(entorno):
     """F5.8.1: la tool acepta fuente y motivo y los incluye en el resultado."""
-    reg, _ = entorno
+    reg, _, _ = entorno
     _crear_ficha(reg, hp_actual=6, hp_max=12)
     res = reg.dispatch(
         "hp_xp.aplicar_curacion",
@@ -325,7 +342,7 @@ def test_curacion_incluye_fuente_y_motivo(entorno):
 
 
 def test_otorgar_xp_suma(entorno):
-    reg, _ = entorno
+    reg, _, _ = entorno
     _crear_ficha(reg, xp=100)
     res = reg.dispatch(
         "hp_xp.otorgar_xp",
@@ -342,7 +359,7 @@ def test_otorgar_xp_suma(entorno):
 
 
 def test_otorgar_xp_rechaza_cantidad_no_positiva(entorno):
-    reg, _ = entorno
+    reg, _, _ = entorno
     _crear_ficha(reg)
     res = reg.dispatch("hp_xp.otorgar_xp", ctx=None, campaña_id=CAMP, personaje_id=PJ, cantidad=-10)
     assert res.ok is False
@@ -356,7 +373,7 @@ def test_otorgar_xp_rechaza_cantidad_no_positiva(entorno):
     [(20, "sano"), (10, "herido"), (5, "critico"), (0, "caido")],
 )
 def test_consultar_estado_vital(entorno, hp_actual, esperado):
-    reg, _ = entorno
+    reg, _, _ = entorno
     _crear_ficha(reg, hp_actual=hp_actual, hp_max=20)
     res = reg.dispatch("hp_xp.consultar_estado_vital", ctx=None, campaña_id=CAMP, personaje_id=PJ)
     assert res.ok
@@ -366,7 +383,7 @@ def test_consultar_estado_vital(entorno, hp_actual, esperado):
 
 
 def test_porcentaje_hp(entorno):
-    reg, _ = entorno
+    reg, _, _ = entorno
     _crear_ficha(reg, hp_actual=10, hp_max=20)
     res = reg.dispatch("hp_xp.consultar_estado_vital", ctx=None, campaña_id=CAMP, personaje_id=PJ)
     assert res.datos["porcentaje_hp"] == 50.0
@@ -376,8 +393,8 @@ def test_porcentaje_hp(entorno):
 
 
 def test_cada_cambio_registra_evento(entorno):
-    reg, eventos = entorno
-    _crear_ficha(reg, hp_actual=18, xp=100)
+    reg, eventos, gestor = entorno
+    _montar_ficha_sin_auditoria(gestor, CAMP, hp_actual=18, xp=100)
     reg.dispatch("hp_xp.aplicar_daño", ctx=None, campaña_id=CAMP, personaje_id=PJ, cantidad=7)
     reg.dispatch("hp_xp.aplicar_curacion", ctx=None, campaña_id=CAMP, personaje_id=PJ, cantidad=3)
     reg.dispatch("hp_xp.otorgar_xp", ctx=None, campaña_id=CAMP, personaje_id=PJ, cantidad=50)
@@ -394,8 +411,8 @@ def test_cada_cambio_registra_evento(entorno):
 
 
 def test_consultar_estado_vital_no_registra_evento(entorno):
-    reg, eventos = entorno
-    _crear_ficha(reg)
+    reg, eventos, gestor = entorno
+    _montar_ficha_sin_auditoria(gestor, CAMP)
     reg.dispatch("hp_xp.consultar_estado_vital", ctx=None, campaña_id=CAMP, personaje_id=PJ)
     assert eventos.listar(CAMP) == []
 
@@ -404,7 +421,7 @@ def test_consultar_estado_vital_no_registra_evento(entorno):
 
 
 def test_error_si_ficha_no_existe(entorno):
-    reg, _ = entorno
+    reg, _, _ = entorno
     res = reg.dispatch(
         "hp_xp.aplicar_daño", ctx=None, campaña_id="nope", personaje_id=PJ, cantidad=5
     )
@@ -413,7 +430,7 @@ def test_error_si_ficha_no_existe(entorno):
 
 
 def test_dispatch_api_aplicar_dano(entorno):
-    reg, _ = entorno
+    reg, _, _ = entorno
     _crear_ficha(reg, hp_actual=20)
     # El nombre API translitera la ñ a ASCII: hp_xp_aplicar_dano.
     res = reg.dispatch_api(
@@ -424,7 +441,7 @@ def test_dispatch_api_aplicar_dano(entorno):
 
 
 def test_schemas_disponibles_incluyen_hp_xp(entorno):
-    reg, _ = entorno
+    reg, _, _ = entorno
     nombres = {e["function"]["name"] for e in reg.esquemas_disponibles(ctx=None)}
     for esperado in (
         "hp_xp_aplicar_dano",  # ñ -> n
@@ -452,7 +469,7 @@ def _crear_ficha_con_campos(reg, **kw):
 
 
 def test_tirar_salvacion_muerte_rechaza_hp_positivo(entorno):
-    reg, _ = entorno
+    reg, _, _ = entorno
     _crear_ficha(reg, hp_actual=10)
     res = reg.dispatch("hp_xp.tirar_salvacion_muerte", ctx=None, campaña_id=CAMP, personaje_id=PJ)
     assert res.ok is False
@@ -460,7 +477,7 @@ def test_tirar_salvacion_muerte_rechaza_hp_positivo(entorno):
 
 
 def test_tirar_salvacion_muerte_rechaza_resultado_final(entorno):
-    reg, _ = entorno
+    reg, _, _ = entorno
     _crear_ficha_con_campos(reg, hp_actual=0, salvaciones_muerte_exitos=3)
     res = reg.dispatch("hp_xp.tirar_salvacion_muerte", ctx=None, campaña_id=CAMP, personaje_id=PJ)
     assert res.ok is False
@@ -468,7 +485,7 @@ def test_tirar_salvacion_muerte_rechaza_resultado_final(entorno):
 
 
 def test_tirar_salvacion_muerte_exito_con_semilla(entorno):
-    reg, _ = entorno
+    reg, _, _ = entorno
     _crear_ficha_con_campos(reg, hp_actual=0)
     # semilla=6 → 1d20 = 19 (éxito)
     res = reg.dispatch(
@@ -488,7 +505,7 @@ def test_tirar_salvacion_muerte_exito_con_semilla(entorno):
 
 
 def test_tirar_salvacion_muerte_fallo_con_semilla(entorno):
-    reg, _ = entorno
+    reg, _, _ = entorno
     _crear_ficha_con_campos(reg, hp_actual=0)
     # semilla=1 → 1d20 = 5 (fallo)
     res = reg.dispatch(
@@ -504,7 +521,7 @@ def test_tirar_salvacion_muerte_fallo_con_semilla(entorno):
 
 
 def test_tirar_salvacion_muerte_natural_20(entorno):
-    reg, _ = entorno
+    reg, _, _ = entorno
     _crear_ficha_con_campos(reg, hp_actual=0)
     # semilla=5 → 1d20 = 20 (natural 20)
     res = reg.dispatch(
@@ -520,7 +537,7 @@ def test_tirar_salvacion_muerte_natural_20(entorno):
 
 
 def test_tirar_salvacion_muerte_natural_1_doble_fallo(entorno):
-    reg, _ = entorno
+    reg, _, _ = entorno
     _crear_ficha_con_campos(reg, hp_actual=0)
     # semilla=31 → 1d20 = 1 (natural 1)
     res = reg.dispatch(
@@ -536,7 +553,7 @@ def test_tirar_salvacion_muerte_natural_1_doble_fallo(entorno):
 
 
 def test_tirar_salvacion_muerte_acumula_exitos(entorno):
-    reg, _ = entorno
+    reg, _, _ = entorno
     _crear_ficha_con_campos(reg, hp_actual=0, salvaciones_muerte_exitos=2)
     # semilla=6 → 1d20 = 19 (éxito) → 3 exitos total = estabilizado
     res = reg.dispatch(
@@ -553,8 +570,8 @@ def test_tirar_salvacion_muerte_acumula_exitos(entorno):
 
 
 def test_tirar_salvacion_muerte_registra_evento(entorno):
-    reg, eventos = entorno
-    _crear_ficha_con_campos(reg, hp_actual=0)
+    reg, eventos, gestor = entorno
+    _montar_ficha_sin_auditoria(gestor, CAMP, hp_actual=0)
     reg.dispatch(
         "hp_xp.tirar_salvacion_muerte",
         ctx=None,
@@ -572,7 +589,7 @@ def test_tirar_salvacion_muerte_registra_evento(entorno):
 
 
 def test_estabilizar_personaje_rechaza_hp_positivo(entorno):
-    reg, _ = entorno
+    reg, _, _ = entorno
     _crear_ficha(reg, hp_actual=10)
     res = reg.dispatch("hp_xp.estabilizar_personaje", ctx=None, campaña_id=CAMP, personaje_id=PJ)
     assert res.ok is False
@@ -580,7 +597,7 @@ def test_estabilizar_personaje_rechaza_hp_positivo(entorno):
 
 
 def test_estabilizar_personaje_rechaza_moribundo(entorno):
-    reg, _ = entorno
+    reg, _, _ = entorno
     _crear_ficha_con_campos(reg, hp_actual=0, salvaciones_muerte_fallos=3)
     res = reg.dispatch("hp_xp.estabilizar_personaje", ctx=None, campaña_id=CAMP, personaje_id=PJ)
     assert res.ok is False
@@ -588,7 +605,7 @@ def test_estabilizar_personaje_rechaza_moribundo(entorno):
 
 
 def test_estabilizar_personaje_rechaza_ya_estable(entorno):
-    reg, _ = entorno
+    reg, _, _ = entorno
     _crear_ficha_con_campos(reg, hp_actual=0, salvaciones_muerte_exitos=3)
     res = reg.dispatch("hp_xp.estabilizar_personaje", ctx=None, campaña_id=CAMP, personaje_id=PJ)
     assert res.ok is False
@@ -596,7 +613,7 @@ def test_estabilizar_personaje_rechaza_ya_estable(entorno):
 
 
 def test_estabilizar_personaje_reinicia_contadores(entorno):
-    reg, _ = entorno
+    reg, _, _ = entorno
     _crear_ficha_con_campos(
         reg, hp_actual=0, salvaciones_muerte_exitos=1, salvaciones_muerte_fallos=1
     )
@@ -615,9 +632,9 @@ def test_estabilizar_personaje_reinicia_contadores(entorno):
 
 
 def test_estabilizar_personaje_registra_evento(entorno):
-    reg, eventos = entorno
-    _crear_ficha_con_campos(
-        reg, hp_actual=0, salvaciones_muerte_exitos=1, salvaciones_muerte_fallos=1
+    reg, eventos, gestor = entorno
+    _montar_ficha_sin_auditoria(
+        gestor, CAMP, hp_actual=0, salvaciones_muerte_exitos=1, salvaciones_muerte_fallos=1
     )
     reg.dispatch(
         "hp_xp.estabilizar_personaje",
@@ -636,7 +653,7 @@ def test_estabilizar_personaje_registra_evento(entorno):
 
 
 def test_consultar_estado_vital_incluye_salvaciones_muerte(entorno):
-    reg, _ = entorno
+    reg, _, _ = entorno
     _crear_ficha_con_campos(
         reg, hp_actual=0, salvaciones_muerte_exitos=1, salvaciones_muerte_fallos=1
     )
@@ -650,7 +667,7 @@ def test_consultar_estado_vital_incluye_salvaciones_muerte(entorno):
 
 
 def test_consultar_estado_vital_estable_no_requiere_salvaciones(entorno):
-    reg, _ = entorno
+    reg, _, _ = entorno
     _crear_ficha_con_campos(reg, hp_actual=0, salvaciones_muerte_exitos=3)
     res = reg.dispatch("hp_xp.consultar_estado_vital", ctx=None, campaña_id=CAMP, personaje_id=PJ)
     assert res.ok
@@ -659,7 +676,7 @@ def test_consultar_estado_vital_estable_no_requiere_salvaciones(entorno):
 
 
 def test_consultar_estado_vital_moribundo_no_requiere_salvaciones(entorno):
-    reg, _ = entorno
+    reg, _, _ = entorno
     _crear_ficha_con_campos(reg, hp_actual=0, salvaciones_muerte_fallos=3)
     res = reg.dispatch("hp_xp.consultar_estado_vital", ctx=None, campaña_id=CAMP, personaje_id=PJ)
     assert res.ok
@@ -668,7 +685,7 @@ def test_consultar_estado_vital_moribundo_no_requiere_salvaciones(entorno):
 
 
 def test_consultar_estado_vital_hp_positivo_sin_salvaciones(entorno):
-    reg, _ = entorno
+    reg, _, _ = entorno
     _crear_ficha(reg, hp_actual=10)
     res = reg.dispatch("hp_xp.consultar_estado_vital", ctx=None, campaña_id=CAMP, personaje_id=PJ)
     assert res.ok
@@ -682,7 +699,7 @@ def test_consultar_estado_vital_hp_positivo_sin_salvaciones(entorno):
 
 def test_estabilizar_personaje_persiste_estado_estable(entorno):
     """F5.7a.3: Después de estabilizar, consultar devuelve 'estable'."""
-    reg, _ = entorno
+    reg, _, _ = entorno
     _crear_ficha_con_campos(
         reg, hp_actual=0, salvaciones_muerte_exitos=1, salvaciones_muerte_fallos=1
     )
@@ -701,7 +718,7 @@ def test_estabilizar_personaje_persiste_estado_estable(entorno):
 
 def test_estabilizar_requiere_salvaciones_muerte_false(entorno):
     """F5.7a.3: Personaje estabilizado no requiere salvaciones de muerte."""
-    reg, _ = entorno
+    reg, _, _ = entorno
     _crear_ficha_con_campos(
         reg, hp_actual=0, salvaciones_muerte_exitos=1, salvaciones_muerte_fallos=1
     )
@@ -719,7 +736,7 @@ def test_estabilizar_requiere_salvaciones_muerte_false(entorno):
 
 def test_hp_0_sin_estabilizar_sigue_caido(entorno):
     """F5.7a.3: HP 0 sin estabilizado sigue siendo 'caido'."""
-    reg, _ = entorno
+    reg, _, _ = entorno
     _crear_ficha_con_campos(reg, hp_actual=0)
     res = reg.dispatch("hp_xp.consultar_estado_vital", ctx=None, campaña_id=CAMP, personaje_id=PJ)
     assert res.ok
@@ -728,7 +745,7 @@ def test_hp_0_sin_estabilizar_sigue_caido(entorno):
 
 def test_tres_fallos_sigue_moribundo(entorno):
     """F5.7a.3: 3 fallos sigue mostrando 'moribundo'."""
-    reg, _ = entorno
+    reg, _, _ = entorno
     _crear_ficha_con_campos(reg, hp_actual=0, salvaciones_muerte_fallos=3)
     res = reg.dispatch("hp_xp.consultar_estado_vital", ctx=None, campaña_id=CAMP, personaje_id=PJ)
     assert res.ok
@@ -737,7 +754,7 @@ def test_tres_fallos_sigue_moribundo(entorno):
 
 def test_dano_a_0_hp_elimina_estabilizacion(entorno):
     """F5.7a.3: Daño a 0 HP elimina la estabilización."""
-    reg, _ = entorno
+    reg, _, _ = entorno
     _crear_ficha_con_campos(
         reg, hp_actual=0, salvaciones_muerte_exitos=1, salvaciones_muerte_fallos=1
     )
@@ -767,7 +784,7 @@ def test_dano_a_0_hp_elimina_estabilizacion(entorno):
 
 def test_curacion_hp_positivo_elimina_estabilizacion(entorno):
     """F5.7a.3: Curación a HP > 0 elimina la estabilización y reinicia salvaciones."""
-    reg, _ = entorno
+    reg, _, _ = entorno
     _crear_ficha_con_campos(
         reg, hp_actual=0, salvaciones_muerte_exitos=1, salvaciones_muerte_fallos=1
     )
@@ -799,7 +816,7 @@ def test_curacion_hp_positivo_elimina_estabilizacion(entorno):
 
 def test_backward_compat_ficha_sin_estabilizado(entorno):
     """F5.7a.3: Fichas antiguas sin el campo 'estabilizado' funcionan correctamente."""
-    reg, _ = entorno
+    reg, _, _ = entorno
     # Crear ficha sin el campo estabilizado (simulando ficha antigua)
     d = _ficha_dict(hp_actual=0)
     d["salvaciones_muerte_exitos"] = 0
@@ -815,7 +832,7 @@ def test_backward_compat_ficha_sin_estabilizado(entorno):
 
 def test_tirar_salvacion_rechaza_estabilizado(entorno):
     """F5.7a.3: Personaje estabilizado no puede tirar salvaciones de muerte."""
-    reg, _ = entorno
+    reg, _, _ = entorno
     _crear_ficha_con_campos(
         reg, hp_actual=0, salvaciones_muerte_exitos=1, salvaciones_muerte_fallos=1
     )
@@ -965,7 +982,7 @@ def test_f581b_seleccion_no_rompe_consecuencia_resolver_caida():
 
 def test_f581b_curar_desde_cero_hp_sigue_funcionando(entorno):
     """F5.8.1b: hp_xp_aplicar_curacion sigue curando desde 0 HP a Tyr estable."""
-    reg, _ = entorno
+    reg, _, _ = entorno
     _crear_ficha(reg, hp_actual=0, hp_max=12, estabilizado=True)
     res = reg.dispatch(
         "hp_xp.aplicar_curacion",
@@ -984,7 +1001,7 @@ def test_f581b_curar_desde_cero_hp_sigue_funcionando(entorno):
 
 def test_f581b_curar_desde_cero_hp_sigue_limpiando_estabilizado(entorno):
     """F5.8.1b: curar desde 0 HP sigue limpiando estabilizado."""
-    reg, _ = entorno
+    reg, _, _ = entorno
     _crear_ficha(reg, hp_actual=0, hp_max=12, estabilizado=True)
     res = reg.dispatch(
         "hp_xp.aplicar_curacion",
@@ -999,7 +1016,7 @@ def test_f581b_curar_desde_cero_hp_sigue_limpiando_estabilizado(entorno):
 
 def test_f581b_curar_desde_cero_hp_sigue_reseteando_salvaciones(entorno):
     """F5.8.1b: curar desde 0 HP sigue reseteando salvaciones de muerte a 0/0."""
-    reg, _ = entorno
+    reg, _, _ = entorno
     _crear_ficha(
         reg,
         hp_actual=0,
@@ -1022,7 +1039,7 @@ def test_f581b_curar_desde_cero_hp_sigue_reseteando_salvaciones(entorno):
 
 def test_f581b_estado_tras_curacion_muestra_hp_positivo(entorno):
     """F5.8.1b: /estado tras curación muestra HP positivo y no estado estable."""
-    reg, _ = entorno
+    reg, _, _ = entorno
     _crear_ficha(reg, hp_actual=0, hp_max=12, estabilizado=True)
     reg.dispatch(
         "hp_xp.aplicar_curacion",
@@ -1053,7 +1070,7 @@ def test_f582_descanso_existe_y_registrado(tmp_path):
 
 def test_f582_descanso_corto_no_cambia_hp(entorno):
     """F5.8.2: descanso corto con Tyr HP 4/12 no cambia HP."""
-    reg, _ = entorno
+    reg, _, _ = entorno
     _crear_ficha(reg, hp_actual=4, hp_max=12)
     res = reg.dispatch(
         "hp_xp.aplicar_descanso",
@@ -1071,7 +1088,7 @@ def test_f582_descanso_corto_no_cambia_hp(entorno):
 
 def test_f582_descanso_corto_devuelve_aviso_dados_golpe(entorno):
     """F5.8.2: descanso corto devuelve aviso de dados de golpe pendientes."""
-    reg, _ = entorno
+    reg, _, _ = entorno
     _crear_ficha(reg, hp_actual=4, hp_max=12)
     res = reg.dispatch(
         "hp_xp.aplicar_descanso",
@@ -1087,7 +1104,7 @@ def test_f582_descanso_corto_devuelve_aviso_dados_golpe(entorno):
 
 def test_f582_descanso_largo_recupera_hp_maximo(entorno):
     """F5.8.2: descanso largo con Tyr HP 4/12 recupera a HP máximo."""
-    reg, _ = entorno
+    reg, _, _ = entorno
     _crear_ficha(reg, hp_actual=4, hp_max=12)
     res = reg.dispatch(
         "hp_xp.aplicar_descanso",
@@ -1105,7 +1122,7 @@ def test_f582_descanso_largo_recupera_hp_maximo(entorno):
 
 def test_f582_descanso_largo_limpiado_estabilizado(entorno):
     """F5.8.2: descanso largo limpia estabilizado."""
-    reg, _ = entorno
+    reg, _, _ = entorno
     _crear_ficha(reg, hp_actual=0, hp_max=12, estabilizado=True)
     res = reg.dispatch(
         "hp_xp.aplicar_descanso",
@@ -1121,7 +1138,7 @@ def test_f582_descanso_largo_limpiado_estabilizado(entorno):
 
 def test_f582_descanso_largo_resetea_salvaciones(entorno):
     """F5.8.2: descanso largo resetea salvaciones de muerte a 0/0."""
-    reg, _ = entorno
+    reg, _, _ = entorno
     _crear_ficha(
         reg,
         hp_actual=4,
@@ -1144,7 +1161,7 @@ def test_f582_descanso_largo_resetea_salvaciones(entorno):
 
 def test_f582_descanso_largo_sin_lugar_seguro_devuelve_aviso(entorno):
     """F5.8.2: descanso largo con lugar_seguro=false devuelve aviso de riesgo."""
-    reg, _ = entorno
+    reg, _, _ = entorno
     _crear_ficha(reg, hp_actual=4, hp_max=12)
     res = reg.dispatch(
         "hp_xp.aplicar_descanso",
@@ -1164,7 +1181,7 @@ def test_f582_descanso_largo_sin_lugar_seguro_devuelve_aviso(entorno):
 
 def test_f582_descanso_largo_con_lugar_seguro_sin_aviso_riesgo(entorno):
     """F5.8.2: descanso largo con lugar_seguro=true no devuelve aviso de riesgo."""
-    reg, _ = entorno
+    reg, _, _ = entorno
     _crear_ficha(reg, hp_actual=4, hp_max=12)
     res = reg.dispatch(
         "hp_xp.aplicar_descanso",
@@ -1183,7 +1200,7 @@ def test_f582_descanso_largo_con_lugar_seguro_sin_aviso_riesgo(entorno):
 
 def test_f582_tipo_invalido_devuelve_error(entorno):
     """F5.8.2: tipo inválido devuelve error."""
-    reg, _ = entorno
+    reg, _, _ = entorno
     _crear_ficha(reg, hp_actual=4, hp_max=12)
     res = reg.dispatch(
         "hp_xp.aplicar_descanso",
@@ -1198,7 +1215,7 @@ def test_f582_tipo_invalido_devuelve_error(entorno):
 
 def test_f582_descanso_largo_desde_cero_estable(entorno):
     """F5.8.2: descanso largo desde HP 0 estable recupera HP máximo y deja de estar estable."""
-    reg, _ = entorno
+    reg, _, _ = entorno
     _crear_ficha(reg, hp_actual=0, hp_max=12, estabilizado=True)
     res = reg.dispatch(
         "hp_xp.aplicar_descanso",
@@ -1217,8 +1234,8 @@ def test_f582_descanso_largo_desde_cero_estable(entorno):
 
 def test_f582_descanso_registra_evento(entorno):
     """F5.8.2: evento auditable de descanso se registra."""
-    reg, eventos = entorno
-    _crear_ficha(reg, hp_actual=4, hp_max=12)
+    reg, eventos, gestor = entorno
+    _montar_ficha_sin_auditoria(gestor, CAMP, hp_actual=4, hp_max=12)
     res = reg.dispatch(
         "hp_xp.aplicar_descanso",
         ctx=None,
@@ -1236,7 +1253,7 @@ def test_f582_descanso_registra_evento(entorno):
 
 def test_f582_estado_tras_descanso_largo_muestra_hp_maximo(entorno):
     """F5.8.2: /estado tras descanso largo muestra HP máximo."""
-    reg, _ = entorno
+    reg, _, _ = entorno
     _crear_ficha(reg, hp_actual=4, hp_max=12)
     reg.dispatch(
         "hp_xp.aplicar_descanso",

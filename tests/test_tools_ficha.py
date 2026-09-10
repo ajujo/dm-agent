@@ -2,6 +2,7 @@
 
 import pytest
 
+from dm_agent.estado.eventos import RegistroEventosEstado
 from dm_agent.estado.gestor import GestorEstado
 from dm_agent.herramientas.ficha import crear_tools_ficha
 from dm_agent.herramientas.registro import RegistroHerramientas
@@ -39,7 +40,8 @@ def _ficha_dict(pid="pj_tyr", **overrides):
 def registro(tmp_path):
     gestor = GestorEstado(tmp_path)
     reg = RegistroHerramientas()
-    for tool in crear_tools_ficha(gestor):
+    registro_eventos = RegistroEventosEstado(tmp_path)
+    for tool in crear_tools_ficha(gestor, registro_eventos):
         reg.registrar(tool)
     return reg
 

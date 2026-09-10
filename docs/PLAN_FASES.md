@@ -52,7 +52,9 @@ Se conserva:
 - Eventos JSONL y bus runtime canónico.
 
 **Deuda heredada:** F3-05/F3-06 (vía única de mutación y validador central)
-suben a R0 antes de ampliar estado.
+suben a R0 antes de ampliar estado. **Cerrada en R0.3** con el intention-log de
+`estado/transicion.py` y la tabla estática de `estado/entidades.py`; ver
+[ADR-0006](decisiones/0006-mutacion-validada-evento-coherente.md).
 
 ## F4 — Memoria narrativa y entidades (HECHO)
 
@@ -129,7 +131,10 @@ se mantiene el gate común.
 - **R0.2 [AUTO]** Resolver la deuda actual de mypy y normalizar el baseline de
   `ruff format` sin cambios funcionales.
 - **R0.3 [AUTO][RIESGO]** Completar F3-05/F3-06: mutación validada única,
-  coherencia estado+evento y recuperación ante fallo intermedio.
+  coherencia estado+evento y recuperación ante fallo intermedio. **HECHO**
+  (2026-09-10): `GestorTransiciones` con `transicion_pendiente.json`
+  (`O_EXCL`, huella `sha256`, dedupe por `id`), reparación en el arranque de la
+  sesión y auditoría AST R1–R7 de las rutas de mutación.
 - **R0.4 [AUTO]** Congelar la **suite de regresión del baseline como contrato**:
   debe permanecer verde y no debilitarse sin justificación explícita; no se
   congela un número literal de tests.

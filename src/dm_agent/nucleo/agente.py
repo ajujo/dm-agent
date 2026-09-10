@@ -270,6 +270,30 @@ class AgenteDM:
             res = self.registro.dispatch_api(tc.nombre_api, ctx=None, **tc.argumentos)
         except TypeError as e:
             return ({"error": f"argumentos inválidos para {tc.nombre_api}: {e}"}, False)
+        except Exception as e:  # noqa: BLE001 - el bucle no puede morir por una tool
+            # [v3:F1] Supervivencia de sesión. No se captura `Exception` por gusto:
+            # una mutación que ya escribió el estado y cayó en el `append` levanta
+            # `OSError`, y si eso matara el proceso se perdería la sesión entera por un
+            # hecho no escrito. Con `ok=False` el bucle sigue vivo y el
+            # `transicion_pendiente.json` queda para que el paso 0 de la siguiente
+            # llamada (o el arranque) recupere el evento.
+            #
+            # La semántica es honesta pero imprecisa para el LLM: `ok=False` puede
+            # significar «no pasó nada» o «la mutación SÍ se aplicó y falta su
+            # evento». Se distingue por el pendiente, no por el mensaje, y por eso el
+            # texto lo dice: afirmar «no se aplicó» sería mentira la mitad de las veces.
+            # `ToolAbortada` (transición abortada antes de escribir) cae aquí igual:
+            # para el LLM los dos son «esta tool no produjo resultado».
+            return (
+                {
+                    "error": f"fallo al ejecutar {tc.nombre_api}: {e}",
+                    "aviso": (
+                        "la mutación pudo haberse aplicado; el evento correspondiente "
+                        "queda pendiente de reparación en la próxima operación"
+                    ),
+                },
+                False,
+            )
 
         if res.ok:
             return (res.datos, True)

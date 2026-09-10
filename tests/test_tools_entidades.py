@@ -2,6 +2,7 @@
 
 import pytest
 
+from dm_agent.estado.eventos import RegistroEventosEstado
 from dm_agent.herramientas.entidades import crear_tools_entidades
 from dm_agent.herramientas.registro import RegistroHerramientas
 from dm_agent.memoria.entidades import GestorEntidadesNarrativas
@@ -12,8 +13,12 @@ CAMP = "campana_demo"
 @pytest.fixture
 def entorno(tmp_path):
     gestor = GestorEntidadesNarrativas(tmp_path)
+    # El registro de eventos viaja a la factory: `entidad.guardar_*` audita, y sin log
+    # la tool falla (I-2). Los tests de esta familia no asertan el log, así que se
+    # construye uno y no se mira.
+    eventos = RegistroEventosEstado(tmp_path)
     reg = RegistroHerramientas()
-    for tool in crear_tools_entidades(gestor):
+    for tool in crear_tools_entidades(gestor, eventos):
         reg.registrar(tool)
     return reg, gestor
 

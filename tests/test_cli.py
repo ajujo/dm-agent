@@ -323,7 +323,8 @@ def _entorno_comandos(tmp_path):
     registro = RegistroHerramientas()
     for tool in crear_tools_combate(gestor_combate, eventos, gestor_estado):
         registro.registrar(tool)
-    for tool in crear_tools_ficha(gestor_estado):
+    registro_eventos = RegistroEventosEstado(tmp_path)
+    for tool in crear_tools_ficha(gestor_estado, registro_eventos):
         registro.registrar(tool)
     sesion = Sesion.crear(tmp_path / "sesiones", id="s-comandos")
     ctx = _CtxFakeComandos(registro, gestor_combate, CAMP_COMANDOS, sesion)

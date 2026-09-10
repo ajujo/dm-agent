@@ -74,14 +74,16 @@ from dm_agent.esquemas.combate import (
     EntradaIniciativa,
     PropuestaReaccion,
 )
-from dm_agent.esquemas.evento import crear_evento
+from dm_agent.esquemas.evento import Evento, crear_evento
 from dm_agent.esquemas.ficha import Ficha
 from dm_agent.estado.combate import ErrorCombateNoEncontrado, GestorCombateNarrativo
 from dm_agent.estado.eventos import RegistroEventosEstado
 from dm_agent.estado.gestor import ErrorEstado, ErrorEstadoNoEncontrado, GestorEstado
+from dm_agent.estado.transicion import GestorTransiciones
 from dm_agent.herramientas.base import ResultadoHerramienta
 from dm_agent.herramientas.dados import tirar as tirar_dados
 from dm_agent.herramientas.hp_xp import estado_vital
+from dm_agent.nucleo.mutaciones import MutadorCombate, MutadorFicha
 
 _ACTOR_DM = "dm"
 
@@ -370,15 +372,66 @@ def _resolver_ataque(
 class _ToolCombateBase:
     requiere: list[str] = []
     modifica: list[str] = []
+    # Declarados en la base porque el contrato de `Herramienta` los exige y los
+    # adaptadores del conmutador los leen (`self.nombre` va al campo `tool` del
+    # pendiente). Cada subclase los redefine; sin la declaracion, mypy no puede ver
+    # desde la base que un ataque de personaje tiene gestor de ficha.
+    nombre: str
+    # `gestor_estado` **no** se declara aqui. Se declaro un momento y fue un error:
+    # hace que mypy crea que las once tools que no escriben fichas lo tienen, y un
+    # atributo declarado en la base pero solo asignado en una subclase es la forma mas
+    # corta de cambiar un `AttributeError` honesto por un objeto equivocado en runtime.
+    # `_ToolAtacarPersonaje` lo declara en su propio cuerpo, que es donde existe.
 
     def __init__(
-        self, gestor: GestorCombateNarrativo, registro_eventos: RegistroEventosEstado
+        self,
+        gestor: GestorCombateNarrativo,
+        registro_eventos: RegistroEventosEstado,
+        transiciones: GestorTransiciones | None = None,
     ) -> None:
         self.gestor = gestor
         self.eventos = registro_eventos
+        # El conmutador es opcional: sin él el adaptador escribe `guardar` + `append`
+        # en el mismo orden, que es exactamente lo que hacía esta familia antes de
+        # R0-03. Lo que se pierde al no cablearlo es el pendiente, no la coherencia.
+        self._conmutador = transiciones
 
     def disponible(self, ctx: Any) -> tuple[bool, str]:
         return True, ""
+
+    def _mutar(self, gestor_estado: GestorEstado | GestorCombateNarrativo) -> MutadorCombate:
+        """Adaptador de la familia de combate.
+
+        El gestor de combates es siempre `self.gestor`. El primer argumento del
+        adaptador es el gestor de **fichas**: `atacar_personaje` pasa el suyo, y las
+        once tools que solo tocan `combates/*.json` pasan el de combates porque no
+        tienen otro. Esa es la razon de la union: el camino directo de una mutacion de
+        combate escribe por `combate_gestor` y jamas usa el primero, mientras que la
+        unica mutacion de ficha si lo usa (y alli va angostado a `GestorEstado`).
+        """
+        return MutadorCombate(
+            gestor_estado,
+            self.eventos,
+            combate_gestor=self.gestor,
+            transiciones=self._conmutador,
+        )
+
+    def _evento(self, tipo: str, objetivo: str | None, motivo: str | None, datos) -> Evento:
+        """Evento canónico de combate.
+
+        `actor` y `tool` los fija el conmutador de familia y no cada call site: si un
+        evento de combate pudiera registrar otro actor según quién lo escribiera, el
+        log no diría nada fiable. `motivo` se pasa como posicional porque el esquema
+        de evento lo trata como campo de primer nivel, no como dato del payload.
+        """
+        return crear_evento(
+            tipo,
+            actor=_ACTOR_DM,
+            objetivo=objetivo,
+            tool=self.nombre,
+            motivo=motivo,
+            datos=datos,
+        )
 
     def _cargar(
         self, campaña_id: str | None, combate_id: str | None
@@ -447,23 +500,26 @@ class _ToolIniciar(_ToolCombateBase):
         except ValidationError as e:
             return ResultadoHerramienta(ok=False, errores=_errores_validacion(e))
 
-        self.gestor.guardar(combate)
-        self.gestor.marcar_activo(combate)
-
-        self.eventos.registrar(
+        self._mutar(self.gestor).combate(
             campaña_id,
-            crear_evento(
-                "combate_iniciado",
-                actor=_ACTOR_DM,
-                objetivo=combate.id,
-                tool=self.nombre,
-                datos={
-                    "campaña_id": campaña_id,
-                    "combate_id": combate.id,
-                    "personaje_id": personaje_id,
-                    "num_enemigos": len(combate.enemigos),
-                },
-            ),
+            combate,
+            [
+                self._evento(
+                    "combate_iniciado",
+                    combate.id,
+                    None,
+                    {
+                        "campaña_id": campaña_id,
+                        "combate_id": combate.id,
+                        "personaje_id": personaje_id,
+                        "num_enemigos": len(combate.enemigos),
+                    },
+                )
+            ],
+            # El puntero a `activo.json` es parte de la transición y no un paso aparte:
+            # `marcar` se aplica antes del append y la reparación lo replaya
+            # incondicional, que es lo que hace idempotente un reintento.
+            referencia={"accion": "marcar", "combate_id": combate.id},
         )
         return ResultadoHerramienta(ok=True, datos={"combate": combate.model_dump(mode="json")})
 
@@ -537,22 +593,22 @@ class _ToolAñadirEnemigo(_ToolCombateBase):
             )
 
         combate_actualizado = combate.model_copy(update={"enemigos": [*combate.enemigos, enemigo]})
-        self.gestor.guardar(combate_actualizado)
-
-        self.eventos.registrar(
+        self._mutar(self.gestor).combate(
             campaña_id,
-            crear_evento(
-                "enemigo_añadido",
-                actor=_ACTOR_DM,
-                objetivo=enemigo.id,
-                tool=self.nombre,
-                datos={
-                    "campaña_id": campaña_id,
-                    "combate_id": combate.id,
-                    "enemigo_id": enemigo.id,
-                    "nombre": enemigo.nombre,
-                },
-            ),
+            combate_actualizado,
+            [
+                self._evento(
+                    "enemigo_añadido",
+                    enemigo.id,
+                    None,
+                    {
+                        "campaña_id": campaña_id,
+                        "combate_id": combate.id,
+                        "enemigo_id": enemigo.id,
+                        "nombre": enemigo.nombre,
+                    },
+                )
+            ],
         )
         return ResultadoHerramienta(
             ok=True, datos={"combate": combate_actualizado.model_dump(mode="json")}
@@ -607,28 +663,27 @@ class _ToolDañoEnemigo(_ToolCombateBase):
             enemigo_actualizado if e.id == enemigo_id else e for e in combate.enemigos
         ]
         combate_actualizado = combate.model_copy(update={"enemigos": nuevos_enemigos})
-        self.gestor.guardar(combate_actualizado)
-
         motivo = args.get("motivo")
-        self.eventos.registrar(
+        self._mutar(self.gestor).combate(
             campaña_id,
-            crear_evento(
-                "daño_enemigo",
-                actor=_ACTOR_DM,
-                objetivo=enemigo_id,
-                tool=self.nombre,
-                motivo=motivo,
-                datos={
-                    "campaña_id": campaña_id,
-                    "combate_id": combate.id,
-                    "enemigo_id": enemigo_id,
-                    "cantidad": cantidad,
-                    "hp_antes": hp_antes,
-                    "hp_despues": hp_despues,
-                    "estado": nuevo_estado,
-                    "motivo": motivo,
-                },
-            ),
+            combate_actualizado,
+            [
+                self._evento(
+                    "daño_enemigo",
+                    enemigo_id,
+                    motivo,
+                    {
+                        "campaña_id": campaña_id,
+                        "combate_id": combate.id,
+                        "enemigo_id": enemigo_id,
+                        "cantidad": cantidad,
+                        "hp_antes": hp_antes,
+                        "hp_despues": hp_despues,
+                        "estado": nuevo_estado,
+                        "motivo": motivo,
+                    },
+                )
+            ],
         )
         return ResultadoHerramienta(
             ok=True,
@@ -671,29 +726,34 @@ class _ToolTerminar(_ToolCombateBase):
         campaña_id = args["campaña_id"]
 
         combate_actualizado = combate.model_copy(update={"estado": "terminado"})
-        self.gestor.guardar(combate_actualizado)
 
-        activo = self.gestor.cargar_activo(campaña_id)
-        if activo is not None and activo.id == combate.id:
-            self.gestor.limpiar_activo(campaña_id)
-
+        # Los dos args que van al evento se leen aquí, no dentro del payload: `resultado`
+        # y `motivo` son parte del hecho narrado y el conmutador los recibe como
+        # argumentos nominales del evento, así que leerlos tarde ocultaría que un
+        # `terminar` sin `resultado` registra el hecho con `resultado=None`.
         resultado = args.get("resultado")
         motivo = args.get("motivo")
-        self.eventos.registrar(
+        # `limpiar` como referencia: el conmutador solo la aplica si el combate activo
+        # **es** este combate, que es la misma condición que antes se comprobaba a mano
+        # con `cargar_activo`. Ahora forma parte de la transición y en la reparación
+        # se replaya condicionada al `combate_id`.
+        self._mutar(self.gestor).combate(
             campaña_id,
-            crear_evento(
-                "combate_terminado",
-                actor=_ACTOR_DM,
-                objetivo=combate.id,
-                tool=self.nombre,
-                motivo=motivo,
-                datos={
-                    "campaña_id": campaña_id,
-                    "combate_id": combate.id,
-                    "resultado": resultado,
-                    "motivo": motivo,
-                },
-            ),
+            combate_actualizado,
+            [
+                self._evento(
+                    "combate_terminado",
+                    combate.id,
+                    motivo,
+                    {
+                        "campaña_id": campaña_id,
+                        "combate_id": combate.id,
+                        "resultado": resultado,
+                        "motivo": motivo,
+                    },
+                )
+            ],
+            referencia={"accion": "limpiar", "combate_id": combate.id},
         )
         return ResultadoHerramienta(
             ok=True, datos={"combate": combate_actualizado.model_dump(mode="json")}
@@ -831,22 +891,22 @@ class _ToolTirarIniciativa(_ToolCombateBase):
                 "ronda": 1,
             }
         )
-        self.gestor.guardar(combate_actualizado)
-
-        self.eventos.registrar(
+        self._mutar(self.gestor).combate(
             campaña_id,
-            crear_evento(
-                "iniciativa_tirada",
-                actor=_ACTOR_DM,
-                objetivo=combate.id,
-                tool=self.nombre,
-                datos={
-                    "campaña_id": campaña_id,
-                    "combate_id": combate.id,
-                    "orden_iniciativa": [e.model_dump(mode="json") for e in entradas],
-                    "ronda": 1,
-                },
-            ),
+            combate_actualizado,
+            [
+                self._evento(
+                    "iniciativa_tirada",
+                    combate.id,
+                    None,
+                    {
+                        "campaña_id": campaña_id,
+                        "combate_id": combate.id,
+                        "orden_iniciativa": [e.model_dump(mode="json") for e in entradas],
+                        "ronda": 1,
+                    },
+                )
+            ],
         )
         return ResultadoHerramienta(
             ok=True,
@@ -952,27 +1012,26 @@ class _ToolAvanzarTurno(_ToolCombateBase):
         combate_actualizado = combate.model_copy(
             update={"indice_turno_actual": nuevo_indice, "ronda": nueva_ronda}
         )
-        self.gestor.guardar(combate_actualizado)
-
         motivo = args.get("motivo")
-        self.eventos.registrar(
+        self._mutar(self.gestor).combate(
             campaña_id,
-            crear_evento(
-                "turno_avanzado",
-                actor=_ACTOR_DM,
-                objetivo=entrada_actual.participante_id,
-                tool=self.nombre,
-                motivo=motivo,
-                datos={
-                    "campaña_id": campaña_id,
-                    "combate_id": combate.id,
-                    "turno_anterior": entrada_anterior.participante_id,
-                    "turno_actual": entrada_actual.participante_id,
-                    "ronda": nueva_ronda,
-                    "motivo": motivo,
-                    "enemigos_derrotados_saltados": saltados,
-                },
-            ),
+            combate_actualizado,
+            [
+                self._evento(
+                    "turno_avanzado",
+                    entrada_actual.participante_id,
+                    motivo,
+                    {
+                        "campaña_id": campaña_id,
+                        "combate_id": combate.id,
+                        "turno_anterior": entrada_anterior.participante_id,
+                        "turno_actual": entrada_actual.participante_id,
+                        "ronda": nueva_ronda,
+                        "motivo": motivo,
+                        "enemigos_derrotados_saltados": saltados,
+                    },
+                )
+            ],
         )
         todos_derrotados = _todos_los_enemigos_derrotados(combate_actualizado)
         return ResultadoHerramienta(
@@ -1141,40 +1200,39 @@ class _ToolAtacarEnemigo(_ToolCombateBase):
                 enemigo_actualizado if e.id == enemigo_id else e for e in combate.enemigos
             ]
             combate_actualizado = combate.model_copy(update={"enemigos": nuevos_enemigos})
-            self.gestor.guardar(combate_actualizado)
-
-        self.eventos.registrar(
-            campaña_id,
-            crear_evento(
-                "ataque_enemigo_resuelto",
-                actor=_ACTOR_DM,
-                objetivo=enemigo_id,
-                tool=self.nombre,
-                motivo=motivo,
-                datos={
-                    "campaña_id": campaña_id,
-                    "combate_id": combate.id,
-                    "atacante_id": atacante_id,
-                    "objetivo_id": enemigo_id,
-                    "modo_tirada": resultado.modo_tirada,
-                    "tiradas_d20": resultado.tiradas_d20,
-                    "tirada_d20": resultado.tirada_d20,
-                    "modificador_ataque": modificador,
-                    "modificador_situacional": mod_situacional,
-                    "total_ataque": resultado.total_ataque,
-                    "ca_objetivo": enemigo.ca,
-                    "impacta": resultado.impacta,
-                    "critico": resultado.critico,
-                    "pifia": resultado.pifia,
-                    "dano": resultado.dano,
-                    "tipo_dano": tipo_dano,
-                    "hp_antes": hp_antes,
-                    "hp_despues": hp_despues,
-                    "motivo": motivo,
-                    "motivo_modificador": motivo_modificador,
-                },
-            ),
-        )
+            self._mutar(self.gestor).combate(
+                campaña_id,
+                combate_actualizado,
+                [
+                    self._evento(
+                        "ataque_enemigo_resuelto",
+                        enemigo_id,
+                        motivo,
+                        {
+                            "campaña_id": campaña_id,
+                            "combate_id": combate.id,
+                            "atacante_id": atacante_id,
+                            "objetivo_id": enemigo_id,
+                            "modo_tirada": resultado.modo_tirada,
+                            "tiradas_d20": resultado.tiradas_d20,
+                            "tirada_d20": resultado.tirada_d20,
+                            "modificador_ataque": modificador,
+                            "modificador_situacional": mod_situacional,
+                            "total_ataque": resultado.total_ataque,
+                            "ca_objetivo": enemigo.ca,
+                            "impacta": resultado.impacta,
+                            "critico": resultado.critico,
+                            "pifia": resultado.pifia,
+                            "dano": resultado.dano,
+                            "tipo_dano": tipo_dano,
+                            "hp_antes": hp_antes,
+                            "hp_despues": hp_despues,
+                            "motivo": motivo,
+                            "motivo_modificador": motivo_modificador,
+                        },
+                    )
+                ],
+            )
         todos_derrotados = _todos_los_enemigos_derrotados(combate_actualizado)
         # F6.5.2c: si tras el ataque todos los enemigos están derrotados,
         # se añade el aviso (puede que ya estuviera antes del ataque).
@@ -1266,14 +1324,35 @@ class _ToolAtacarPersonaje(_ToolCombateBase):
         "additionalProperties": False,
     }
 
+    # Unico sitio donde existe un `GestorEstado`: es la unica tool de combate que
+    # escribe una `Ficha`, y por eso el atributo se declara aqui y no en la base
+    # (`_ToolCombateBase` lo dejaria visible para once tools que no lo reciben).
+    # Va al `MutadorCombate` como gestor de fichas y al `MutadorFicha` como dueno de
+    # `fichas/*.json`: el mismo objeto en los dos, porque las dos escrituras de un
+    # mismo ataque tienen que pasar por el mismo escritor o el evento no describiria
+    # la ficha que quedo en disco.
     def __init__(
         self,
         gestor: GestorCombateNarrativo,
         registro_eventos: RegistroEventosEstado,
         gestor_estado: GestorEstado,
+        transiciones: GestorTransiciones | None = None,
     ) -> None:
-        super().__init__(gestor, registro_eventos)
+        super().__init__(gestor, registro_eventos, transiciones)
         self.gestor_estado = gestor_estado
+
+    def _mutar_ficha(self) -> MutadorFicha:
+        """Adaptador de ficha: el unico sitio donde hay un `GestorEstado` que pasar.
+
+        Vive en esta clase y no en `_ToolCombateBase` porque `gestor_estado` solo se
+        asigna aqui; declararlo en la base lo daria disponible para las otras doce
+        tools, que nunca lo reciben, y convertia un `AttributeError` honesto en un
+        atributo que mypy cree garantizado y runtime no. Reutiliza el mismo
+        conmutador: con dos conmutadores en la misma llamada, el paso 0 de uno no
+        veria el pendiente abierto por el otro y la campana tendria dos transiciones
+        concurrentes sobre el mismo evento (I-8).
+        """
+        return MutadorFicha(self.gestor_estado, self.eventos, transiciones=self._conmutador)
 
     def ejecutar(self, ctx: Any, **args: Any) -> ResultadoHerramienta:
         campaña_id = args.get("campaña_id")
@@ -1379,40 +1458,45 @@ class _ToolAtacarPersonaje(_ToolCombateBase):
             ficha_actualizada = Ficha.model_validate(
                 {**ficha.model_dump(), "hp_actual": hp_despues}
             )
-            self.gestor_estado.guardar_ficha(campaña_id, ficha_actualizada)
 
-        self.eventos.registrar(
-            campaña_id,
-            crear_evento(
-                "ataque_personaje_resuelto",
-                actor=_ACTOR_DM,
-                objetivo=personaje_id,
-                tool=self.nombre,
-                motivo=motivo,
-                datos={
-                    "campaña_id": campaña_id,
-                    "combate_id": combate.id,
-                    "atacante_id": enemigo_id,
-                    "objetivo_id": personaje_id,
-                    "modo_tirada": resultado.modo_tirada,
-                    "tiradas_d20": resultado.tiradas_d20,
-                    "tirada_d20": resultado.tirada_d20,
-                    "modificador_ataque": modificador,
-                    "modificador_situacional": mod_situacional,
-                    "total_ataque": resultado.total_ataque,
-                    "ca_objetivo": ficha.ca,
-                    "impacta": resultado.impacta,
-                    "critico": resultado.critico,
-                    "pifia": resultado.pifia,
-                    "dano": resultado.dano,
-                    "tipo_dano": tipo_dano,
-                    "hp_antes": hp_antes,
-                    "hp_despues": hp_despues,
-                    "motivo": motivo,
-                    "motivo_modificador": motivo_modificador,
-                },
-            ),
+        evento = self._evento(
+            "ataque_personaje_resuelto",
+            personaje_id,
+            motivo,
+            {
+                "campaña_id": campaña_id,
+                "combate_id": combate.id,
+                "atacante_id": enemigo_id,
+                "objetivo_id": personaje_id,
+                "modo_tirada": resultado.modo_tirada,
+                "tiradas_d20": resultado.tiradas_d20,
+                "tirada_d20": resultado.tirada_d20,
+                "modificador_ataque": modificador,
+                "modificador_situacional": mod_situacional,
+                "total_ataque": resultado.total_ataque,
+                "ca_objetivo": ficha.ca,
+                "impacta": resultado.impacta,
+                "critico": resultado.critico,
+                "pifia": resultado.pifia,
+                "dano": resultado.dano,
+                "tipo_dano": tipo_dano,
+                "hp_antes": hp_antes,
+                "hp_despues": hp_despues,
+                "motivo": motivo,
+                "motivo_modificador": motivo_modificador,
+            },
         )
+        # Un ataque que impacta toca **dos** estados: la ficha del personaje y el
+        # combate. Antes escribía la ficha por su cuenta y después el evento, así que
+        # una caída entre los dos dejaba HP bajado sin hecho en el log. Con impacto se
+        # comita la ficha llevando el evento dentro de su transición; el estado del
+        # combate no cambia en este call site (solo se lee), así que no hay segunda
+        # escritura que consistencyar. Un fallo no escribe ficha y solo registra el
+        # hecho: por eso el `else` usa el mutador de combate, que aquí solo apenda.
+        if resultado.impacta:
+            self._mutar_ficha().ficha(campaña_id, ficha_actualizada, [evento])
+        else:
+            self._mutar(self.gestor_estado).registrar_evento(campaña_id, evento)
         return ResultadoHerramienta(
             ok=True,
             datos={
@@ -1513,24 +1597,24 @@ class _ToolRegistrarAccionTurno(_ToolCombateBase):
         combate_actualizado = combate.model_copy(
             update={"acciones_turno": [*combate.acciones_turno, accion]}
         )
-        self.gestor.guardar(combate_actualizado)
-
-        self.eventos.registrar(
+        self._mutar(self.gestor).combate(
             campaña_id,
-            crear_evento(
-                "accion_turno_registrada",
-                actor=_ACTOR_DM,
-                objetivo=turno_participante_id,
-                tool=self.nombre,
-                datos={
-                    "campaña_id": campaña_id,
-                    "combate_id": combate.id,
-                    "turno_participante_id": turno_participante_id,
-                    "tipo": tipo,
-                    "descripcion": descripcion,
-                    "consumida": consumida,
-                },
-            ),
+            combate_actualizado,
+            [
+                self._evento(
+                    "accion_turno_registrada",
+                    turno_participante_id,
+                    None,
+                    {
+                        "campaña_id": campaña_id,
+                        "combate_id": combate.id,
+                        "turno_participante_id": turno_participante_id,
+                        "tipo": tipo,
+                        "descripcion": descripcion,
+                        "consumida": consumida,
+                    },
+                )
+            ],
         )
         return ResultadoHerramienta(
             ok=True,
@@ -1612,27 +1696,26 @@ class _ToolProponerReaccion(_ToolCombateBase):
         combate_actualizado = combate.model_copy(
             update={"propuestas_reaccion": [*combate.propuestas_reaccion, propuesta]}
         )
-        self.gestor.guardar(combate_actualizado)
-
-        self.eventos.registrar(
+        self._mutar(self.gestor).combate(
             campaña_id,
-            crear_evento(
-                "reaccion_propuesta",
-                actor=_ACTOR_DM,
-                objetivo=objetivo_id,
-                tool=self.nombre,
-                motivo=motivo,
-                datos={
-                    "campaña_id": campaña_id,
-                    "combate_id": combate.id,
-                    "propuesta_id": propuesta.id,
-                    "tipo": tipo,
-                    "quien_reacciona_id": quien_reacciona_id,
-                    "objetivo_id": objetivo_id,
-                    "motivo": motivo,
-                    "estado": propuesta.estado,
-                },
-            ),
+            combate_actualizado,
+            [
+                self._evento(
+                    "reaccion_propuesta",
+                    objetivo_id,
+                    motivo,
+                    {
+                        "campaña_id": campaña_id,
+                        "combate_id": combate.id,
+                        "propuesta_id": propuesta.id,
+                        "tipo": tipo,
+                        "quien_reacciona_id": quien_reacciona_id,
+                        "objetivo_id": objetivo_id,
+                        "motivo": motivo,
+                        "estado": propuesta.estado,
+                    },
+                )
+            ],
         )
         return ResultadoHerramienta(
             ok=True,
@@ -1690,7 +1773,6 @@ class _ToolResolverReaccion(_ToolCombateBase):
 
         estado_anterior = propuesta.estado
         estado_nuevo, confirmada_nueva = _DECISION_A_ESTADO[decision]
-        motivo = args.get("motivo")
         propuesta_actualizada = propuesta.model_copy(
             update={"estado": estado_nuevo, "confirmada": confirmada_nueva}
         )
@@ -1699,26 +1781,26 @@ class _ToolResolverReaccion(_ToolCombateBase):
             for p in combate.propuestas_reaccion
         ]
         combate_actualizado = combate.model_copy(update={"propuestas_reaccion": nuevas_propuestas})
-        self.gestor.guardar(combate_actualizado)
-
-        self.eventos.registrar(
+        motivo = args.get("motivo")
+        self._mutar(self.gestor).combate(
             campaña_id,
-            crear_evento(
-                "reaccion_resuelta",
-                actor=_ACTOR_DM,
-                objetivo=propuesta.objetivo_id,
-                tool=self.nombre,
-                motivo=motivo,
-                datos={
-                    "campaña_id": campaña_id,
-                    "combate_id": combate.id,
-                    "propuesta_id": propuesta_id,
-                    "decision": decision,
-                    "estado_anterior": estado_anterior,
-                    "estado_nuevo": estado_nuevo,
-                    "motivo": motivo,
-                },
-            ),
+            combate_actualizado,
+            [
+                self._evento(
+                    "reaccion_resuelta",
+                    propuesta.objetivo_id,
+                    motivo,
+                    {
+                        "campaña_id": campaña_id,
+                        "combate_id": combate.id,
+                        "propuesta_id": propuesta_id,
+                        "decision": decision,
+                        "estado_anterior": estado_anterior,
+                        "estado_nuevo": estado_nuevo,
+                        "motivo": motivo,
+                    },
+                )
+            ],
         )
         return ResultadoHerramienta(
             ok=True,
@@ -1778,21 +1860,28 @@ def crear_tools_combate(
     gestor: GestorCombateNarrativo,
     registro_eventos: RegistroEventosEstado,
     gestor_estado: GestorEstado,
+    transiciones: GestorTransiciones | None = None,
 ) -> list[Any]:
-    """Crea las catorce tools de combate enlazadas a los gestores y al registro de eventos."""
+    """Crea las catorce tools de combate enlazadas a los gestores y al registro de eventos.
+
+    `transiciones` es el conmutador opcional (ver `nucleo/mutaciones.py`): con él, las
+    once tools que mutan comitan estado + puntero + evento en una sola transición. Las
+    tres de lectura (`estado`, `turno_actual`, `listar_reacciones`) lo reciben y lo
+    ignoran: se reparte a la familia entera para que no haya que clasificarlas.
+    """
     return [
-        _ToolIniciar(gestor, registro_eventos),
-        _ToolEstado(gestor, registro_eventos),
-        _ToolAñadirEnemigo(gestor, registro_eventos),
-        _ToolDañoEnemigo(gestor, registro_eventos),
-        _ToolTerminar(gestor, registro_eventos),
-        _ToolTirarIniciativa(gestor, registro_eventos),
-        _ToolTurnoActual(gestor, registro_eventos),
-        _ToolAvanzarTurno(gestor, registro_eventos),
-        _ToolAtacarEnemigo(gestor, registro_eventos),
-        _ToolAtacarPersonaje(gestor, registro_eventos, gestor_estado),
-        _ToolRegistrarAccionTurno(gestor, registro_eventos),
-        _ToolProponerReaccion(gestor, registro_eventos),
-        _ToolResolverReaccion(gestor, registro_eventos),
-        _ToolListarReacciones(gestor, registro_eventos),
+        _ToolIniciar(gestor, registro_eventos, transiciones),
+        _ToolEstado(gestor, registro_eventos, transiciones),
+        _ToolAñadirEnemigo(gestor, registro_eventos, transiciones),
+        _ToolDañoEnemigo(gestor, registro_eventos, transiciones),
+        _ToolTerminar(gestor, registro_eventos, transiciones),
+        _ToolTirarIniciativa(gestor, registro_eventos, transiciones),
+        _ToolTurnoActual(gestor, registro_eventos, transiciones),
+        _ToolAvanzarTurno(gestor, registro_eventos, transiciones),
+        _ToolAtacarEnemigo(gestor, registro_eventos, transiciones),
+        _ToolAtacarPersonaje(gestor, registro_eventos, gestor_estado, transiciones),
+        _ToolRegistrarAccionTurno(gestor, registro_eventos, transiciones),
+        _ToolProponerReaccion(gestor, registro_eventos, transiciones),
+        _ToolResolverReaccion(gestor, registro_eventos, transiciones),
+        _ToolListarReacciones(gestor, registro_eventos, transiciones),
     ]

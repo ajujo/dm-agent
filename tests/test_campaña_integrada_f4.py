@@ -71,7 +71,7 @@ def _ficha_inicial():
 
 def _registro_mecanico(gestor, eventos, memoria):
     reg = RegistroHerramientas()
-    for tool in crear_tools_ficha(gestor):
+    for tool in crear_tools_ficha(gestor, eventos):
         reg.registrar(tool)
     for tool in crear_tools_hp_xp(gestor, eventos):
         reg.registrar(tool)

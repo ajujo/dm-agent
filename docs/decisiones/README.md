@@ -12,6 +12,7 @@ Las decisiones aún abiertas viven en [`../DECISIONES_ABIERTAS.md`](../DECISIONE
 | [ADR-0003](./0003-backend-configuracion.md) | Backend de configuración | Aceptada | F1.1 |
 | [ADR-0004](./0004-cliente-llm.md) | Cliente LLM (`httpx` directo) | Aceptada | F1.1 |
 | [ADR-0005](./0005-persistencia-inicial.md) | Persistencia inicial | Aceptada | F1.1 |
+| [ADR-0006](./0006-mutacion-validada-evento-coherente.md) | Mutación validada con evento coherente: `transicion_pendiente.json`, pendiente único con `O_EXCL`, auto-reparación en el arranque | Aceptada | R0.3 |
 | [ADR-0013](./0013-licencia.md) | Licencia del proyecto | Aceptada | F1.1 |
 | [ADR-0017](./0017-dnd55-narrativo-solitario.md) | D&D 5.5 narrativo en solitario / teatro de la mente | Aceptada históricamente; supersedida parcialmente por D-VISION-01/02 | F3.2 → R4–R8 |
 | [ADR-0018](./0018-combate-dnd-narrativo.md) | Combate D&D narrativo: iniciativa, turnos, ataques, ventaja/desventaja y reacciones propuestas sin grid | Aceptada históricamente; supersedida parcialmente por D-VISION-01/04 | F5 → R7 |

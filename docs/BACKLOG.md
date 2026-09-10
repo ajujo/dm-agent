@@ -53,7 +53,7 @@ aplicada.
 
 # R0 — Baseline e invariantes
 
-**Siguiente trabajo:** R0-03.
+**Siguiente trabajo:** R0-04.
 
 ### R0-01 — Reparar instalación editable
 
@@ -79,7 +79,7 @@ aplicada.
 
 ### R0-03 — Mutación validada y evento coherente
 
-**Estado:** pendiente (siguiente trabajo de R0).
+**Estado:** hecha (2026-09-10, rama `feat/r0-03-mutacion-validada-evento`).
 
 **Aclaración:** el R0-03 canónico es únicamente esta tarea (mutación validada
 y evento coherente). El commit `2f1b0c9` ("normalizar el baseline de ruff
@@ -87,11 +87,33 @@ format") referencia R0-03 pero es solo la normalización de formato del gate de
 R0-02; **no** cierra R0-03.
 
 - **Tareas:** completar F3-05/F3-06; vía única de mutación; validar antes de
-  persistir; coherencia/recuperación entre estado y evento.
+  persistir; coherencia/recuperación entre estado y evento. → **hecho**:
+  `estado/transicion.py` (`GestorTransiciones`, intención→estado→referencia→
+  evento→cierre), `estado/entidades.py` (tabla estática que sustituye a
+  `getattr`), `nucleo/mutaciones.py` (adaptador de las 31 rutas migradas) y
+  reparación en el arranque de `SesionInteractiva`.
 - **Aceptación:** fallos inyectados no dejan estado sin evento ni evento sin
-  estado recuperable; ninguna ruta no-tool muta estado crítico.
-- **Tests:** unitarios + integración con fallo entre pasos.
+  estado recuperable; ninguna ruta no-tool muta estado crítico. → verificado con
+  `OSError` inyectado en el `append` desde `combate.iniciar`/`combate.terminar`
+  y con la auditoría AST R1–R8 (`tests/test_auditoria_rutas_mutacion.py`), que
+  sale 0 en `grep -rn "\.eventos\.registrar(" src/dm_agent/herramientas/` y el
+  único match de `grep -rn "getattr(self\.gestor" src/dm_agent/herramientas/` es el
+  párrafo de `herramientas/entidades.py` que documenta el patrón ya eliminado —prosa,
+  no código, y declarado como excepción en
+  `test_los_greps_de_aceptacion_de_la_spec_salen_como_los_fija_la_auditoria` para que el
+  gate §12.6 no vuelva a abrirse como duda.
+  El review posterior a la primera pasada encontró que R1–R7 no cubrían el
+  agujero más grave: `ficha.guardar`/`ficha.actualizar`/`entidad.guardar_*`
+  podían escribir un estado y **ningún** hecho con `ok=True`, porque el modo
+  "sin `RegistroEventosEstado`" estaba soportado por la firma de dos factories.
+  Las siete reglas miran llamadas y ahí no había ninguna llamada que marcar, así
+  que se añadió **R8** (audita firmas, no llamadas, sin ninguna exención) y las
+  tres vías del adaptador rechazan escribir sin log. Nota para R0-04: una
+  auditoría que solo sabe de llamadas no ve una firma con default.
+- **Tests:** unitarios + integración con fallo entre pasos. → 1381 pasan
+  (1239 baseline + 142 nuevos).
 - **Dep.:** R0-02. **Tipo:** AUTO+RIESGO. **P:** P0.
+- **Decisión:** [ADR-0006](decisiones/0006-mutacion-validada-evento-coherente.md).
 
 ### R0-04 — Contrato de regresión del baseline
 

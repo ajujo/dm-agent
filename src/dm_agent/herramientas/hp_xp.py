@@ -1,13 +1,21 @@
-"""Tools deterministas de HP y XP (F3.4).
+"""Tools de HP, XP y estado vital (F3.4, ampliada en F5.7).
 
 `hp_xp.aplicar_daño`, `hp_xp.aplicar_curacion`, `hp_xp.otorgar_xp`,
-`hp_xp.consultar_estado_vital`.
+`hp_xp.aplicar_descanso`, `hp_xp.tirar_salvacion_muerte`,
+`hp_xp.estabilizar_personaje`, `hp_xp.consultar_estado_vital`.
 
 Toda mecánica de daño/curación/XP debe pasar por estas tools (no por
 `ficha.actualizar`, que es genérica/administrativa). Cada cambio exitoso:
 carga la ficha con `GestorEstado`, modifica solo el campo permitido, revalida
-con `Ficha`, guarda de forma atómica y registra un `Evento` auditable en el
-`eventos.jsonl` de la campaña.
+con `Ficha` y la persiste **junto con** su `Evento` en una sola transición
+(`GestorTransiciones.guardar_ficha`), que es lo que escribe `eventos.jsonl`.
+
+Por qué el parámetro `transiciones` es opcional
+-----------------------------------------------
+Porque el conmutador es opcional por diseño (spec R0-03 §5): una campaña puede
+montarse con `GestorEstado` a secas y las tools deben seguir escribiendo y
+appendo. Lo que se pierde al no pasarlo es el pendiente, no la coherencia; la
+regla vive en `nucleo/mutaciones.py`, no aquí.
 
 Coherente con D17 (D&D 5.5 narrativo en solitario): lógica simple, compatible con
 teatro de la mente. NO hay combate, iniciativa, muerte/salvaciones, condiciones
@@ -16,13 +24,16 @@ complejas, resistencia/vulnerabilidad ni subida de nivel automática.
 
 from __future__ import annotations
 
+from collections.abc import Sequence
 from typing import Any
 
-from dm_agent.esquemas.evento import crear_evento
+from dm_agent.esquemas.evento import Evento, crear_evento
 from dm_agent.esquemas.ficha import Ficha
 from dm_agent.estado.eventos import RegistroEventosEstado
 from dm_agent.estado.gestor import ErrorEstado, ErrorEstadoNoEncontrado, GestorEstado
+from dm_agent.estado.transicion import GestorTransiciones, TransicionInterrumpida
 from dm_agent.herramientas.base import ResultadoHerramienta
+from dm_agent.nucleo.mutaciones import MutadorFicha
 
 _ACTOR_DM = "dm"
 
@@ -69,13 +80,34 @@ def _cantidad_positiva(args: dict[str, Any]) -> tuple[int | None, ResultadoHerra
     return cantidad, None
 
 
+class ToolAbortada(RuntimeError):
+    """La transición abortó; el ejecutor del turno la muestra como tool-error.
+
+    Vive aquí y no en `estado/transicion.py` para que las tools no dependan del tipo
+    interno del conmutador: una tool que importa `TransicionInterrumpida` conoce el
+    mecanismo de transición, y lo que le interesa es solo «no se comitó». El tipo del
+    conmutador sigue accesible para quien repare (`estado/transicion.py`).
+    """
+
+
 class _ToolHpXpBase:
     requiere: list[str] = []
     modifica: list[str] = []
+    # Declarado en la base porque el contrato de `Herramienta` lo exige y el adaptador
+    # lo lee: `self.nombre` es el valor que va al campo `tool` del pendiente. Cada
+    # subclase lo redefine; sin la declaracion, mypy no puede comprobar desde la base
+    # que el evento se etiqueta con la herramienta que lo produjo.
+    nombre: str
 
-    def __init__(self, gestor: GestorEstado, registro_eventos: RegistroEventosEstado) -> None:
+    def __init__(
+        self,
+        gestor: GestorEstado,
+        registro_eventos: RegistroEventosEstado,
+        transiciones: GestorTransiciones | None = None,
+    ) -> None:
         self.gestor = gestor
         self.eventos = registro_eventos
+        self._mutar = MutadorFicha(gestor, registro_eventos, transiciones=transiciones)
 
     def disponible(self, ctx: Any) -> tuple[bool, str]:
         return True, ""
@@ -100,15 +132,38 @@ class _ToolHpXpBase:
         except ErrorEstado as e:
             return None, ResultadoHerramienta(ok=False, errores=[f"ficha inválida: {e}"])
 
-    def _guardar_con_hp(self, campaña_id: str, ficha: Ficha, nuevo_hp: int) -> Ficha:
-        actualizada = Ficha.model_validate({**ficha.model_dump(), "hp_actual": nuevo_hp})
-        self.gestor.guardar_ficha(campaña_id, actualizada)
-        return actualizada
+    def _registrar(self, campaña_id: str, evento: Evento) -> None:
+        """Registra un evento que **no** muta estado (descanso corto).
 
-    def _guardar_con_xp(self, campaña_id: str, ficha: Ficha, nuevo_xp: int) -> Ficha:
-        actualizada = Ficha.model_validate({**ficha.model_dump(), "xp": nuevo_xp})
-        self.gestor.guardar_ficha(campaña_id, actualizada)
-        return actualizada
+        Va al conmutador si lo hay: un evento suelto también pasa por
+        `transicion_pendiente.json`, así que un fallo a mitad deja algo que
+        recuperar por `id` en lugar de un evento perdido.
+        """
+        self._mutar.registrar(campaña_id, evento)
+
+    def _comitar(
+        self,
+        campaña_id: str,
+        actualizada: Ficha,
+        eventos: Sequence[Evento] | Evento,
+    ) -> Ficha:
+        """Estado + evento(s) en una sola transición; devuelve lo que quedó en disco.
+
+        Acepta uno o varios eventos porque hay mutaciones que narran dos hechos a
+        la vez (usar un consumible: se consume y se cura) y las dos escrituras del
+        mismo candidato deben ser **una** transición, no dos seguidas.
+
+        `TransicionInterrumpida` se traduce aquí a `ToolAbortada` y sube: el ejecutor
+        del turno la convierte en `ok=False` [v3:F1]. No se captura en cada tool
+        porque son seis familias con el mismo contrato, y una captura dispersa es una
+        captura que se olvida: el `OSError` de un disco lleno seguiría subiendo por la
+        otra mitad de los caminos.
+        """
+        lista = [eventos] if isinstance(eventos, Evento) else list(eventos)
+        try:
+            return self._mutar.ficha(campaña_id, actualizada, lista, tool=self.nombre)
+        except TransicionInterrumpida as e:
+            raise ToolAbortada(str(e)) from e
 
 
 class _ToolAplicarDaño(_ToolHpXpBase):
@@ -153,10 +208,9 @@ class _ToolAplicarDaño(_ToolHpXpBase):
             dump["salvaciones_muerte_fallos"] = 0
             dump["estabilizado"] = False
         actualizada = Ficha.model_validate(dump)
-        self.gestor.guardar_ficha(campaña_id, actualizada)
-
-        self.eventos.registrar(
+        self._comitar(
             campaña_id,
+            actualizada,
             crear_evento(
                 "daño_aplicado",
                 actor=_ACTOR_DM,
@@ -277,18 +331,9 @@ class _ToolAplicarCuracion(_ToolHpXpBase):
             dump["hp_actual"] = hp_despues
             actualizada = Ficha.model_validate(dump)
 
-        self.gestor.guardar_ficha(campaña_id, actualizada)
-
-        # Estado vital después
-        exitos_despues = getattr(actualizada, "salvaciones_muerte_exitos", 0)
-        fallos_despues = getattr(actualizada, "salvaciones_muerte_fallos", 0)
-        estabilizado_despues = getattr(actualizada, "estabilizado", False)
-        ev_despues = estado_vital(
-            hp_despues, actualizada.hp_max, exitos_despues, fallos_despues, estabilizado_despues
-        )
-
-        self.eventos.registrar(
+        self._comitar(
             campaña_id,
+            actualizada,
             crear_evento(
                 "curacion_aplicada",
                 actor=_ACTOR_DM,
@@ -304,6 +349,16 @@ class _ToolAplicarCuracion(_ToolHpXpBase):
                     "motivo": motivo,
                 },
             ),
+        )
+
+        # Estado vital después: se lee de la ficha **persistida** (`actualizada` es lo
+        # que devolvió el conmutador), no de `ficha`, para que el `hp_max` y los
+        # contadores que ve el jugador sean los que quedaron en disco.
+        exitos_despues = getattr(actualizada, "salvaciones_muerte_exitos", 0)
+        fallos_despues = getattr(actualizada, "salvaciones_muerte_fallos", 0)
+        estabilizado_despues = getattr(actualizada, "estabilizado", False)
+        ev_despues = estado_vital(
+            hp_despues, actualizada.hp_max, exitos_despues, fallos_despues, estabilizado_despues
         )
 
         data: dict[str, Any] = {
@@ -359,10 +414,9 @@ class _ToolOtorgarXp(_ToolHpXpBase):
         xp_despues = xp_antes + cantidad
         campaña_id = args["campaña_id"]
         motivo = args.get("motivo")
-        self._guardar_con_xp(campaña_id, ficha, xp_despues)
-
-        self.eventos.registrar(
+        self._comitar(
             campaña_id,
+            Ficha.model_validate({**ficha.model_dump(), "xp": xp_despues}),
             crear_evento(
                 "xp_otorgada",
                 actor=_ACTOR_DM,
@@ -508,10 +562,10 @@ class _ToolTirarSalvacionMuerte(_ToolHpXpBase):
         dump["salvaciones_muerte_fallos"] = nuevos_fallos
         actualizada = Ficha.model_validate(dump)
         campaña_id = args["campaña_id"]
-        self.gestor.guardar_ficha(campaña_id, actualizada)
 
-        ev_final = estado_vital(0, actualizada.hp_max, nuevos_exitos, nuevos_fallos)
-
+        # El veredicto se decide con los contadores ya calculados y viaja **dentro
+        # del evento**: el evento de la salvación informa del resultado, así que
+        # `resultado` tiene que existir antes de comitar, no después de appender.
         if nuevos_exitos >= 3:
             resultado = "estabilizado"
             notas.append("¡El personaje se estabiliza!")
@@ -521,8 +575,9 @@ class _ToolTirarSalvacionMuerte(_ToolHpXpBase):
         else:
             resultado = "en_progreso"
 
-        self.eventos.registrar(
+        self._comitar(
             campaña_id,
+            actualizada,
             crear_evento(
                 "salvacion_muerte_tirada",
                 actor=_ACTOR_DM,
@@ -538,6 +593,8 @@ class _ToolTirarSalvacionMuerte(_ToolHpXpBase):
                 },
             ),
         )
+
+        ev_final = estado_vital(0, actualizada.hp_max, nuevos_exitos, nuevos_fallos)
 
         data: dict[str, Any] = {
             "personaje_id": ficha.id,
@@ -639,7 +696,6 @@ class _ToolAplicarDescanso(_ToolHpXpBase):
             dump["salvaciones_muerte_fallos"] = 0
             dump["estabilizado"] = False
             actualizada = Ficha.model_validate(dump)
-            self.gestor.guardar_ficha(campaña_id, actualizada)
 
             exitos_despues = 0
             fallos_despues = 0
@@ -653,24 +709,29 @@ class _ToolAplicarDescanso(_ToolHpXpBase):
                     "el personaje podría ser interrumpido."
                 )
 
-        self.eventos.registrar(
-            campaña_id,
-            crear_evento(
-                "descanso_aplicado",
-                actor=_ACTOR_DM,
-                objetivo=ficha.id,
-                tool=self.nombre,
-                motivo=motivo,
-                datos={
-                    "tipo": tipo,
-                    "lugar_seguro": lugar_seguro,
-                    "hp_antes": hp_antes,
-                    "hp_despues": hp_despues,
-                    "curacion_aplicada": curacion_aplicada,
-                    "motivo": motivo,
-                },
-            ),
+        # El descanso largo muta la ficha (HP al máximo, salvaciones reseteadas) y el
+        # corto no: los dos se auditan con el mismo evento, así que el evento se
+        # construye una vez y solo cambia **dónde** va. Con mutación, estado y evento
+        # se comitan juntos; sin mutación el evento va solo (`registrar_evento`).
+        evento_descanso = crear_evento(
+            "descanso_aplicado",
+            actor=_ACTOR_DM,
+            objetivo=ficha.id,
+            tool=self.nombre,
+            motivo=motivo,
+            datos={
+                "tipo": tipo,
+                "lugar_seguro": lugar_seguro,
+                "hp_antes": hp_antes,
+                "hp_despues": hp_despues,
+                "curacion_aplicada": curacion_aplicada,
+                "motivo": motivo,
+            },
         )
+        if tipo == "largo":
+            self._comitar(campaña_id, actualizada, evento_descanso)
+        else:
+            self._registrar(campaña_id, evento_descanso)
 
         data: dict[str, Any] = {
             "personaje_id": ficha.id,
@@ -745,10 +806,9 @@ class _ToolEstabilizarPersonaje(_ToolHpXpBase):
         actualizada = Ficha.model_validate(dump)
         campaña_id = args["campaña_id"]
         motivo = args.get("motivo", "estabilización manual")
-        self.gestor.guardar_ficha(campaña_id, actualizada)
-
-        self.eventos.registrar(
+        self._comitar(
             campaña_id,
+            actualizada,
             crear_evento(
                 "personaje_estabilizado",
                 actor=_ACTOR_DM,
@@ -775,14 +835,23 @@ class _ToolEstabilizarPersonaje(_ToolHpXpBase):
         )
 
 
-def crear_tools_hp_xp(gestor: GestorEstado, registro_eventos: RegistroEventosEstado) -> list[Any]:
-    """Crea las siete tools de HP/XP enlazadas a `GestorEstado` y al registro de eventos."""
+def crear_tools_hp_xp(
+    gestor: GestorEstado,
+    registro_eventos: RegistroEventosEstado,
+    transiciones: GestorTransiciones | None = None,
+) -> list[Any]:
+    """Crea las siete tools de HP/XP enlazadas a `GestorEstado` y al registro de eventos.
+
+    `transiciones` es el conmutador opcional (ver el docstring del modulo y
+    `nucleo/mutaciones.py`): pasado, cada mutacion es transaccional con su evento;
+    omitido, la ficha y el log se escriben igual pero sin pendiente.
+    """
     return [
-        _ToolAplicarDaño(gestor, registro_eventos),
-        _ToolAplicarCuracion(gestor, registro_eventos),
-        _ToolOtorgarXp(gestor, registro_eventos),
-        _ToolConsultarEstadoVital(gestor, registro_eventos),
-        _ToolTirarSalvacionMuerte(gestor, registro_eventos),
-        _ToolEstabilizarPersonaje(gestor, registro_eventos),
-        _ToolAplicarDescanso(gestor, registro_eventos),
+        _ToolAplicarDaño(gestor, registro_eventos, transiciones),
+        _ToolAplicarCuracion(gestor, registro_eventos, transiciones),
+        _ToolOtorgarXp(gestor, registro_eventos, transiciones),
+        _ToolConsultarEstadoVital(gestor, registro_eventos, transiciones),
+        _ToolTirarSalvacionMuerte(gestor, registro_eventos, transiciones),
+        _ToolEstabilizarPersonaje(gestor, registro_eventos, transiciones),
+        _ToolAplicarDescanso(gestor, registro_eventos, transiciones),
     ]

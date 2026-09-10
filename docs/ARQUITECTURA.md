@@ -362,6 +362,7 @@ storage/
     ├── escena_actual.json
     ├── combates/
     ├── entidades/
+    ├── transicion_pendiente.json      # solo mientras hay una mutación en curso
     ├── memoria_reciente.md
     ├── biblia_campaña.md
     ├── bitacora.md
@@ -371,6 +372,44 @@ storage/
 Los nombres exactos pueden ajustarse en los specs de cada fase; los invariantes
 son separación campaña/aventura, versionado, atomicidad, backup y eventos
 append-only.
+
+### 11.1 Mutación validada (R0-03, ADR-0006)
+
+Ninguna herramienta escribe estado por su cuenta. Todas pasan por
+`GestorTransiciones` (`estado/transicion.py`), que aplica un **intention-log**
+con un único pendiente por campaña:
+
+```text
+0. asegurar libre (si hay pendiente → reparar; ilegible → parar)
+1. validar el candidato (round-trip sobre el texto que se va a escribir)
+2. escribir transicion_pendiente.json  (O_EXCL: nunca se sobrescribe uno vivo)
+3. escribir el estado objetivo          (mismo primitivo atómico del dueño)
+4. referencia activo.json               (marcar / limpiar condicionado)
+5. append de los 1–2 eventos            (flush+fsync, dedupe por `id`)
+6. unlink del pendiente
+```
+
+El pendiente guarda la **huella** (`sha256`) del texto esperado: si al reabrir el
+fichero no coincide, la transición nunca llegó a escribirse y se descarta sin
+producir un evento fantasma. El evento se recupera exactamente una vez
+(`contiene_id`), y el replay de la referencia es condicionado.
+
+Propiedades que sostienen el resto del sistema:
+
+- **Un solo escritor por fichero.** `GestorEstado`, `GestorCombateNarrativo` y
+  `GestorEntidadesNarrativas` publican un `escribir_*_por_texto`; quien valida,
+  huella y escribe usan el mismo texto o la reparación descartaría transiciones
+  sanas.
+- **La selección de método es una tabla, no `getattr`.**
+  `estado/entidades.py` declara lectores/escritores y comprueba en runtime la
+  clave y el subtipo contra el fichero de destino.
+- **El escritor puro no emite evento.** La obligación de evento es de la tool que
+  muta, no del `guardar_ficha` que montan los fixtures de test.
+- **Auditoría estática.** `tests/test_auditoria_rutas_mutacion.py` (reglas R1–R7)
+  falla si una tool vuelve a escribir estado, apendar un evento o elegir un método
+  por nombre dinámico.
+- **Límite:** excepciones entre pasos y `SIGKILL`; la pérdida de alimentación no
+  está cubierta (no hay `fsync` de directorio).
 
 ## 12. Memoria y continuidad
 

@@ -58,3 +58,34 @@ class FrenteAbierto(EntidadBase):
     reloj: int | None = Field(default=None, ge=0, le=6)
     consecuencias: str | None = None
     relacionado_con: str | None = None
+
+
+#: Subtipos persistibles en `entidades/<tipo>.json`, del más específico (más
+#: campos propios) al más genérico. `EntidadBase` es `extra="forbid"`, así que
+#: una lista heterogénea hay que decodificarla por forma.
+_SUBTIPOS: tuple[type[EntidadBase], ...] = (PNJ, Lugar, Pista, Objetivo, FrenteAbierto, EntidadBase)
+
+#: Cualquier entidad persistible, tipada como unión para que `.id` y `.nombre`
+#: estén disponibles sin `getattr` (regla AST R5/R6 de R0-03).
+SubtipoEntidad = PNJ | Lugar | Pista | Objetivo | FrenteAbierto | EntidadBase
+
+
+def pnj_desde_crudo(crudo: dict[str, object]) -> SubtipoEntidad:
+    """Decodifica una entidad ya persistida según su subtipo real.
+
+    `GestorTransiciones` proyecta el fichero de entidades (lee la lista actual,
+    aplica el reemplazo por `id` y valida el texto resultante) y necesita
+    reconstruir las entidades vecinas sin perder sus campos propios; un `PNJ`
+    validado como `EntidadBase` rechazaría `rol`/`actitud`/…. Se elige el
+    subtipo con más campos propios presentes, sin `getattr` dinámico.
+
+    El tipo de retorno es la unión de subtipos (no `EntidadBase`), de modo que
+    quien proyecta conserva `.id`/`.importancia` tipados y puede devolver la
+    lista a `Sequence[BaseModel]` sin perder el tipado.
+    """
+    claves = set(crudo)
+    for subtipo in _SUBTIPOS:
+        propios = set(subtipo.model_fields) - set(EntidadBase.model_fields)
+        if subtipo is EntidadBase or propios <= claves:
+            return subtipo.model_validate(crudo)
+    raise AssertionError("inalcanzable: EntidadBase valida cualquier forma")

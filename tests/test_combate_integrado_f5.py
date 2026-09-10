@@ -53,7 +53,8 @@ def test_combate_narrativo_extremo_a_extremo(tmp_path, monkeypatch):
     eventos = RegistroEventosEstado(storage)
 
     reg = RegistroHerramientas()
-    for tool in crear_tools_ficha(gestor_estado):
+    registro_eventos = RegistroEventosEstado(tmp_path)
+    for tool in crear_tools_ficha(gestor_estado, registro_eventos):
         reg.registrar(tool)
     for tool in crear_tools_combate(gestor_combate, eventos, gestor_estado):
         reg.registrar(tool)

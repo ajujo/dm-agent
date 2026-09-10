@@ -9,6 +9,19 @@ persistencia de ficha, NO motor de HP/XP, combate ni reglas.
 
 Las tools reciben un `GestorEstado` inyectado en construcción (igual que la tool
 de dados se crea por factory). `ctx` del contrato de herramientas no se usa aquí.
+
+Dos de las cinco tools escriben, y lo hacen con el conmutador (`nucleo/mutaciones.py`)
+en vez de con `GestorEstado.guardar_ficha` a secas: `ficha.guardar` crea o sobrescribe
+una ficha y `ficha.actualizar` le cambia campos, y los dos son mutaciones de estado
+crítico. Antes escribían el fichero y no dejaban rastro auditable: `eventos.jsonl`
+podía no contener ningún hecho que explicara por qué la ficha cambió, y ante una
+escritura interrumpida no había nada que recuperar. Ahora cada una comita su cambio
+junto con un evento (`ficha_guardada` / `ficha_actualizada`), así que el pendiente,
+la huella y la reparación de R0-03 cubren también esta superficie.
+
+Los `id` de evento se construyen **antes** de escribir, dentro de `ejecutar`: si se
+generaran dentro del conmutador, cada reintento tras un fallo produciría un `id`
+nuevo, el dedupe por `id` no lo reconocería y el mismo hecho se duplicaría en el log.
 """
 
 from __future__ import annotations
@@ -17,13 +30,17 @@ from typing import Any
 
 from pydantic import ValidationError
 
+from dm_agent.esquemas.evento import crear_evento
 from dm_agent.esquemas.ficha import Ficha
+from dm_agent.estado.eventos import RegistroEventosEstado
 from dm_agent.estado.gestor import (
     ErrorEstado,
     ErrorEstadoNoEncontrado,
     GestorEstado,
 )
+from dm_agent.estado.transicion import GestorTransiciones
 from dm_agent.herramientas.base import ResultadoHerramienta
+from dm_agent.nucleo.mutaciones import MutadorFicha
 
 # Campos de primer nivel que `ficha.actualizar` puede tocar: todos menos los
 # inmutables. `atributos` se permite reemplazar entero (no parcial) en F3.3.
@@ -49,12 +66,28 @@ def _error_validacion(e: ValidationError) -> ResultadoHerramienta:
     return ResultadoHerramienta(ok=False, errores=errores or [str(e)])
 
 
+#: Actor que figura en los eventos de ficha: quien invoca la tool es el DM (o el
+#: jugador por su boca), no un subsistema. Se deja explícito porque `actor` es
+#: nullable y un `null` aquí no diría quién escribió la ficha.
+_ACTOR_DM = "dm"
+
+
 class _ToolFichaBase:
     requiere: list[str] = []
     modifica: list[str] = []
 
-    def __init__(self, gestor: GestorEstado) -> None:
+    def __init__(
+        self,
+        gestor: GestorEstado,
+        registro_eventos: RegistroEventosEstado,
+        transiciones: GestorTransiciones | None = None,
+    ) -> None:
         self.gestor = gestor
+        # Las tools de ficha no registraban eventos nunca, así que el adaptador
+        # recibe el registro a través del conmutador: sin conmutador cableado
+        # (`transiciones=None`) `MutadorFicha` construye el suyo, y ese conmutador
+        # es quien conoce el `RegistroEventosEstado`.
+        self._mutar = MutadorFicha(gestor, registro_eventos, transiciones=transiciones)
 
     def disponible(self, ctx: Any) -> tuple[bool, str]:
         return True, ""
@@ -116,7 +149,29 @@ class _ToolFichaGuardar(_ToolFichaBase):
             ficha = Ficha.model_validate(datos_ficha)
         except ValidationError as e:
             return _error_validacion(e)
-        ruta = self.gestor.guardar_ficha(campaña_id, ficha)
+        self._mutar.ficha(
+            campaña_id,
+            ficha,
+            [
+                crear_evento(
+                    "ficha_guardada",
+                    actor=_ACTOR_DM,
+                    objetivo=ficha.id,
+                    tool=self.nombre,
+                    datos={
+                        "personaje_id": ficha.id,
+                        "nombre": ficha.nombre,
+                        "nivel": ficha.nivel,
+                        "hp_actual": ficha.hp_actual,
+                        "hp_max": ficha.hp_max,
+                    },
+                )
+            ],
+            tool=self.nombre,
+        )
+        # La ruta se pide al gestor, no al conmutador: el conmutador devuelve la
+        # ficha persistida, y `ruta_relativa` es una presentación de `GestorEstado`.
+        ruta = self.gestor._ruta_ficha(campaña_id, ficha.id)
         return ResultadoHerramienta(
             ok=True,
             datos={"personaje_id": ficha.id, "ruta_relativa": _ruta_relativa(self.gestor, ruta)},
@@ -207,7 +262,23 @@ class _ToolFichaActualizar(_ToolFichaBase):
         except ValidationError as e:
             return _error_validacion(e)
 
-        self.gestor.guardar_ficha(campaña_id, actualizada)
+        self._mutar.ficha(
+            campaña_id,
+            actualizada,
+            [
+                crear_evento(
+                    "ficha_actualizada",
+                    actor=_ACTOR_DM,
+                    objetivo=personaje_id,
+                    tool=self.nombre,
+                    # Se listan los campos realmente escritos, no sus valores: el
+                    # evento debe decir qué cambió sin duplicar la ficha en el log
+                    # (y sin registrar datos que no quieren loguearse).
+                    datos={"cambios": sorted(cambios)},
+                )
+            ],
+            tool=self.nombre,
+        )
         return ResultadoHerramienta(ok=True, datos={"ficha": actualizada.model_dump(mode="json")})
 
 
@@ -232,12 +303,31 @@ class _ToolFichaListar(_ToolFichaBase):
         )
 
 
-def crear_tools_ficha(gestor: GestorEstado) -> list[Any]:
-    """Crea las cinco tools de ficha enlazadas a un `GestorEstado`."""
+def crear_tools_ficha(
+    gestor: GestorEstado,
+    registro_eventos: RegistroEventosEstado,
+    transiciones: GestorTransiciones | None = None,
+) -> list[Any]:
+    """Crea las cinco tools de ficha enlazadas a un `GestorEstado` y a su log.
+
+    `transiciones` es el conmutador opcional (ver `nucleo/mutaciones.py`): con él, las
+    dos tools de escritura comitan estado y evento con pendiente; sin él, los escriben
+    con el mismo orden y el mismo dedupe pero sin pendiente. Las tres de lectura
+    ignoran los dos.
+
+    `registro_eventos` es **obligatorio**, y no es un capricho de la firma: la familia
+    `ficha.*` es mixta (lee y escribe) y era la unica que podia construirse sin log,
+    porque el log se improvisaba por detras en `MutadorFicha.from_gestor`. Ese fallback
+    es exactamente el agujero de I-2 —escribir una ficha y ningun hecho—, así que
+    desaparece: la familia mixta recibe el log igual que `hp_xp`, `condiciones` e
+    `inventario`, y el montaje de escenario que no quiere auditoria usa
+    `GestorEstado.escribir_ficha_por_texto`, que es el escritor sin eventos que siempre
+    existio para eso.
+    """
     return [
-        _ToolFichaLeer(gestor),
-        _ToolFichaGuardar(gestor),
-        _ToolFichaValidar(gestor),
-        _ToolFichaActualizar(gestor),
-        _ToolFichaListar(gestor),
+        _ToolFichaLeer(gestor, registro_eventos, transiciones),
+        _ToolFichaGuardar(gestor, registro_eventos, transiciones),
+        _ToolFichaValidar(gestor, registro_eventos, transiciones),
+        _ToolFichaActualizar(gestor, registro_eventos, transiciones),
+        _ToolFichaListar(gestor, registro_eventos, transiciones),
     ]

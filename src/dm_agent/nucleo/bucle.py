@@ -23,6 +23,7 @@ operativo de F6.5-B), así que no hace falta escribir esos IDs cada vez.
 from __future__ import annotations
 
 import json
+import sys
 from collections.abc import Callable
 from pathlib import Path
 from typing import Any
@@ -31,6 +32,9 @@ from dm_agent.esquemas.combate import CombateNarrativo
 from dm_agent.estado.combate import GestorCombateNarrativo
 from dm_agent.estado.eventos import RegistroEventosEstado
 from dm_agent.estado.gestor import GestorEstado
+from dm_agent.estado.transicion import (
+    GestorTransiciones,
+)
 from dm_agent.herramientas.combate import crear_tools_combate
 from dm_agent.herramientas.condiciones import crear_tools_condiciones
 from dm_agent.herramientas.consecuencia import crear_tool_consecuencia
@@ -52,6 +56,7 @@ from dm_agent.memoria.entidades import GestorEntidadesNarrativas
 from dm_agent.memoria.narrativa import GestorMemoriaNarrativa
 from dm_agent.memoria.resumen import ResumidorNarrativo
 from dm_agent.nucleo.agente import AgenteDM
+from dm_agent.nucleo.mutaciones import transiciones_de_bucle
 from dm_agent.persistencia.sesion import Sesion
 from dm_agent.prompts import SYSTEM_DM_MINIMO, cargar_prompt
 
@@ -122,16 +127,25 @@ def _crear_registro(
     dir_sesiones: Path,
     entidades_narrativas: GestorEntidadesNarrativas,
     combate: GestorCombateNarrativo,
+    transiciones: GestorTransiciones | None = None,
 ) -> RegistroHerramientas:
+    """Registro de tools del bucle.
+
+    `transiciones` es el conmutador que se reparte a las siete familias que mutan
+    estado. Se recibe ya construido y no se crea aquí: lo construye el `AgenteDM`,
+    que es quien además lo deja cableado en el `GestorEstado`. Dos conmutadores
+    distintos (uno para el gestor, otro para las tools) escribirían pendientes que el
+    otro no sabe recuperar.
+    """
     registro = RegistroHerramientas()
     registro.registrar(crear_tool_dados())
-    for tool in crear_tools_ficha(gestor):
+    for tool in crear_tools_ficha(gestor, registro_eventos, transiciones=transiciones):
         registro.registrar(tool)
-    for tool in crear_tools_hp_xp(gestor, registro_eventos):
+    for tool in crear_tools_hp_xp(gestor, registro_eventos, transiciones=transiciones):
         registro.registrar(tool)
-    for tool in crear_tools_inventario(gestor, registro_eventos):
+    for tool in crear_tools_inventario(gestor, registro_eventos, transiciones=transiciones):
         registro.registrar(tool)
-    for tool in crear_tools_condiciones(gestor, registro_eventos):
+    for tool in crear_tools_condiciones(gestor, registro_eventos, transiciones=transiciones):
         registro.registrar(tool)
     for tool in crear_tools_narrativa(memoria_narrativa):
         registro.registrar(tool)
@@ -139,9 +153,11 @@ def _crear_registro(
         registro.registrar(tool)
     for tool in crear_tools_sesion(cierre, dir_sesiones):
         registro.registrar(tool)
-    for tool in crear_tools_entidades(entidades_narrativas):
+    for tool in crear_tools_entidades(
+        entidades_narrativas, registro_eventos, transiciones=transiciones
+    ):
         registro.registrar(tool)
-    for tool in crear_tools_combate(combate, registro_eventos, gestor):
+    for tool in crear_tools_combate(combate, registro_eventos, gestor, transiciones=transiciones):
         registro.registrar(tool)
     registro.registrar(crear_tool_consecuencia(memoria_narrativa, gestor))
     registro.registrar(crear_tool_exploracion(memoria_narrativa, gestor))
@@ -170,7 +186,15 @@ class SesionInteractiva:
         config_dir: Path | None = None,
         debug: bool = False,
         http_client: Any | None = None,
+        storage_dir: Path | None = None,
     ) -> None:
+        """`storage_dir` es para tests y campañas fuera del proyecto.
+
+        Sin ese parametro la raiz se deriva de `config_dir` (`_raiz_storage`), o sea
+        que cualquier test que quisiera ejercitar el bucle tendria que escribir en
+        `./storage` del repo. Se pasa explicitamente en pruebas de reparacion y
+        auditoria; en produccion se omite y el comportamiento es el de siempre.
+        """
         self.config_dir = (config_dir or _CONFIG_POR_DEFECTO).resolve()
         proyecto_path = self.config_dir / "proyecto.json"
         try:
@@ -188,7 +212,11 @@ class SesionInteractiva:
         self.cliente = ClienteLLM.desde_config(
             self.perfil, config_dir=self.config_dir, http_client=http_client
         )
-        raiz_storage = _raiz_storage(self.proyecto, self.config_dir)
+        raiz_storage = (
+            storage_dir
+            if storage_dir is not None
+            else _raiz_storage(self.proyecto, self.config_dir)
+        )
         self.gestor = GestorEstado(raiz_storage)
         self.registro_eventos = RegistroEventosEstado(raiz_storage)
         self.memoria_narrativa = GestorMemoriaNarrativa(raiz_storage)
@@ -196,6 +224,19 @@ class SesionInteractiva:
         self.combate = GestorCombateNarrativo(raiz_storage)
         self.resumidor = ResumidorNarrativo(self.cliente, self.memoria_narrativa)
         self.cierre = CierreSesionNarrativa(self.cliente, self.memoria_narrativa)
+
+        # Mutación validada (R0-03). Un solo conmutador para todo el proceso: se
+        # cablea como escritor autorizado del gestor y se reparte a las tools.
+        # Se construye aquí y no dentro de `_crear_registro` porque `reparar` tiene
+        # que poder invocar el MISMO objeto que usaron las tools: si el bucle usara
+        # uno y la reparación otro, dos lectores del mismo `transicion_pendiente.json`
+        # podrían decidir cosas distintas sobre la misma caída.
+        self.transiciones = transiciones_de_bucle(
+            self.gestor,
+            self.registro_eventos,
+            combate_gestor=self.combate,
+            entidades_gestor=self.entidades_narrativas,
+        )
         self.registro = _crear_registro(
             self.gestor,
             self.registro_eventos,
@@ -205,12 +246,26 @@ class SesionInteractiva:
             self.dir_sesiones,
             self.entidades_narrativas,
             self.combate,
+            transiciones=self.transiciones,
         )
         self.system_prompt = cargar_prompt(SYSTEM_DM_MINIMO)
 
         # Memoria narrativa inyectable (F4.3). Campaña activa: config o "campana_demo".
         mem_cfg = self.proyecto.get("memoria", {})
         self.campaña_id = self.proyecto.get("campaña_activa", "campana_demo")
+
+        # Reparación al arranque (I-4). Una caída entre escribir el estado y appender su
+        # evento deja `transicion_pendiente.json`; si nadie lo mira, la campaña queda con
+        # un hecho que no está en `eventos.jsonl` y el siguiente arranque lo ignora para
+        # siempre. Se repara aquí, con el **mismo** conmutador que van a usar las tools:
+        # otro objeto leería el mismo fichero y decidiría sin el estado interno con el que
+        # se abrió. Va después de `_crear_registro` y no antes porque la reparación
+        # escribe por los escritores del gestor, que ya existen desde que se construyó.
+        #
+        # El resultado se escribe por stderr y no por el log de sesión: la sesión aún no
+        # existe (`self.sesion` se crea por turno), y un hecho recuperado antes de entrar
+        # al REPL no es parte de ninguna conversación.
+        self._reparar_arranque(self.campaña_id)
         if mem_cfg.get("inyectar_narrativa", True):
             gestor_entidades = (
                 self.entidades_narrativas if mem_cfg.get("inyectar_entidades", True) else None
@@ -229,6 +284,32 @@ class SesionInteractiva:
 
         self.sesion: Sesion | None = None
         self.agente: AgenteDM | None = None
+
+    # -- Reparación de arranque -------------------------------------------------
+
+    def _reparar_arranque(self, campaña_id: str) -> None:
+        """Cierra el pendiente de la campaña activa y lo informa por stderr.
+
+        `ausente` (lo normal) no imprime nada: un aviso en cada arranque entrenaría a
+        quien lee a ignorar los avisos que sí importan.
+
+        `TransicionPendienteNoResolvible` **no** se captura: un pendiente ilegible no se
+        puede interpretar y por tanto no se puede borrar «por si acaso». Que el arranque
+        falle con el camino del fichero en el mensaje es el comportamiento pedido (I-4):
+        mejor no arrancar con una campaña cuya última mutación no se sabe si se aplicó.
+        """
+        resultado = self.transiciones.reparar(campaña_id)
+        if resultado.estado == "ausente":
+            return
+        recuperados = ", ".join(resultado.eventos) or "ninguno"
+        print(
+            f"[reparación] campaña {campaña_id!r}: {resultado.estado} "
+            f"(eventos recuperados: {recuperados}; "
+            f"referencia: {resultado.referencia})",
+            file=sys.stderr,
+        )
+        for descarte in resultado.descartes:
+            print(f"[reparación] pendiente descartado: {descarte}", file=sys.stderr)
 
     # -- Gestión de sesión -----------------------------------------------------
 
@@ -438,6 +519,12 @@ class SesionInteractiva:
             resultado = self.registro.dispatch_api(nombre_api, ctx=None, **argumentos)
         except TypeError as e:
             return f"[{prefijo}] {nombre_api} -> error: argumentos inválidos: {e}"
+        except Exception as e:  # noqa: BLE001 - la entrada /tool no debe tumbar el bucle
+            # Mismo contrato que `AgenteDM._ejecutar_tool_call` [v3:F1]: el comando
+            # `/tool` y los comandos cómodos comparten este `dispatch`, así que la
+            # supervivencia de sesión tiene que aplicarse en los dos sitios o entrar por
+            # `/tool` seguiría matando el proceso.
+            return f"[{prefijo}] {nombre_api} -> error: {e} (mutación posiblemente aplicada)"
 
         datos = resultado.datos if resultado.ok else {"error": "; ".join(resultado.errores)}
         if self.sesion is not None:

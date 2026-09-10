@@ -260,6 +260,19 @@ general (sin evidencia); sin fsync de directorio ni tolerancia de tail (§11).
   `getattr(ficha, "estabilizado", False)`; marcados `self.gestor.guardar_ficha`,
   `self.gestor.guardar`, `self.eventos.registrar`, `getattr(self.gestor, x)`,
   import/llamada de `_escribir_*_atomico`, `setattr(ficha, "hp_actual", 1)`.
+- **[review R1] Los ejemplos marcados de arriba son la forma **literal** de una
+  tool (`self.`), y la auditoría tiene que llevarlos como negro tal cual.** Un
+  negro escrito como `def f(gestor, ...)` —variable local— pasa con la hoja del
+  receptor mal resuelta y pasa con la bien resuelta: no discrimina nada. El bug
+  real de esta ticket fue ese (`_hoja` devolvía la **raíz**, `self`, y R1/R2/R3
+  no marcaban **ninguna** de las tres formas fijadas aquí, mientras dos
+  herramientas escribían estado por su cuenta). Reglas añadidas tras el review:
+  **R8** — una factory `crear_tools_*` con default en `registro_eventos` no es
+  una llamada, es una firma, y hace del modo "sin log" un modo soportado; y
+  guarda explícita de que las formas `self.*` de arriba no pasarían con la hoja
+  vieja. Ninguna exención de R8. El montaje de escenario de un test se hace con
+  `GestorEstado.guardar_ficha` (el escritor sin auditoria), nunca con una tool
+  mutante.
 - Integración: `atacar_personaje` miss ⇒ evento sin escritura; arranque con
   pendiente vivo repara antes de servir; escenario §12-4 end-to-end.
 - [v3:R-3] Si un test actual aserta el defecto, es un defecto del test: se
@@ -315,3 +328,29 @@ ruff check .
 ruff format --check .
 mypy src/dm_agent
 ```
+
+## Apéndice del review R2 — la guarda de una guarda también se refuta
+
+Dos fallos de la segunda pasada, ambos con la suite en verde y los dos del mismo
+tipo: una comprobación escrita sobre una **lista de nombres** en lugar de sobre el
+concepto.
+
+1. El primitivo del camino directo llamaba a `guardar_ficha` **y** a
+   `escribir_ficha_por_texto` —el mismo fichero dos veces—, y la regla que decía
+   contar escritores no lo veía porque su tabla (`ESCRITORES_ESTADO`) no conocía a
+   `escribir_ficha_por_texto`. Con `snapshots=True` el segundo snapshot se tomaba del
+   fichero ya sobrescrito: el "backup" de `AGENTS.md` §16 contenía el estado
+   **post**-mutación. Fix: la tabla de la auditoría conoce también los escritores
+   crudos, y el test fija la **consecuencia** (el respaldo contiene el valor anterior)
+   y no el número de llamadas.
+2. El test que exigía `registro_eventos` a las factories enumeraba tres familias y
+   dejaba fuera `ficha`, `entidad` y `crear_tools_combate` (doce herramientas
+   mutantes), con un racional apoyado en un método que se borró en la misma ronda.
+   Ahora las familias mutantes se **descubren** por convención de nombre
+   (`crear_tools_*` con `transiciones`) y se comparan contra un inventario fijo: una
+   sexta familia que no pase el filtro es un fallo, no un hueco.
+
+Lección: una lista de nombres en el sitio de la comprobación es el mismo error que la
+lista de nombres en el código. Un `grep` de aceptación, una tabla de escritores y una
+lista de módulos en un test son la misma clase de guarda, y fallan por el lado que
+nadie incluyó.

@@ -43,10 +43,19 @@ _FICHERO_FRENTES = "frentes.json"
 T = TypeVar("T", bound=EntidadBase)
 
 
+def _texto_lista(modelos: Sequence[BaseModel]) -> str:
+    """Texto exacto que se persiste para una lista de entidades.
+
+    `GestorTransiciones` valida su huella sobre este mismo texto: validar y
+    escribir no pueden divergir.
+    """
+    return json.dumps([m.model_dump(mode="json") for m in modelos], ensure_ascii=False, indent=2)
+
+
 def _escribir_lista_atomico(ruta: Path, modelos: Sequence[BaseModel]) -> None:
     """Serializa `modelos` y los escribe de forma atómica (tmp + replace)."""
     ruta.parent.mkdir(parents=True, exist_ok=True)
-    texto = json.dumps([m.model_dump(mode="json") for m in modelos], ensure_ascii=False, indent=2)
+    texto = _texto_lista(modelos)
     fd, tmp_nombre = tempfile.mkstemp(dir=str(ruta.parent), suffix=".tmp")
     try:
         with os.fdopen(fd, "w", encoding="utf-8") as f:
@@ -82,6 +91,18 @@ class GestorEntidadesNarrativas:
 
     def _ruta(self, campaña_id: str, fichero: str) -> Path:
         return self._dir_entidades(campaña_id) / fichero
+
+    def ruta_entidades(self, campaña_id: str) -> Path:
+        """Directorio `entidades/` de una campaña.
+
+        Existia el privado (`_dir_entidades`) y no el publico, y `estado/entidades.py`
+        necesita preguntar por la ruta del fichero que va a huellar sin recomponer el
+        camino a mano. Se expone el accessor en el dueno del fichero y no una
+        constante de ruta en la tabla: si el gestor cambiara de estructura, una ruta
+        duplicada dejaria al conmutador huellando un fichero distinto del que se
+        escribe, y `reparar` descartaria transiciones comitadas.
+        """
+        return self._dir_entidades(campaña_id)
 
     # -- Genéricos internos --------------------------------------------------
 
