@@ -28,6 +28,75 @@ def _escribir_raiz(tmp_path: Path, archivos: dict[str, str]) -> Path:
     return raiz
 
 
+class TestMaterializarConParidad:
+    """I-1 (whitelist por --collect-only): materializar ejecuta el candado de paridad.
+
+    La línea base se deriva del AST; el candado demuestra que el AST no es ciego a
+    una categoría comparándolo con pytest --collect-only. Materializar sin el candado
+    permitiría congelar el bug de v1 (un descubrimiento ciego) en la línea base.
+    """
+
+    def test_materializar_ejecuta_paridad_por_defecto(self, tmp_path: Path) -> None:
+        from scripts._regreso.materializar_linea_base import materializar
+        from scripts._regreso.paridad import verificar_paridad
+
+        raiz = _escribir_raiz(
+            tmp_path,
+            {
+                "test_a.py": """
+                def test_uno():
+                    assert True
+            """,
+            },
+        )
+        # No debe lanzar: la paridad pasa y la base se materializa.
+        n = materializar(raiz)
+        assert n == 1
+        assert (raiz / "tests" / "_regreso" / "linea_base.jsonl").exists()
+        # El candado se invocó sobre la misma raíz (paridad verde ⇒ base escrita).
+        verificar_paridad(raiz)  # no lanza
+
+    def test_materializar_paridad_roja_aborta(self, tmp_path: Path, monkeypatch) -> None:
+        """Una discrepancia de paridad inyectada aborta la materialización."""
+        from scripts._regreso import materializar_linea_base as mod
+        from scripts._regreso.paridad import ParidadFallida
+
+        raiz = _escribir_raiz(
+            tmp_path,
+            {
+                "test_a.py": """
+                def test_uno():
+                    assert True
+            """,
+            },
+        )
+
+        def _paridad_roja(*args, **kwargs):
+            raise ParidadFallida("discrepancia inyectada")
+
+        monkeypatch.setattr(mod, "verificar_paridad", _paridad_roja)
+        with pytest.raises(SystemExit):
+            mod.materializar(raiz)
+        # La base NO debe haberse escrito: abortar antes de congelar el universo ciego.
+        assert not (raiz / "tests" / "_regreso" / "linea_base.jsonl").exists()
+
+    def test_materializar_sin_chequeo_escribe(self, tmp_path: Path) -> None:
+        """chequear_paridad=False (copias sintéticas sin scripts/) materializa igual."""
+        from scripts._regreso.materializar_linea_base import materializar
+
+        raiz = _escribir_raiz(
+            tmp_path,
+            {
+                "test_a.py": """
+                def test_uno():
+                    assert True
+            """,
+            },
+        )
+        n = materializar(raiz, chequear_paridad=False)
+        assert n == 1
+
+
 class TestParidad:
     """El candado de paridad debe abortar ante discrepancia."""
 

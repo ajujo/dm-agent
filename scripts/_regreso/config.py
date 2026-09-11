@@ -72,8 +72,12 @@ NOQA_ZONA_B: tuple[tuple[str, str], ...] = (
     ("scripts/actualizar_linea_base.py", "E402"),
     ("scripts/actualizar_linea_base.py", "E402"),
     ("scripts/retirar_prueba.py", "E402"),
-    # Wave C: el verificador no-pytest (espejo de check_perfil.py) trae cuatro
+    # Wave C: el verificador no-pytest (espejo de check_perfil.py) trae cinco
     # imports tras su sys.path.insert, cada uno con su propia E402.
+    # Wave D: el import de evaluar_miembros se añade al bloque multi-línea
+    # existente de diferencial (una directiva E402 en la línea de cierre),
+    # y el import de auditar_supresion añade una sexta E402 (I-3).
+    ("scripts/check_linea_base.py", "E402"),
     ("scripts/check_linea_base.py", "E402"),
     ("scripts/check_linea_base.py", "E402"),
     ("scripts/check_linea_base.py", "E402"),

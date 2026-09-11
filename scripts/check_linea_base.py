@@ -10,13 +10,14 @@ validación) + CLI con códigos de salida 0/1/2. Se cablea a ``check:`` del
 Makefile como target ``check-regresion`` y se prueba in-process desde
 ``tests/test_check_linea_base.py`` (patrón ``tests/test_check_perfil.py``).
 
-Las cinco condiciones (SPEC §9):
+Las condiciones (SPEC §9 + I-3):
     1. línea base ausente o vacía
     2. la línea base no parsea estrictamente (línea truncada / corrupta)
     3. id duplicado en la línea base
     4. dirección I-6 violada: toda entrada viva ↔ def existente, y toda def
        del árbol está viva o retirada (reutiliza ``evaluar_diferencial``)
     5. ausente alguno de los ficheros de guarda
+    I-3. alguna construcción de supresión en tests/** (skip/xfail/warnings/subproceso)
 
 Límite honesto H.3 / R-7: el verificador se auto-exime — un ``git rm`` de este
 mismo script deja el gate sin gate, y eso NO es detectable por este contrato
@@ -42,9 +43,14 @@ if str(_RAIZ) not in sys.path:
     sys.path.insert(0, str(_RAIZ))
 
 from scripts._regreso.config import TARGET_VERIFICADOR  # noqa: E402
-from scripts._regreso.diferencial import ContratoRoto, evaluar_diferencial  # noqa: E402
+from scripts._regreso.diferencial import (  # noqa: E402
+    ContratoRoto,
+    evaluar_diferencial,
+    evaluar_miembros,
+)
 from scripts._regreso.makefile import leer_dependencias  # noqa: E402
 from scripts._regreso.registro import LineaBaseIleal, Registro  # noqa: E402
+from scripts._regreso.supresion import auditar_supresion  # noqa: E402
 
 # Ruta de la línea base relativa a la raíz (constante del contrato).
 _RUTA_LINEA_BASE = Path("tests") / "_regreso" / "linea_base.jsonl"
@@ -74,7 +80,11 @@ def _condicion_1_y_2(raiz: Path) -> list[str]:
 
 
 def _condicion_4(raiz: Path) -> list[str]:
-    """Condición 4: dirección I-6 — toda entrada viva ↔ def, toda def viva o retirada."""
+    """Condición 4: dirección I-6 — toda entrada viva ↔ def, toda def viva o retirada.
+
+    Cubre el universo de tests (I-1/I-2) y los universos derivados de miembros
+    (helpers/fixtures/hooks, I-7a/I-7b).
+    """
     try:
         resultados = evaluar_diferencial(raiz)
     except ContratoRoto as e:
@@ -82,7 +92,20 @@ def _condicion_4(raiz: Path) -> list[str]:
     rojos = [
         r for r in resultados if r.estado in ("ausente", "debilitado", "retirada_reintroducida")
     ]
-    return [f"cond4 (I-6): {r.id} → {r.estado}" for r in rojos]
+    mensajes = [f"cond4 (I-6): {r.id} → {r.estado}" for r in rojos]
+
+    # Universos derivados de miembros (helpers/fixtures/hooks, I-7a/I-7b).
+    try:
+        resultados_miembros = evaluar_miembros(raiz)
+    except ContratoRoto as e:
+        return mensajes + [f"cond4: {fal}" for fal in e.fallos]
+    rojos_miembros = [
+        r
+        for r in resultados_miembros
+        if r.estado in ("ausente", "debilitado", "retirada_reintroducida")
+    ]
+    mensajes += [f"cond4 (I-7): {r.id} → {r.estado}" for r in rojos_miembros]
+    return mensajes
 
 
 def _condicion_5(raiz: Path) -> list[str]:
@@ -131,6 +154,19 @@ def _cableado_makefile(raiz: Path) -> list[str]:
     return []
 
 
+def _condicion_i3(raiz: Path) -> list[str]:
+    """I-3: ninguna construcción de supresión en tests/**.
+
+    Cuatro familias (marcadores, llamadas, warnings, subproceso) auditadas por
+    AST desde ``scripts/_regreso/supresion.py``. El árbol real debe ser verde;
+    cualquier ocurrencía es un error del contrato.
+    """
+    ocurrencias = auditar_supresion(raiz)
+    return [
+        f"I-3: supresión en {o.ruta_rel}:{o.linea} ({o.familia}: {o.forma})" for o in ocurrencias
+    ]
+
+
 def validar_linea_base(raiz: Path) -> list[str]:
     """Valida el contrato de regresión completo. Devuelve lista de errores ([] = ok).
 
@@ -144,6 +180,7 @@ def validar_linea_base(raiz: Path) -> list[str]:
         errores += _condicion_4(raiz)
     errores += _condicion_5(raiz)
     errores += _cableado_makefile(raiz)
+    errores += _condicion_i3(raiz)
     return errores
 
 

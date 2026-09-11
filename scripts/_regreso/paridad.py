@@ -74,6 +74,7 @@ def verificar_paridad(
     n_ast_inyectado: int | None = None,
     fuerza_salida_vacia: bool = False,
     fuerza_rc: int | None = None,
+    extra_pythonpath: str | None = None,
 ) -> None:
     """Verifica la paridad entre el AST y pytest --collect-only.
 
@@ -86,6 +87,8 @@ def verificar_paridad(
     - n_ast_inyectado: sustituye el recuento del AST.
     - fuerza_salida_vacia: simula una salida vacía de pytest.
     - fuerza_rc: simula un rc != 0 de pytest.
+    - extra_pythonpath: ruta a añadir al frente de PYTHONPATH del subprocess
+      (p. ej. la raíz, cuando el árbol importa ``scripts._regreso``).
     """
     # Recuento del AST.
     if n_ast_inyectado is not None:
@@ -105,6 +108,12 @@ def verificar_paridad(
     # Sanear variables que podrían debilitar la pasada.
     for var in ("PYTEST_ADDOPTS",):
         env.pop(var, None)
+
+    if extra_pythonpath:
+        # Se añade al FRENTE y se limpia el PYTHONPATH heredado: un heredado
+        # podría apuntar a otro repo con su propio scripts/ (falseo de paridad)
+        # o a un entorno que tape el del árbol auditado.
+        env["PYTHONPATH"] = extra_pythonpath
 
     cmd = [
         sys.executable,

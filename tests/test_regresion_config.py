@@ -135,6 +135,11 @@ class TestNoqaZonaB:
             ("scripts/check_linea_base.py", "E402"),
             ("scripts/check_linea_base.py", "E402"),
             ("scripts/check_linea_base.py", "E402"),
+            # Wave D: el import de evaluar_miembros se añadió al bloque
+            # multi-línea existente de diferencial (una sola directiva E402 en la
+            # línea de cierre del paréntesis), y el import de auditar_supresion
+            # añade una sexta E402 a check_linea_base.py (I-3).
+            ("scripts/check_linea_base.py", "E402"),
         )
         assert sorted(esperado) == sorted(NOQA_ZONA_B)
 

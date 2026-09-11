@@ -245,6 +245,99 @@ class TestCondicion5:
 
 
 # ---------------------------------------------------------------------------
+# I-3 — ninguna construcción de supresión en tests/**
+# ---------------------------------------------------------------------------
+
+
+class TestCondicionI3:
+    """El verificador debe detectar las cuatro familias de supresión."""
+
+    def test_arbol_real_verde_i3(self) -> None:
+        """El árbol real no tiene ninguna construcción de supresión."""
+        from scripts.check_linea_base import validar_linea_base
+
+        errores = validar_linea_base(_raiz_proyecto())
+        assert not any(e.startswith("I-3") for e in errores), errores
+
+    def test_negro_skip_en_test(self, tmp_path: Path) -> None:
+        from scripts.check_linea_base import validar_linea_base
+
+        raiz = _raiz_sana(tmp_path)
+        (raiz / "tests" / "test_b.py").write_text(
+            textwrap.dedent(
+                """
+                import pytest
+
+                @pytest.mark.skip(reason="despues")
+                def test_uno():
+                    assert True
+                """
+            ),
+            encoding="utf-8",
+        )
+        errores = validar_linea_base(raiz)
+        assert any(e.startswith("I-3") and "mark.skip" in e for e in errores), errores
+
+    def test_negro_pytest_skip_llamada(self, tmp_path: Path) -> None:
+        from scripts.check_linea_base import validar_linea_base
+
+        raiz = _raiz_sana(tmp_path)
+        (raiz / "tests" / "test_b.py").write_text(
+            textwrap.dedent(
+                """
+                import pytest
+
+                def test_uno():
+                    if False:
+                        pytest.skip("no")
+                    assert True
+                """
+            ),
+            encoding="utf-8",
+        )
+        errores = validar_linea_base(raiz)
+        assert any(e.startswith("I-3") and "pytest.skip" in e for e in errores), errores
+
+    def test_negro_subprocess_run(self, tmp_path: Path) -> None:
+        from scripts.check_linea_base import validar_linea_base
+
+        raiz = _raiz_sana(tmp_path)
+        (raiz / "tests" / "test_b.py").write_text(
+            textwrap.dedent(
+                """
+                import subprocess
+
+                def test_uno():
+                    r = subprocess.run(["echo", "x"], capture_output=True)
+                    assert r.returncode == 0
+                """
+            ),
+            encoding="utf-8",
+        )
+        errores = validar_linea_base(raiz)
+        assert any(e.startswith("I-3") and "subprocess.run" in e for e in errores), errores
+
+    def test_negro_simplefilter(self, tmp_path: Path) -> None:
+        from scripts.check_linea_base import validar_linea_base
+
+        raiz = _raiz_sana(tmp_path)
+        (raiz / "tests" / "test_b.py").write_text(
+            textwrap.dedent(
+                """
+                import warnings
+
+                def test_uno():
+                    warnings.simplefilter("ignore")
+                    assert True
+                """
+            ),
+            encoding="utf-8",
+        )
+        errores = validar_linea_base(raiz)
+        assert any(e.startswith("I-3") and "simplefilter" in e for e in errores), errores
+
+
+# ---------------------------------------------------------------------------
 # I-5 — cableado en `check:` del Makefile (lectura como texto, sin make)
 # ---------------------------------------------------------------------------
 

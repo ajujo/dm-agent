@@ -51,6 +51,39 @@ en silencio". Concretamente:
    cae, no hace falta recordarlo); sin config rival; hooks de conftest contra
    inventario vacío; ignorados ruff que alcancen a `tests/**` prohibidos.
 
+6. **Auditoría de supresión por AST (I-3, Wave D).** Cuatro familias de
+   construcción de supresión en `tests/**` son rojas por estructura: marcadores
+   (`skip`/`skipif`/`xfail`), llamadas (`pytest.skip`/`importorskip`), API de
+   warnings desde el código (`simplefilter`/`filterwarnings`/`resetwarnings`/
+   `catch_warnings`/`mark.filterwarnings`) y ejecución de subprocesos
+   (`subprocess.*`/`os.system`/`os.popen`/`os.spawn*`/`os.exec*`/`pty.spawn`/
+   `asyncio.create_subprocess*`). El auditor (`scripts/_regreso/supresion.py`)
+   recorre el AST de `tests/**`; no hay lista de tests silenciados. Cableado en
+   `validar_linea_base` como condición I-3.
+
+7. **Registro estructural de reglas (I-8, Wave D).** Cada regla del regresor es
+   un `dataclass` congelado con `negro` y `blanco` obligatorios por construcción
+   (`TypeError` en import si faltan). El conjunto se deriva por
+   `dataclasses.fields(ReglasR004)`; el test K3 exige igualdad exacta de
+   conjuntos y ejecuta cada negro (debe disparar) y cada blanco (no debe).
+   Corrige el F3 de la primera pasada (comparación ≥ contra constante a mano).
+
+8. **Candado de paridad en `materializar` (I-1, Wave D).**
+   `materializar(raiz)` ejecuta `verificar_paridad` (AST vs
+   `pytest --collect-only`) antes de escribir la línea base: una discrepancia
+   aborta. Materializar sobre un descubrimiento ciego congelaría el bug de v1.
+   Los tests de refutación usan `chequear_paridad=False` porque mutan el árbol
+   sintético (la paridad se verifica sobre el árbol real en
+   `test_regresion_paridad.py`).
+
+9. **I-7a/I-7b para los cuatro universos (Wave D).** El motor diferencial
+   (`evaluar_miembros`) cubre helpers, fixtures y hooks además de tests:
+   desaparición sin retirada es `ausente` (rojo) y debilitamiento (métricas AST
+   caen) es `debilitado` (rojo). Las métricas se calculan sobre los nodos AST
+   directamente, no solo sobre las entradas del descubrimiento: un helper
+   vaciado a `pass` se detecta como debilitado aunque ya no cumpla los criterios
+   de "helper" del descubrimiento.
+
 ## Errata R0-04-E1 — el cardinal no es normativo
 
 La spec v5 fijaba "1264 entradas" (§2/§5/§12) y "1381 passed" (cabecera). Ambas

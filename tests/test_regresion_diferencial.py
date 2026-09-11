@@ -27,6 +27,7 @@ from scripts._regreso.diferencial import (
     ContratoRoto,
     estados_rojos,
     evaluar_diferencial,
+    evaluar_miembros,
     verificar_contrato,
 )
 
@@ -429,18 +430,24 @@ class TestRefutacionSobreArbolReal:
     """
 
     def _copiar_repo_real(self, tmp_path: Path) -> Path:
-        """Copia tests/ del repo real a tmp y materializa la línea base."""
+        """Copia tests/ del repo real (incluido conftest.py) a tmp y materializa
+        la línea base completa (tests + helpers + fixtures + hooks)."""
         from scripts._regreso.materializar_linea_base import materializar
 
         raiz = tmp_path / "repo"
         (raiz / "tests").mkdir(parents=True)
-        # Copia solo los ficheros test_*.py del repo real (no _regreso).
+        # Copia solo los ficheros .py del repo real (no _regreso).
         raiz_real_tests = Path(__file__).resolve().parent
-        for f in sorted(raiz_real_tests.glob("test_*.py")):
+        for f in sorted(raiz_real_tests.glob("*.py")):
+            if f.name.startswith("_"):
+                continue
             shutil.copy2(f, raiz / "tests" / f.name)
-        # pyproject mínimo para que el descubrimiento/paridad no se quejen.
+        # pyproject mínimo para que el descubrimiento no se queje.
         (raiz / "pyproject.toml").write_text('[tool.pytest.ini_options]\ntestpaths = ["tests"]\n')
-        materializar(raiz)
+        # chequear_paridad=False: la copia sintética no trae scripts/ ni Makefile,
+        # así que pytest --collect-only fallaría en el import de scripts._regreso.
+        # La paridad se verifica sobre el árbol real (test_regresion_paridad.py).
+        materializar(raiz, chequear_paridad=False)
         return raiz
 
     def test_refutacion_borrar_metodo_clase(self, tmp_path: Path) -> None:
@@ -476,41 +483,131 @@ class TestRefutacionSobreArbolReal:
         assert any(nombre in r.id for r in ausentes), f"no se detectó '{nombre}' como ausente"
 
     def test_refutacion_vaciar_helper(self, tmp_path: Path) -> None:
-        """Vaciar _verificar_sin_dano en la copia ⇒ sus tests llaman a un helper
-        vaciado (I-7b). El motor de esta etapa solo compara métricas del TEST; las
-        aserciones viven DENTRO del helper, no en los tests llamadores. Por tanto,
-        vaciar el helper NO debe marcar debilitado a los tests llamadores (sus
-        métricas n_llamadas_helper/n_aserciones no bajan): la guarda que cubre el
-        vaciado de helpers con comprobación es I-7b, fuera del alcance de esta etapa.
+        """I-7b (K9): vaciar _verificar_sin_dano en la copia ⇒ rojo.
+
+        Las aserciones viven DENTRO del helper, no en los tests llamadores: el
+        que se debilita es el miembro helper (sus n_aserciones/n_comprobaciones
+        caen a 0), detectado por :func:`evaluar_miembros`. Reemplaza al test
+        anterior que asertaba ``llamadores == []`` (codificaba el hueco).
         """
         import re
 
         raiz = self._copiar_repo_real(tmp_path)
         objetivo = raiz / "tests" / "test_exploracion_tirada_f592b.py"
-        if not objetivo.exists():
-            pytest.skip("fichero no presente en esta rama")
+        assert objetivo.exists(), "el fichero real debe estar en la copia"
         texto = objetivo.read_text(encoding="utf-8")
 
         # Vacía el cuerpo del helper _verificar_sin_dano (deja un pass).
         m = re.search(
-            r"(?ms)(    def _verificar_sin_dano\(self.*?\n)(?:.*\n)*?(?=    def |\Z)", texto
+            r"(?ms)(    def _verificar_sin_dano\(self.*?\n)(?:[ \t].*\n)*?(?=^    def |^class |\Z)",
+            texto,
         )
         assert m, "helper no encontrado en la copia"
         nueva = texto[: m.start()] + m.group(1) + "        pass\n" + texto[m.end() :]
         objetivo.write_text(nueva, encoding="utf-8")
 
-        res = evaluar_diferencial(raiz)
-        # Los tests llamadores (test_*_fallo_critico_sin_dano) siguen con su llamada;
-        # sus métricas no bajan. El diferencial de esta etapa no debe inventar un rojo.
-        llamadores = [
-            r for r in res if "TestPlantillasSinDano::" in r.id and r.estado == "debilitado"
-        ]
-        assert llamadores == [], (
-            f"falso rojo sobre tests llamadores: {[(r.id, r.motivos) for r in llamadores]}"
+        res = {r.id: r for r in evaluar_miembros(raiz)}
+        helper_id = "test_exploracion_tirada_f592b.py::TestPlantillasSinDano::_verificar_sin_dano"
+        assert res[helper_id].estado == "debilitado", (
+            f"vaciar el helper no se detectó: {[(r.id, r.estado) for r in res.values() if 'f592b' in r.id][:3]}"
+        )
+
+    def test_refutacion_borrar_helper(self, tmp_path: Path) -> None:
+        """I-7a: borrar _verificar_sin_dano sin retirada ⇒ ausente (rojo)."""
+        import re
+
+        raiz = self._copiar_repo_real(tmp_path)
+        objetivo = raiz / "tests" / "test_exploracion_tirada_f592b.py"
+        texto = objetivo.read_text(encoding="utf-8")
+        m = re.search(
+            r"(?ms)(    def _verificar_sin_dano\(self.*?\n)(?:[ \t].*\n)*?(?=^    def |^class |\Z)",
+            texto,
+        )
+        assert m, "helper no encontrado en la copia"
+        objetivo.write_text(texto[: m.start()] + texto[m.end() :], encoding="utf-8")
+
+        res = {r.id: r for r in evaluar_miembros(raiz)}
+        helper_id = "test_exploracion_tirada_f592b.py::TestPlantillasSinDano::_verificar_sin_dano"
+        assert res[helper_id].estado == "ausente", (
+            f"borrar el helper no se detectó: {res.get(helper_id)}"
+        )
+
+    def test_refutacion_borrar_fixture_conftest(self, tmp_path: Path) -> None:
+        """I-7a (negro de la spec): borrar una fixture de conftest.py ⇒ ausente."""
+        raiz = self._copiar_repo_real(tmp_path)
+        conftest = raiz / "tests" / "conftest.py"
+        assert conftest.exists(), "el conftest real debe estar en la copia"
+        # Borrar el primer fixture del conftest (decorador @pytest.fixture + su def).
+
+        lineas = conftest.read_text(encoding="utf-8").splitlines(keepends=True)
+        i_decor = next((i for i, ln in enumerate(lineas) if ln.startswith("@pytest.fixture")), None)
+        assert i_decor is not None, "no se encontró un fixture en el conftest copiado"
+        # Buscar la def del fixture (primer def no indentado tras el decorador)
+        # y su cuerpo (líneas vacías o indentadas). Borrar ese rango de líneas.
+        i_def = next(
+            (i for i in range(i_decor + 1, len(lineas)) if lineas[i].startswith("def ")),
+            None,
+        )
+        assert i_def is not None, "el fixture no tiene una def asociada"
+        fin = i_def + 1
+        while fin < len(lineas) and (lineas[fin].strip() == "" or lineas[fin][:1] in (" ", "\t")):
+            fin += 1
+        # Quitar también líneas en blanco inmediatamente anteriores al decorador.
+        inicio = i_decor
+        while inicio > 0 and lineas[inicio - 1].strip() == "":
+            inicio -= 1
+        del lineas[inicio:fin]
+        conftest.write_text("".join(lineas), encoding="utf-8")
+
+        res = {r.id: r for r in evaluar_miembros(raiz)}
+        ausentes = [r for r in res.values() if r.estado == "ausente"]
+        assert ausentes, (
+            f"borrar la fixture no se detectó: {[(r.id, r.estado) for r in list(res.values())[:5]]}"
+        )
+        assert all(r.id.startswith("conftest.py::") for r in ausentes)
+
+    def test_blanco_cero_fixtures_con_comprobaciones(self, tmp_path: Path) -> None:
+        """I-7b blanco declarado y obligatorio: hoy 0 fixtures tienen comprobaciones.
+
+        Está prohibido publicar una refutación de 'vaciar fixture con aserción'
+        sin ejemplar: ninguna de las fixtures del árbol real tiene un assert, un
+        pytest.raises/fail ni una llamada a helper. Este test fija ese 0 sobre la
+        copia determinista en tmp_path (no skippea).
+        """
+        raiz = self._copiar_repo_real(tmp_path)
+        from scripts._regreso.descubrimiento import descubrir_fixtures
+
+        fixtures = descubrir_fixtures(raiz)
+        assert fixtures, "la copia debe contener las fixtures del árbol real"
+        con_comprobaciones = [f for f in fixtures if f["n_comprobaciones"] > 0]
+        assert con_comprobaciones == [], (
+            f"fixtures con comprobación propia (no deben existir): {con_comprobaciones}"
+        )
+
+    def test_blanco_fixture_nueva_verde(self, tmp_path: Path) -> None:
+        """I-7a blanco: añadir una fixture al árbol es verde (crecer es libre)."""
+        raiz = self._copiar_repo_real(tmp_path)
+        conftest = raiz / "tests" / "conftest.py"
+        texto = conftest.read_text(encoding="utf-8")
+        if "import pytest" not in texto:
+            texto = "import pytest\n" + texto
+        conftest.write_text(
+            texto + "\n\n@pytest.fixture\ndef fixture_nueva():\n    return 1\n",
+            encoding="utf-8",
+        )
+
+        res = evaluar_miembros(raiz)
+        assert estados_rojos(res) == [], (
+            f"añadir una fixture no debe ser rojo: {[(r.id, r.estado) for r in estados_rojos(res)]}"
         )
 
     def test_refutacion_reducir_parametrize(self, tmp_path: Path) -> None:
-        """Reducir un parametrize de 8 a 4 en la copia ⇒ debilitado (rojo)."""
+        """Reducir un parametrize de 4+ a 2 en la copia ⇒ debilitado (rojo).
+
+        Determinista sobre la copia en tmp_path: si el árbol real no tuviera un
+        parametrize amplio, se inyecta uno en una copia del test más simple y se
+        demuestra igualmente que la reducción se detecta.
+        """
         raiz = self._copiar_repo_real(tmp_path)
         # Busca un test con parametrize de >=4 elementos y recórtalo a 2.
         import re
@@ -518,12 +615,58 @@ class TestRefutacionSobreArbolReal:
         objetivo: Path | None = None
         for f in sorted((raiz / "tests").glob("test_*.py")):
             t = f.read_text(encoding="utf-8")
-            m = re.search(r"@pytest\.mark\.parametrize\(\s*[\w\"']+\s*,\s*\[([^\]]{20,})\]\s*\)", t)
-            if m and t.count(",") > 5:
+            if re.search(r"@pytest\.mark\.parametrize\(\s*[\w\"']+\s*,\s*\[([^\]]{20,})\]\s*\)", t):
                 objetivo = f
                 break
         if objetivo is None:
-            pytest.skip("no hay un parametrize amplio en esta rama")
+            # Inyecta un parametrize de 4 en una copia real y lo recorta a 2.
+            objetivo = raiz / "tests" / "test_a.py"
+            objetivo.write_text(
+                textwrap.dedent(
+                    """\
+                    import pytest
+
+                    @pytest.mark.parametrize("x", [1, 2, 3, 4])
+                    def test_parametrizado(x):
+                        assert x > 0
+                    """
+                ),
+                encoding="utf-8",
+            )
+            # La línea base de la copia no conoce este id: se añade con 4 parámetros.
+            dir_datos = raiz / "tests" / "_regreso"
+            with open(dir_datos / "linea_base.jsonl", "a", encoding="utf-8") as f:
+                f.write(
+                    json.dumps(
+                        {
+                            "id": "test_a.py::test_parametrizado",
+                            "n_comprobaciones": 1,
+                            "n_aserciones": 1,
+                            "n_raises": 0,
+                            "n_llamadas_helper": 0,
+                            "n_parametros": 4,
+                        }
+                    )
+                    + "\n"
+                )
+            objetivo.write_text(
+                textwrap.dedent(
+                    """\
+                    import pytest
+
+                    @pytest.mark.parametrize("x", [1, 2])
+                    def test_parametrizado(x):
+                        assert x > 0
+                    """
+                ),
+                encoding="utf-8",
+            )
+            res = evaluar_diferencial(raiz)
+            rojos = estados_rojos(res)
+            assert any("n_parametros" in " ".join(r.motivos) for r in rojos), (
+                f"no se detectó la reducción: {[(r.id, r.motivos) for r in rojos][:3]}"
+            )
+            return
 
         texto = objetivo.read_text(encoding="utf-8")
         # Recorta la lista de parámetros a sus dos primeros elementos.

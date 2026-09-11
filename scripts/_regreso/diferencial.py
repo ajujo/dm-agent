@@ -1,8 +1,10 @@
 """Motor de diferencial del contrato de regresión R0-04 (línea base vs árbol).
 
 Qué protege: que ninguna def de test registrada pierda su def, baje una métrica,
-gane una aserción trivial o incumpla el suelo universal; que un id retirado no se
-reintroduzca sin decisión, y que la línea base exista y sea estricta (I-1/I-2/I-6).
+gane una aserción trivial o incumpla el suelo universal; que ningún miembro de los
+universos derivados (tests, helpers, fixtures, hooks) desaparezca sin retirada
+referenciada ni se debilite (I-7a/I-7b); que un id retirado no se reintroduzca sin
+decisión, y que la línea base exista y sea estricta (I-1/I-2/I-6).
 Qué NO protege: que las métricas sean semánticamente correctas (eso es I-2 del
 descubrimiento) ni la supresión de tests (I-3, otra guarda).
 
@@ -24,7 +26,12 @@ from pathlib import Path
 from typing import Any
 
 import scripts._regreso.descubrimiento as _desc
-from scripts._regreso.descubrimiento import descubrir_helpers, descubrir_tests
+from scripts._regreso.descubrimiento import (
+    descubrir_fixtures,
+    descubrir_helpers,
+    descubrir_hooks,
+    descubrir_tests,
+)
 from scripts._regreso.registro import LineaBaseIleal, Registro
 
 # Estados verdes: no hay degradación.
@@ -215,6 +222,98 @@ def verificar_contrato(raiz: Path) -> None:
         if r.estado in ROJO:
             detalle = " ".join(r.motivos)
             fallos.append(f"[{r.estado}] {r.id}{' — ' + detalle if detalle else ''}")
+    if fallos:
+        raise ContratoRoto(fallos)
+
+
+def _entradas_miembros(
+    raiz: Path,
+) -> tuple[dict[str, dict[str, Any]], dict[str, ast.AST], set[tuple[Path, str]]]:
+    """Mapea id → métricas e id → nodo AST para los cuatro universos del §5.
+
+    Los nodos se toman de todos los defs de ``tests/**`` (tests, helpers,
+    fixtures y hooks por igual): la identidad canónica es única entre universos
+    porque el qualname incluye la ruta relativa al módulo. Devuelve además el
+    conjunto de claves de helpers para que las métricas cuenten las llamadas a
+    helper del mismo modo en el árbol y en la línea base.
+    """
+    raiz_tests = raiz / "tests"
+    nodos: dict[str, ast.AST] = {}
+    helper_keys: set[tuple[Path, str]] = set()
+    if raiz_tests.exists():
+        funcs = _desc._iterar_funcs(raiz_tests)
+        helper_keys = _desc._calcular_helpers(funcs)
+        for ruta_rel, qn, node in funcs:
+            nodos[f"{ruta_rel}::{qn}"] = node
+
+    entradas = list(descubrir_tests(raiz))
+    entradas += list(descubrir_helpers(raiz))
+    entradas += list(descubrir_fixtures(raiz))
+    entradas += list(descubrir_hooks(raiz))
+    metricas = {e["id"]: e for e in entradas}
+    return metricas, nodos, helper_keys
+
+
+def evaluar_miembros(raiz: Path) -> list[ResultadoDiferencial]:
+    """I-7a/I-7b sobre los universos derivados (tests, helpers, fixtures, hooks).
+
+    Qué protege:
+    - I-7a: un miembro registrado que desaparece sin retirada referenciada ⇒
+      ``ausente`` (rojo). Aplica a tests, helpers, fixtures y hooks por igual.
+    - I-7b: un miembro con comprobaciones en la línea base cuya métrica baje o
+      gane una aserción trivial ⇒ ``debilitado`` (rojo); el inventario de
+      miembros con ``n_comprobaciones > 0`` no pierde miembros.
+
+    Qué NO protege: que las métricas sean semánticamente correctas (eso es I-2)
+    ni los estados propios del universo de tests (nuevo/retirada_reintroducida,
+    cubiertos por :func:`evaluar_diferencial`). Un miembro **nuevo** de cualquier
+    universo es verde: crecer el árbol es libre (errata R0-04-E1).
+
+    Detalle clave: la métrica actual se calcula sobre el **nodo AST** del árbol,
+    no sobre la entrada del descubrimiento. Un helper vaciado deja de tener
+    comprobaciones y sale del universo derivado, pero su def sigue existiendo:
+    compararlo contra ``None`` lo dejaría escapar en verde (el hueco que R0-03
+    documentó). La línea base es la fuente de verdad de qué miembros existen.
+    """
+    retiradas = _cargar_retiradas(raiz)
+    linea_base = _cargar_linea_base(raiz)
+    base_por_id: dict[str, dict[str, Any]] = {e["id"]: e for e in linea_base}
+    _, nodos, helper_keys = _entradas_miembros(raiz)
+
+    resultados: list[ResultadoDiferencial] = []
+
+    # Miembros registrados que siguen en el árbol (def presente): no-degradación.
+    for mid in sorted(set(base_por_id) & set(nodos)):
+        base = base_por_id[mid]
+        ruta_rel = Path(mid.split("::")[0])
+        actual = _desc._contar_mtricas(nodos[mid], helper_keys, ruta_rel)
+        motivos: list[str] = []
+        for m in _METRICAS:
+            if int(base[m]) > int(actual[m]):
+                motivos.append(f"{m} bajó de {base[m]} a {actual[m]}")
+        if _hay_asercion_trivial_en(nodos[mid]):
+            motivos.append("gana una aserción trivial")
+        estado = "debilitado" if motivos else "sin_cambio"
+        resultados.append(ResultadoDiferencial(mid, estado, tuple(motivos)))
+
+    # Miembros registrados que ya no están en el árbol (o salieron del universo).
+    for bid in sorted(set(base_por_id) - set(nodos)):
+        if bid in retiradas:
+            continue  # retirada referenciada: legal.
+        resultados.append(
+            ResultadoDiferencial(bid, "ausente", ("miembro no existe y no está retirado",))
+        )
+
+    return resultados
+
+
+def verificar_miembros(raiz: Path) -> None:
+    """Evalúa I-7a/I-7b y lanza :class:`ContratoRoto` si hay estados rojos."""
+    fallos = [
+        f"[{r.estado}] {r.id}{' — ' + ' '.join(r.motivos) if r.motivos else ''}"
+        for r in evaluar_miembros(raiz)
+        if r.estado in ROJO
+    ]
     if fallos:
         raise ContratoRoto(fallos)
 

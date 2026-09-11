@@ -421,7 +421,10 @@ descubrimiento.py  AST → universo de defs/helpers/fixtures/hooks (derivado, si
 linea_base.jsonl   append-only; una entrada por def con métricas AST
 diferencial.py     clasifica: nuevo/sin_cambio/cambiado_no_debil (verde) vs
                    debilitado/ausente/retirada_reintroducida (rojo)
-check_linea_base.py verificador no-pytest (5 condiciones), cableado en `make check`
+supresion.py       I-3: auditoría de supresión por AST (4 familias, 0 en tests/**)
+reglas.py          I-8: registro estructural de reglas (dataclass, K3 por fields())
+paridad.py         I-1: candado AST vs pytest --collect-only (aborta discrepancia)
+check_linea_base.py verificador no-pytest (5 condiciones + I-3), cableado en `make check`
 ```
 
 Reglas: universos siempre derivados (AST/glob/extracción); Zona A (`tests/**`,
@@ -429,8 +432,11 @@ Reglas: universos siempre derivados (AST/glob/extracción); Zona A (`tests/**`,
 directiva justificada por re-diagnóstico de Ruff (`--ignore-noqa`) o AST (F401).
 Borrar una def exige `retirar_prueba.py` (registra en `retiradas.jsonl`); el
 crecimiento del árbol es libre. No hay ninguna aserción de número total de tests
-(errata R0-04-E1). Límite H.3: la eliminación total del verificador no es
-detectable sin CI.
+(errata R0-04-E1). I-3: ninguna construcción de supresión en `tests/**`
+(skip/xfail/warnings/subproceso) — auditada por AST, cableada en el verificador.
+I-8: ninguna regla decorativa — cada regla tiene negro y blanco obligatorios,
+conjunto derivado por `dataclasses.fields`. Límite H.3: la eliminación total
+del verificador no es detectable sin CI.
 
 ## 12. Memoria y continuidad
 

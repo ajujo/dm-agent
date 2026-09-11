@@ -265,7 +265,12 @@ class TestDescubrirHelpers:
         assert "test_a.py::_b" not in ids
 
     def test_fixture_no_es_helper(self, tmp_path: Path) -> None:
-        """Una fixture con @pytest.fixture no entra en el universo de helpers."""
+        """Una fixture con @pytest.fixture no entra en el universo de helpers.
+
+                Negro (I-7a): si la clausura transitiva dejara entrar fixtures por la vía
+        común de helpers, una fixture vaciada podría salirse del contrato. La fixture es
+        un universo propio (§5) y su vaciado lo cubre I-7b sobre su propia métrica.
+        """
         from scripts._regreso.descubrimiento import descubrir_helpers
 
         raiz = _escribir_raiz(

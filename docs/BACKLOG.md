@@ -119,14 +119,18 @@ R0-02; **no** cierra R0-03.
 
 - **Aceptación:** la suite existente permanece verde; eliminar/debilitar una
   prueba exige justificación documental. No se congela el número de tests.
-- **Hecho (Wave A+B+C):** suite mono-tona por construcción. Descubrimiento AST
+- **Hecho (Wave A+B+C+D):** suite mono-tona por construcción. Descubrimiento AST
   (`scripts/_regreso/descubrimiento.py`), línea base append-only
   (`tests/_regreso/linea_base.jsonl`) con motor diferencial
   (`diferencial.py`), legalidad `# noqa` de Zona B por re-diagnóstico de Ruff
   (DEF-1), guarda de configuración pytest mono-tona (I-4) y verificador no-pytest
-  (`scripts/check_linea_base.py`, 5 condiciones, cableado en `make check` como
-  `check-regresion`). Universos derivados, sin listas manuales; cero aserciones
-de número total de tests (errata R0-04-E1).
+  (`scripts/check_linea_base.py`, 5 condiciones + I-3, cableado en `make check` como
+  `check-regresion`). Wave D añade: auditoría de supresión por AST (I-3,
+  `supresion.py` + `test_auditoria_supresion.py`), registro estructural de reglas
+  sin regla decorativa (I-8, `reglas.py` + `test_regresion_reglas.py`, K3 por
+  `dataclasses.fields`), candado de paridad en `materializar` (I-1) y I-7a/I-7b
+  para los cuatro universos. Universos derivados, sin listas manuales; cero
+  aserciones de número total de tests (errata R0-04-E1).
 - **Evidencia:** spec `doc/specs/2026-09-10-r0-04-contrato-regresion-baseline.md`
   (v5 + errata), ADR-0007, refutaciones negro/blanco en `tests/test_regresion_*.py`
   y `tests/test_check_linea_base.py`.

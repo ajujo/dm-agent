@@ -192,9 +192,11 @@ def _calcular_helpers(
 ) -> set[tuple[Path, str]]:
     """Clausura transitiva de helpers con comprobaciones (§5).
 
-    Un helper es una def (no test) que tiene ≥1 assert o pytest.raises/fail,
-    y es transitivamente alcanzable desde algún def test_* por cadenas de
-    llamada dentro del mismo fichero.
+    Un helper es una def (no test y no fixture) que tiene ≥1 assert o
+    pytest.raises/fail, y es transitivamente alcanzable desde algún def test_*
+    por cadenas de llamada dentro del mismo fichero. Las fixtures NO entran en
+    el universo de helpers: son un universo propio (§5), se descubren por
+    decorador y su vaciado lo cubre I-7b vía su propia métrica.
     """
     # Índices por (ruta, nombre_corto) → lista de qns
     por_ruta_nombre: dict[tuple[Path, str], list[str]] = {}
@@ -228,13 +230,15 @@ def _calcular_helpers(
                     cambiado = True
                     break
 
-    # Helpers: alcanzables, no test, con comprobación.
+    # Helpers: alcanzables, no test, no fixture, con comprobación.
     helpers: set[tuple[Path, str]] = set()
     for clave in alcanzables:
         ruta_rel, qn = clave
         if _es_test(qn):
             continue
         node = nodos[clave]
+        if _tiene_decorador_fixture(node):
+            continue
         if _tiene_comprobacion(node):
             helpers.add(clave)
 

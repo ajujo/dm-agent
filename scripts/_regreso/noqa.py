@@ -172,36 +172,81 @@ def _ejecutar_ruff(raiz: Path, archivo: str, codigo: str) -> list[tuple[str, int
     return diagnosticos
 
 
-def _es_import_con_noqa(raiz: Path, d: DirectivaNoqa) -> bool:
-    """True si la línea de la directiva es un ``ImportFrom``/``Import`` real.
+@dataclass(frozen=True)
+class _ImportRango:
+    """Un import real con su rango de líneas (AST).
 
-    Caso tipado para re-exports F401: Ruff estructuralmente no diagnostica F401
-    sobre un import disponible (lo trata como re-export), así que la legalidad se
-    deriva del AST — la línea debe ser efectivamente un import con esa directiva.
-    No es una allowlist de nombres: aplica a cualquier import, y si el import se
-    borra o muta, la comprobación falla.
+    ``end_lineno`` cubre multi-línea: el AST da la línea final del nodo, y un
+    paréntesis de cierre en esa línea sigue siendo parte del import.
     """
-    f = raiz / d.ruta_rel
+
+    start: int
+    end: int
+
+
+def _rango_de_imports(raiz: Path, f_rel: str) -> list[_ImportRango]:
+    """Devuelve los rangos de líneas (start, end) de cada import real del fichero.
+
+    Un import multi-línea ocupa desde su primera línea hasta la última línea de
+    su nodo AST (donde cierra el paréntesis): una directiva ``# noqa`` colgada
+    en esa línea final sigue justificando al import, igual que en la primera.
+    """
+    f = raiz / f_rel
     try:
         fuente = f.read_text(encoding="utf-8")
         arbol = ast.parse(fuente)
     except (OSError, UnicodeDecodeError, SyntaxError):
-        return False
+        return []
+    return [
+        _ImportRango(nodo.lineno, getattr(nodo, "end_lineno", nodo.lineno))
+        for nodo in ast.walk(arbol)
+        if isinstance(nodo, (ast.Import, ast.ImportFrom))
+    ]
 
-    for nodo in ast.walk(arbol):
-        if isinstance(nodo, (ast.Import, ast.ImportFrom)) and nodo.lineno == d.linea:
-            # La directiva debe estar en la misma línea que el import.
-            linea_fichero = fuente.splitlines()[d.linea - 1]
-            return bool(_RE_NOQA_BUSCAR.search(linea_fichero))
-    return False
+
+def _directiva_en_cierre_import(raiz: Path, d: DirectivaNoqa) -> bool:
+    """True si la directiva está en la última línea de un import multi-línea real.
+
+    Solo cubre el caso legítimo de una directiva colgada en la línea de cierre
+    del paréntesis (Ruff ancla el diagnóstico en la primera línea del nodo). No
+    justifica una directiva movida a otra línea arbitraria: exige que la línea
+    sea exactamente ``end_lineno`` de un import que empieza antes (multi-línea).
+    """
+    return any(r.start < d.linea == r.end for r in _rango_de_imports(raiz, d.ruta_rel))
+
+
+def _es_import_con_noqa(raiz: Path, d: DirectivaNoqa) -> bool:
+    """True si la línea de la directiva pertenece a un ``Import``/``ImportFrom`` real.
+
+    Caso tipado para re-exports F401: Ruff estructuralmente no diagnostica F401
+    sobre un import disponible (lo trata como re-export), así que la legalidad se
+    deriva del AST — la línea debe estar dentro del rango de un import con esa
+    directiva. No es una allowlist de nombres: aplica a cualquier import, y si el
+    import se borra o muta, la comprobación falla.
+    """
+    if not any(r.start <= d.linea <= r.end for r in _rango_de_imports(raiz, d.ruta_rel)):
+        return False
+    f = raiz / d.ruta_rel
+    try:
+        linea_fichero = f.read_text(encoding="utf-8").splitlines()[d.linea - 1]
+    except (OSError, UnicodeDecodeError, IndexError):
+        return False
+    return bool(_RE_NOQA_BUSCAR.search(linea_fichero))
 
 
 def directiva_justificada(raiz: Path, d: DirectivaNoqa) -> bool:
     """True si la directiva de Zona B está justificada por evidencia independiente.
 
     - Códigos que Ruff diagnostica (E402, BLE001, ...): exige re-diagnóstico en
-      la línea de la directiva.
-    - F401 (re-export): exige que la línea sea un import real (AST).
+      la línea de la directiva. Para un import multi-línea con la directiva
+      colgada en la línea de cierre del paréntesis, Ruff ancla el diagnóstico en
+      la primera línea del nodo: se acepta también si la directiva está dentro
+      del rango AST de ese mismo import (la causa es el mismo nodo). Esto NO
+      justifica una directiva movida a otra línea arbitraria: solo las que están
+      físicamente dentro del bloque del import.
+    - F401 (re-export): Ruff no lo diagnostica sobre un import disponible; la
+      legalidad se deriva del AST — la línea debe pertenecer al rango de un
+      import real con esa directiva.
     """
     for codigo in d.codigos:
         if codigo == "F401":
@@ -209,9 +254,16 @@ def directiva_justificada(raiz: Path, d: DirectivaNoqa) -> bool:
                 return False
             continue
         diagnosticos = _ejecutar_ruff(raiz, d.ruta_rel, codigo)
-        # El mismo código debe aparecer diagnosticado en la línea de la directiva.
-        if not any(ruta == d.ruta_rel and linea == d.linea for ruta, linea in diagnosticos):
-            return False
+        en_linea = any(ruta == d.ruta_rel and linea == d.linea for ruta, linea in diagnosticos)
+        if en_linea:
+            continue
+        # Import multi-línea: la directiva colgada en la línea de cierre del
+        # paréntesis no recibe el diagnóstico (Ruff ancla en la primera línea),
+        # pero la causa es el mismo nodo. Se acepta solo si la directiva está
+        # en la última línea de un import real multi-línea.
+        if _directiva_en_cierre_import(raiz, d):
+            continue
+        return False
     return True
 
 
