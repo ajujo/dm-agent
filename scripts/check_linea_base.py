@@ -54,7 +54,7 @@ from scripts._regreso.diferencial import (  # noqa: E402
     evaluar_miembros,
 )
 from scripts._regreso.makefile import leer_dependencias  # noqa: E402
-from scripts._regreso.noqa import directiva_justificada, zona_a_vacia  # noqa: E402
+from scripts._regreso.noqa import zona_a_vacia  # noqa: E402
 from scripts._regreso.registro import LineaBaseIleal, Registro  # noqa: E402
 from scripts._regreso.supresion import auditar_supresion  # noqa: E402
 
@@ -277,18 +277,20 @@ def _condicion_silencio(raiz: Path) -> list[str]:
 
     - **Zona A** (``tests/**``, ``scripts/_regreso/**``) sin ninguna directiva
       ``# noqa``: una directiva nueva en cualquier sitio de la Zona A es rojo (§8).
-    - **Zona B** (resto): cada directiva presente debe (a) estar en el inventario
-      congelado ``NOQA_ZONA_B`` y (b) estar re-diagnosticada por Ruff en su línea
-      (DEF-1). Una directiva **nueva** de Zona B (fuera del inventario) o una cuya
-      causa desapareció (Ruff ya no la diagnostica) es rojo.
+    - **Zona B** (resto): cada directiva presente debe estar en el inventario
+      congelado ``NOQA_ZONA_B``. Una directiva **nueva** de Zona B (fuera del
+      inventario) es rojo (§8 anti-ampliación).
 
-    La comprobación *inversa* (inventario congelado sin entradas sobrantes,
-    anti-ampliación por igualdad de multiconjuntos) vive en el pytest sobre el
-    árbol real, donde la Zona B está completa; exigir las 14 entradas en una raíz
-    sintética parcial no tendría sentido.
+    Es deliberadamente **sin subprocess** (§9 pieza 6: el verificador es puro,
+    espejo de ``check_perfil.py``). La comprobación DEF-1 (que la *causa* de cada
+    directiva de Zona B siga siendo real, re-diagnóstico de Ruff en su línea) NO
+    vive aquí: la ubica §9 pieza 11 en el lado pytest
+    (``tests/test_auditoria_supresion.py`` / ``zona_b_justificada``), donde lanzar
+    Ruff está permitido. Aquí solo se comprueba pertenencia al inventario
+    (anti-ampliación), que es pura.
 
-    Ejecuta el único subprocess del verificador (``noqa._ejecutar_ruff``), una vez
-    por directiva de Zona B presente.
+    La comprobación *inversa* (inventario sin entradas sobrantes, igualdad de
+    multiconjuntos) también vive en el pytest sobre el árbol real.
     """
     errores: list[str] = []
     if not zona_a_vacia(raiz):
@@ -297,20 +299,11 @@ def _condicion_silencio(raiz: Path) -> list[str]:
             "Zona A no puede contener # noqa (tests/**, scripts/_regreso/**): " + ", ".join(malas)
         )
     for d in _directivas_zona_b_presentes(raiz):
-        justificado: dict[str, bool] | None = None
         for codigo in sorted(d.codigos):
             if (d.ruta_rel, codigo) not in _INVENTARIO_NOQA_B:
                 errores.append(
                     f"Zona B: directiva # noqa {codigo} en {d.ruta_rel} no está en "
                     "el inventario congelado (§8 anti-ampliación)"
-                )
-                continue
-            if justificado is None:
-                justificado = directiva_justificada(raiz, d)
-            if not justificado:
-                errores.append(
-                    f"Zona B: directiva # noqa {codigo} en {d.ruta_rel}:{d.linea} ya "
-                    "no está justificada por Ruff en su línea (DEF-1)"
                 )
     return errores
 
@@ -345,9 +338,9 @@ def _condicion_sombra(raiz: Path) -> list[str]:
 def validar_linea_base(raiz: Path) -> list[str]:
     """Valida el contrato de regresión completo. Devuelve lista de errores ([] = ok).
 
-    La lógica es in-process salvo el re-diagnóstico de ``# noqa`` (I-2 / DEF-1),
-    que necesita invocar Ruff: el único subprocess vive en ``noqa._ejecutar_ruff``
-    y se llama una vez por directiva de Zona B.
+    La lógica es íntegramente in-process y **sin subprocess** (§9 pieza 6): el
+    verificador es puro, espejo de ``check_perfil.py``. La re-validación DEF-1 de
+    ``# noqa`` (invocar Ruff) vive en el lado pytest (§9 pieza 11), no aquí.
     """
     errores: list[str] = []
     errores += _condicion_1_y_2(raiz)
