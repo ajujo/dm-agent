@@ -69,10 +69,16 @@ def _escribir_guardas(raiz: Path) -> None:
         shutil.copy2(f, dir_guardas / f.name)
     for nombre in ("check_linea_base.py", "actualizar_linea_base.py", "retirar_prueba.py"):
         shutil.copy2(_raiz_proyecto() / "scripts" / nombre, raiz / "scripts" / nombre)
-    # Un test de contrato mínimo para que el glob no esté vacío.
+    # Un test de contrato mínimo que IMPORTA scripts._regreso (lo deriva la
+    # condición 5 por AST, no por nombre de fichero).
     (raiz / "tests").mkdir(parents=True, exist_ok=True)
     (raiz / "tests" / "test_regresion_minimo.py").write_text(
-        "def test_minimo():\n    assert True\n", encoding="utf-8"
+        "from scripts._regreso import config\n"
+        "\n"
+        "\n"
+        "def test_minimo():\n"
+        "    assert config is not None\n",
+        encoding="utf-8",
     )
 
 
@@ -234,7 +240,7 @@ class TestCondicion5:
         raiz = _raiz_sana(tmp_path)
         (raiz / "tests" / "test_regresion_minimo.py").unlink()
         errores = validar_linea_base(raiz)
-        assert any("test_regresion_*.py" in e for e in errores), errores
+        assert any("contrato importa" in e for e in errores), errores
 
     def test_crecer_no_rompe(self, tmp_path: Path) -> None:
         """Añadir un módulo de guarda de relleno NO rompe (universo derivado)."""

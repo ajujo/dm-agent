@@ -208,11 +208,35 @@ def _condicion_5(raiz: Path) -> list[str]:
         if not (raiz / "scripts" / nombre).is_file():
             errores.append(f"cond5: falta el entrypoint scripts/{nombre}")
 
-    tests_contrato = sorted((raiz / "tests").glob("test_regresion_*.py"))
-    if not tests_contrato:
-        errores.append("cond5: no existe ningún test de contrato (tests/test_regresion_*.py)")
+    # Un test de contrato es cualquier fichero de tests/ que importe
+    # scripts._regreso (derivado, no por nombre): asi ``test_auditoria_supresion``
+    # o ``test_config_regresion_b3`` cuentan igual que ``test_regresion_*``.
+    if not _tests_que_importan_guarda(raiz):
+        errores.append(
+            "cond5: ningún test de contrato importa scripts._regreso "
+            "(tests/** sin cobertura del contrato)"
+        )
 
     return errores
+
+
+def _tests_que_importan_guarda(raiz: Path) -> list[Path]:
+    """Ficheros bajo tests/ que importan scripts._regreso (universo de contrato).
+
+    Derivado por AST, no por nombre: la fuente de verdad de "es un test de
+    contrato" es que importa el paquete de guarda, no que siga un patron de
+    nombre. Evita que un fichero renombrado (p. ej. ``test_config_regresion_b3``)
+    quede fuera de la comprobacion "existe >=1 test de contrato".
+    """
+    out: list[Path] = []
+    for f in sorted((raiz / "tests").rglob("*.py")):
+        try:
+            arbol = ast.parse(f.read_text(encoding="utf-8"))
+        except (OSError, SyntaxError, UnicodeDecodeError):
+            continue
+        if _importa_modulos_guarda(arbol):
+            out.append(f)
+    return out
 
 
 def _cableado_makefile(raiz: Path) -> list[str]:
