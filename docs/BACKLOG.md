@@ -142,6 +142,15 @@ R0-02; **no** cierra R0-03.
 - **Evidencia:** spec `doc/specs/2026-09-10-r0-04-contrato-regresion-baseline.md`
   (v5 + errata), ADR-0007, refutaciones negro/blanco en `tests/test_regresion_*.py`
   y `tests/test_check_linea_base.py`.
+- **Cierre (revisiones de conformidad 1ª–3ª, todas con refutación en suite):**
+  cuatro universos materializados (Bloqueo 1); suelo `n_comprobaciones ≥ 1` en
+  defs nuevas **y** registradas con negro propio (Bloqueo 2); guardas de config
+  fuera de pytest (`_condicion_config`) y auto-exenciones cerradas: `--co`,
+  perder `--strict-markers`, `filterwarnings=["ignore"]`, `testpaths` reducido
+  (H.10) y variables de exclusión de conftest (H.11). Huecos fixture↔helper #3/#4
+  cerrados. Al mergear: `pythonpath=["."]` (guardas importables bajo `pytest`
+  pelado) y `DIRS_EXCLUIDOS_WALK` (los walks no pisan worktrees/entornos). Límite
+  declarado H.3: borrar el verificador entero no es detectable sin CI.
 - **Dep.:** R0-03. **Tipo:** AUTO. **P:** P0.
 - **Decisión:** [ADR-0007](decisiones/0007-contrato-regresion-baseline.md).
 
