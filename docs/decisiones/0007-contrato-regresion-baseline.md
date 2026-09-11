@@ -145,6 +145,27 @@ Recomendación: un `chore:` refs R0-02 que añada ambas dependencias a `check:`.
 - Los demás límites (H.2, H.4–H.9) se enumeran en la spec §7; ninguno se cierra
   con este ADR.
 
+## Notas de revisión Standards (olfatos aceptados y rechazados)
+
+La pasada de Standards (eje AGENTS.md + baseline de Fowler) aplicó correcciones
+reales y rechazó un par de juicio. Registradas para auditoría:
+
+- **Aceptadas**: anotación de tipo (`dict[str, callable]` → `Callable[...]`,
+  latente por `from __future__ import annotations`); `Mysterious Name`
+  (`_condicion_1_y_2` evaluaba 1-2-3 → `_condiciones_1_a_3`); `Duplicated Code`
+  (cuatro auditores I-3 idénticos → un cuerpo común); `Feature Envy` (diferencial
+  accedía a `_privados` de descubrimiento → API pública); `Data Clump` (cinco
+  métricas re-declaradas → fuente única `descubrimiento.METRICAS`).
+- **Rechazada (`Speculative Generality` en `paridad.verificar_paridad`)**: los
+  parámetros `n_ast_inyectado`/`fuerza_salida_vacia`/`fuerza_rc` parecian
+  generalidad especulativa, pero **los tres** los ejercitan negros reales que
+  prueban que la paridad aborta ante salida vacía / rc!=0 / discrepancia. No son
+  característisticas para una necesidad que la spec no tenga: son el seam
+  inyectable de esa guarda concreta. Reescribirlos a monkeypatch de
+  `subprocess.run` no gana comportamiento y toca tests que sostienen I-1. Se
+  aceptan como seam documentado (análogo a la inyección de dependencias), no como
+  deuda.
+
 ## Consecuencias
 
 - `src/dm_agent` no crece: todo vive en `scripts/` + `tests/`.
