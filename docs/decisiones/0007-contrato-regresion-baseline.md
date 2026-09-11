@@ -217,6 +217,13 @@ dos no-conformidades **que la suite verde ocultaba** — exactamente el anti-pat
   misma clase que `--co`/`testpaths`. `descubrir_exclusiones_conftest` +
   `exclusion_conftest` lo convierten en rojo; hoy ningún conftest real las usa.
 
+**Corrección al mergear (scoping del walk).** El auditor de Zona B y el scan de
+conftest rival usaban `raiz.rglob("*.py")` sin excluir worktrees/entornos
+anidados. Al mergear, un `.worktrees/<rama>/` coexistente hacia que el auditor
+viera las copias de sus propios scripts y las reportara como violaciones (16
+falsos positivos). `DIRS_EXCLUIDOS_WALK` + `ruta_excluida` (por componente de
+ruta) los excluyen; el verificador vuelve a verde con el worktree presente.
+
 ### Límite aceptado (doble diagnóstico, no falso verde)
 
 Al **borrar** una fixture del árbol, `evaluar_diferencial` (I-6) y

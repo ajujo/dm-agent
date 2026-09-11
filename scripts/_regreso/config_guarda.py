@@ -30,6 +30,7 @@ from scripts._regreso.config import (
     TESTPATHS_OBLIGATORIO,
     TOKENS_ADDOPTS,
     TOKENS_ADDOPTS_OBLIGATORIOS,
+    ruta_excluida,
 )
 from scripts._regreso.descubrimiento import descubrir_exclusiones_conftest
 
@@ -171,6 +172,8 @@ def hooks_no_permisibles(raiz: Path) -> list[str]:
     """
     encontrados: set[str] = set()
     for conftest in raiz.rglob("conftest.py"):
+        if ruta_excluida(str(conftest.relative_to(raiz))):
+            continue
         try:
             arbol = ast.parse(conftest.read_text(encoding="utf-8"))
         except SyntaxError:

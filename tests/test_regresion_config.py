@@ -10,6 +10,8 @@ Test anti-ampliación: ninguna entrada nueva de R0-04 en ninguna tabla.
 
 from __future__ import annotations
 
+from pathlib import Path
+
 
 class TestClavesPermitidas:
     """CLAVES_PERMITIDAS: las claves de [tool.pytest.ini_options]."""
@@ -175,6 +177,53 @@ class TestIgnoradosRuff:
         # Ningún ignorado debe alcanzar a tests/**.
         for patron in IGNORADOS_RUFF:
             assert "tests" not in patron
+
+
+class TestWalkProyectoCompleto:
+    """Los walk de proyecto-completo (Zona B, conftest rival) no pisan worktrees
+    ni entornos anidados. Sin esto, un .worktrees/<rama>/ coexistente hacia ver
+    copias de los propios scripts y reportarlas como violaciones.
+    """
+
+    def test_dirs_excluidos_congelados(self) -> None:
+        """DIRS_EXCLUIDOS_WALK es tabla congelada (no > 0)."""
+        from scripts._regreso.config import DIRS_EXCLUIDOS_WALK
+
+        assert frozenset(DIRS_EXCLUIDOS_WALK) == {
+            ".git",
+            ".venv",
+            "venv",
+            ".worktrees",
+            ".scratch",
+            "__pycache__",
+            ".mypy_cache",
+            ".ruff_cache",
+            ".pytest_cache",
+            "node_modules",
+        }
+
+    def test_ruta_excluida_por_componente(self) -> None:
+        """ruta_excluida coincide por componente, en cualquier nivel."""
+        from scripts._regreso.config import ruta_excluida
+
+        assert ruta_excluida(".worktrees/r0-04/scripts/x.py")
+        assert ruta_excluida("sub/.venv/lib/x.py")
+        assert not ruta_excluida("scripts/_regreso/noqa.py")
+        assert not ruta_excluida("tests/test_x.py")
+
+    def test_auditoria_zona_b_ignora_worktree_anidado(self, tmp_path: Path) -> None:
+        """Un # noqa dentro de .worktrees/ NO cuenta como violacion de Zona B."""
+        from scripts._regreso.noqa import extraer_directivas
+
+        real = tmp_path / "scripts" / "a.py"
+        real.parent.mkdir(parents=True)
+        real.write_text("x = 1  # noqa: E501\n", encoding="utf-8")
+        anidado = tmp_path / ".worktrees" / "rama" / "scripts" / "b.py"
+        anidado.parent.mkdir(parents=True)
+        anidado.write_text("y = 2  # noqa: E501\n", encoding="utf-8")
+        rutas = {d.ruta_rel for d in extraer_directivas(tmp_path)}
+        assert any(r.endswith("a.py") for r in rutas)
+        assert not any(".worktrees" in r for r in rutas)
 
 
 class TestAntiAmpliacion:

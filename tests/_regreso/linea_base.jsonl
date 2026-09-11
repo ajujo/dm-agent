@@ -1566,3 +1566,6 @@
 {"id": "test_regresion_diferencial.py::TestRefutacionSobreArbolReal::test_negro_helper_solo_desde_fixture", "n_comprobaciones": 1, "n_aserciones": 1, "n_raises": 0, "n_llamadas_helper": 0, "n_parametros": 0}
 {"id": "test_check_linea_base.py::TestCondicionConfig::test_negro_exclusion_conftest", "n_comprobaciones": 1, "n_aserciones": 1, "n_raises": 0, "n_llamadas_helper": 0, "n_parametros": 0}
 {"id": "test_regresion_config.py::TestAntiAmpliacion::test_variables_exclusion_conftest_congeladas", "n_comprobaciones": 1, "n_aserciones": 1, "n_raises": 0, "n_llamadas_helper": 0, "n_parametros": 0}
+{"id": "test_regresion_config.py::TestWalkProyectoCompleto::test_auditoria_zona_b_ignora_worktree_anidado", "n_comprobaciones": 2, "n_aserciones": 2, "n_raises": 0, "n_llamadas_helper": 0, "n_parametros": 0}
+{"id": "test_regresion_config.py::TestWalkProyectoCompleto::test_dirs_excluidos_congelados", "n_comprobaciones": 1, "n_aserciones": 1, "n_raises": 0, "n_llamadas_helper": 0, "n_parametros": 0}
+{"id": "test_regresion_config.py::TestWalkProyectoCompleto::test_ruta_excluida_por_componente", "n_comprobaciones": 4, "n_aserciones": 4, "n_raises": 0, "n_llamadas_helper": 0, "n_parametros": 0}

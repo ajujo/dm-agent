@@ -38,6 +38,8 @@ import tokenize
 from dataclasses import dataclass
 from pathlib import Path
 
+from scripts._regreso.config import ruta_excluida
+
 # Gramática anclada del §8: solo un token COMMENT que case esto al inicio.
 _RE_NOQA = re.compile(r"^#\s*noqa(?::\s*[A-Za-z][A-Za-z0-9]*(?:[,\s]+[A-Za-z][A-Za-z0-9]*)*)?")
 
@@ -91,6 +93,8 @@ def extraer_directivas(raiz: Path) -> list[DirectivaNoqa]:
 
     for f in sorted(raiz.rglob("*.py")):
         ruta_rel = str(f.relative_to(raiz))
+        if ruta_excluida(ruta_rel):
+            continue
         try:
             fuente = f.read_bytes()
         except (OSError, UnicodeDecodeError):

@@ -10,6 +10,8 @@ nueva de R0-04 en ninguna tabla (§9, pieza 5).
 
 from __future__ import annotations
 
+from pathlib import Path
+
 # Claves permitidas en [tool.pytest.ini_options] del pyproject.toml.
 # xfail_strict está deliberadamente AUSENTE hoy (no se usa).
 CLAVES_PERMITIDAS: frozenset[str] = frozenset(
@@ -69,6 +71,33 @@ TOKENS_ADDOPTS_OBLIGATORIOS: frozenset[str] = frozenset(
         "--strict-markers",
     }
 )
+
+# Directorios que los walk de proyecto-completo (auditoria # noqa Zona B, scan de
+# conftest rival) NO deben pisar: entornos y worktrees anidados que viven *dentro*
+# del proyecto pero no son arbol fuente. Sin esto, un `.worktrees/<rama>/` o un
+# `.venv/` coexistiendo hacia que el auditor viera copias de los propios scripts y
+# los reportara como violaciones (falsos positivos). Se compara por **nombre de
+# componente de ruta**, no por prefijo, para poder vivir en cualquier nivel.
+DIRS_EXCLUIDOS_WALK: frozenset[str] = frozenset(
+    {
+        ".git",
+        ".venv",
+        "venv",
+        ".worktrees",
+        ".scratch",
+        "__pycache__",
+        ".mypy_cache",
+        ".ruff_cache",
+        ".pytest_cache",
+        "node_modules",
+    }
+)
+
+
+def ruta_excluida(ruta_rel: str) -> bool:
+    """True si alguna componente de la ruta relativa cae en DIRS_EXCLUIDOS_WALK."""
+    return any(parte in DIRS_EXCLUIDOS_WALK for parte in Path(ruta_rel).parts)
+
 
 # Valor obligatorio de filterwarnings: el ini debe conservar "error" (convertir
 # warnings en fallos). `filterwarnings = ["ignore"]` sería una reducción que el
