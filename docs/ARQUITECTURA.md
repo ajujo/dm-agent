@@ -411,6 +411,27 @@ Propiedades que sostienen el resto del sistema:
 - **Límite:** excepciones entre pasos y `SIGKILL`; la pérdida de alimentación no
   está cubierta (no hay `fsync` de directorio).
 
+### 11.2 Contrato de regresión del baseline (R0-04, ADR-0007)
+
+La suite es **mono-tona**: cualquier cambio a los tests es neutro (verde) o
+aborta (rojo); no existe "degradado en silencio".
+
+```text
+descubrimiento.py  AST → universo de defs/helpers/fixtures/hooks (derivado, sin listas)
+linea_base.jsonl   append-only; una entrada por def con métricas AST
+diferencial.py     clasifica: nuevo/sin_cambio/cambiado_no_debil (verde) vs
+                   debilitado/ausente/retirada_reintroducida (rojo)
+check_linea_base.py verificador no-pytest (5 condiciones), cableado en `make check`
+```
+
+Reglas: universos siempre derivados (AST/glob/extracción); Zona A (`tests/**`,
+`scripts/_regreso/**`) con cero `# noqa`; Zona B con inventario congelado y cada
+directiva justificada por re-diagnóstico de Ruff (`--ignore-noqa`) o AST (F401).
+Borrar una def exige `retirar_prueba.py` (registra en `retiradas.jsonl`); el
+crecimiento del árbol es libre. No hay ninguna aserción de número total de tests
+(errata R0-04-E1). Límite H.3: la eliminación total del verificador no es
+detectable sin CI.
+
 ## 12. Memoria y continuidad
 
 - **Memoria reciente:** resumen/bitácora compactos; se inyecta.

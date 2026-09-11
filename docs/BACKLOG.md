@@ -53,7 +53,7 @@ aplicada.
 
 # R0 — Baseline e invariantes
 
-**Siguiente trabajo:** R0-04.
+**Siguiente trabajo:** R1 (R0 completo: R0-01…R0-04 hechos).
 
 ### R0-01 — Reparar instalación editable
 
@@ -115,11 +115,23 @@ R0-02; **no** cierra R0-03.
 - **Dep.:** R0-02. **Tipo:** AUTO+RIESGO. **P:** P0.
 - **Decisión:** [ADR-0006](decisiones/0006-mutacion-validada-evento-coherente.md).
 
-### R0-04 — Contrato de regresión del baseline
+### R0-04 — Contrato de regresión del baseline ✅
 
 - **Aceptación:** la suite existente permanece verde; eliminar/debilitar una
   prueba exige justificación documental. No se congela el número de tests.
+- **Hecho (Wave A+B+C):** suite mono-tona por construcción. Descubrimiento AST
+  (`scripts/_regreso/descubrimiento.py`), línea base append-only
+  (`tests/_regreso/linea_base.jsonl`) con motor diferencial
+  (`diferencial.py`), legalidad `# noqa` de Zona B por re-diagnóstico de Ruff
+  (DEF-1), guarda de configuración pytest mono-tona (I-4) y verificador no-pytest
+  (`scripts/check_linea_base.py`, 5 condiciones, cableado en `make check` como
+  `check-regresion`). Universos derivados, sin listas manuales; cero aserciones
+de número total de tests (errata R0-04-E1).
+- **Evidencia:** spec `doc/specs/2026-09-10-r0-04-contrato-regresion-baseline.md`
+  (v5 + errata), ADR-0007, refutaciones negro/blanco en `tests/test_regresion_*.py`
+  y `tests/test_check_linea_base.py`.
 - **Dep.:** R0-03. **Tipo:** AUTO. **P:** P0.
+- **Decisión:** [ADR-0007](decisiones/0007-contrato-regresion-baseline.md).
 
 ---
 

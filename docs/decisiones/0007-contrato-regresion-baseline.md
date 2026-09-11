@@ -1,0 +1,95 @@
+# ADR-0007 — Contrato de regresión del baseline (R0-04)
+
+**Estado:** Aceptada · **Fase:** R0.4 · **Spec:** `doc/specs/2026-09-10-r0-04-contrato-regresion-baseline.md` (v5 + errata R0-04-E1)
+
+## Contexto
+
+R0-03 dejó el ticket siguiente: hacer falsificable la suite de regresión sin
+congelar el número de tests. El riesgo central (lección de R0-03): una guarda
+basada en listas manuales ("ficheros conocidos", "flags que recuerdo") se pudre
+en silencio — añadir un fichero nuevo no rompe nada, borrar uno tampoco, porque
+la lista no lo nombraba.
+
+## Decisión
+
+**O no empeora o se para.** La suite y sus guardas son *mono-tonos*: cualquier
+cambio debe ser neutro (verde) o abortar (rojo). No existe el estado "degradado
+en silencio". Concretamente:
+
+1. **Universos derivados, nunca enumerados.** El conjunto de tests sale del AST
+   (`scripts/_regreso/descubrimiento.py`); los helpers protegidos por su cierre
+   transitivo; las directivas `# noqa` por extracción tokenizada; los ficheros
+   de guarda por glob. Ningún test ni guarda contiene una lista manual de "sitios
+   conocidos": añadir u omitir un miembro hace rojo automáticamente.
+
+2. **La línea base (`tests/_regreso/linea_base.jsonl`) es append-only.** Cada
+   `def test_*` tiene una entrada con métricas AST (comprobaciones, aserciones,
+   raises, llamadas a helpers, parámetros). El motor diferencial
+   (`diferencial.py`) clasifica cada id en: `nuevo` (verde), `sin_cambio`
+   (verde), `cambiado_no_debil` (verde), `debilitado` (rojo), `ausente` (rojo),
+   `retirada_reintroducida` (rojo). Borrar una def exige registrarla en
+   `retiradas.jsonl` vía `scripts/retirar_prueba.py`; reintroducirla es rojo.
+
+3. **Legalidad de `# noqa` por evidencia independiente (DEF-1).** Zona A
+   (`tests/**`, `scripts/_regreso/**`) tolera cero directivas. Zona B tiene un
+   inventario congelado (`NOQA_ZONA_B`, multiconjunto) y cada directiva debe ser
+   justificada *independientemente*: Ruff re-diagnostica el código en la línea
+   exacta con `--ignore-noqa` (o AST para re-exports F401). Mover una directiva
+   a una línea sin diagnóstico — o eliminar su causa de forma que Ruff deje de
+   diagnosticarla — hace falso el contrato.
+
+4. **Verificador no-pytest (`scripts/check_linea_base.py`).** Espejo de
+   `check_perfil.py`: `validar_linea_base(raiz) -> list[str]` in-process, sin
+   subprocess en la lógica; CLI con salidas 0/1/2. Cinco condiciones: (1) base
+   ausente/vacía; (2) no parsea estrictamente; (3) id duplicado; (4) dirección
+   I-6 violada; (5) ausente alguno de los ficheros de guarda — cuyo universo se
+   **deriva** por glob (`scripts/_regreso/*.py`, entrypoints, `tests/test_regresion_*.py`),
+   no por lista. Cableado en `check:` del Makefile como target `check-regresion`.
+
+5. **Configuración pytest mono-tona (I-4).** Claves de `[tool.pytest.ini_options]`
+   contra tabla permitida; `addopts` con whitelist por token (un flag no listado
+   cae, no hace falta recordarlo); sin config rival; hooks de conftest contra
+   inventario vacío; ignorados ruff que alcancen a `tests/**` prohibidos.
+
+## Errata R0-04-E1 — el cardinal no es normativo
+
+La spec v5 fijaba "1264 entradas" (§2/§5/§12) y "1381 passed" (cabecera). Ambas
+son observaciones del árbol al redactar la spec, **no invariantes**: tratarlas
+como tales contradice el propio §6/§14 (prohibido fijar un total de tests). La
+línea base se materializa desde el descubrimiento estructural real cuando el
+conjunto de tests propio de R0-04 queda estable; crecer el árbol es libre,
+degradar un elemento protegido es rojo, y **no existe ninguna aserción de número
+total** de tests en el código. Los cardinales 1264/1381 se preservan en la spec
+como historia, marcados no normativos.
+
+## Nota: `make check` vs los cuatro gates (deuda R0-02)
+
+Los cuatro gates normativos del repo son `pip install -e .[dev] && pytest`,
+`ruff check .`, `ruff format --check .` y `mypy src/dm_agent`. El target
+`make check` solo cubre `lint test check-config check-regresion`: **no** corre
+`ruff format --check .` ni `mypy`. Esas dos ordenes ya son gates del repo (se
+ejecutan completas en cada cierre de fase); su ausencia en `make check` es
+**deuda heredada achacable a R0-02** (`docs/PLAN_FASES.md:23-26` las exige),
+fuera de scope de R0-04 por decisión explícita de la spec (§I-5/§16).
+Recomendación: un `chore:` refs R0-02 que añada ambas dependencias a `check:`.
+
+## Límites honestos (H.1–H.9)
+
+- **H.1** — un `try/except` que traga en una tool no está guardado por este
+  contrato (lo cubre la auditoría de mutación R0-03).
+- **H.3 / R-7** — el verificador se auto-exime: `git rm scripts/check_linea_base.py`
+  deja el gate sin gate y no es detectable sin CI externo. La condición 5 cubre
+  la degradación parcial (falta un módulo o un test de contrato), no la
+  eliminación total del ejecutor.
+- **R-1** — el contrato es falsificable por regeneración: quien controla
+  `actualizar_linea_base.py` puede reescribir la base. Mitigado por append-only
+  + refutación documentada, no eliminado.
+- Los demás límites (H.2, H.4–H.9) se enumeran en la spec §7; ninguno se cierra
+  con este ADR.
+
+## Consecuencias
+
+- `src/dm_agent` no crece: todo vive en `scripts/` + `tests/`.
+- La suite pasa a ser mono-tona por construcción, no por revisión humana.
+- El costo de añadir un test nuevo es cero (estado `nuevo`, verde).
+- El costo de borrar/debilitar uno es rojo inmediato con la métrica exacta.
