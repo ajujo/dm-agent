@@ -41,15 +41,21 @@ TOKENS_ADDOPTS: frozenset[str] = frozenset(
 HOOKS_PERMITIDOS: frozenset[str] = frozenset()
 
 # Inventario congelado de directivas # noqa fuera de Zona A (§8).
-# Pares (ruta_relativa, código). Exactamente 5 hoy.
-NOQA_ZONA_B: frozenset[tuple[str, str]] = frozenset(
-    {
-        ("src/dm_agent/nucleo/agente.py", "BLE001"),
-        ("src/dm_agent/nucleo/bucle.py", "BLE001"),
-        ("src/dm_agent/estado/transicion.py", "F401"),
-        ("scripts/check_perfil.py", "E402"),
-        ("scripts/check_llm_mock.py", "E402"),
-    }
+# Inventario de directivas # noqa legales en Zona B, como MULTICONJUNTO: una ruta
+# con varias directivas del mismo código aparece una vez por directiva
+# (actualizar_linea_base.py trae tres imports tras el sys.path.insert, cada uno
+# con su propia E402).
+NOQA_ZONA_B: tuple[tuple[str, str], ...] = (
+    ("src/dm_agent/nucleo/agente.py", "BLE001"),
+    ("src/dm_agent/nucleo/bucle.py", "BLE001"),
+    ("src/dm_agent/estado/transicion.py", "F401"),
+    ("scripts/check_perfil.py", "E402"),
+    ("scripts/check_llm_mock.py", "E402"),
+    # Wave B: entrypoints delgados con el patrón sys.path.insert de check_perfil.py.
+    ("scripts/actualizar_linea_base.py", "E402"),
+    ("scripts/actualizar_linea_base.py", "E402"),
+    ("scripts/actualizar_linea_base.py", "E402"),
+    ("scripts/retirar_prueba.py", "E402"),
 )
 
 # Módulos de primer nivel que no pueden existir como .py en tests/**.

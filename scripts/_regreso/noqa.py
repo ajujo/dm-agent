@@ -215,7 +215,7 @@ def directiva_justificada(raiz: Path, d: DirectivaNoqa) -> bool:
     return True
 
 
-def zona_b_justificada(raiz: Path, inventario: frozenset[tuple[str, str]]) -> bool:
+def zona_b_justificada(raiz: Path, inventario: tuple[tuple[str, str], ...]) -> bool:
     """True si las directivas de Zona B casan el inventario Y cada una está justificada.
 
     Sustituye a la vieja comprobación por par (ruta, código): ahora exige además
@@ -263,7 +263,7 @@ def extraer_noqa(raiz: Path) -> set[tuple[str, str | None]]:
     return resultado
 
 
-def zona_b_coincide(raiz: Path, inventario: frozenset[tuple[str, str]]) -> bool:
+def zona_b_coincide(raiz: Path, inventario: tuple[tuple[str, str], ...]) -> bool:
     """True si el conjunto de directivas fuera de Zona A es exactamente `inventario`.
 
     También verifica que el inventario no contenga rutas de Zona A.

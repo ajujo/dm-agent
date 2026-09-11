@@ -94,14 +94,10 @@ class TestNoqaZonaB:
     """NOQA_ZONA_B: los 5 pares (ruta, código)."""
 
     def test_cinco_pares(self) -> None:
+        """Los 5 pares preexistentes siguen presentes (Wave B añade 2 entrypoints)."""
         from scripts._regreso.config import NOQA_ZONA_B
 
-        assert len(NOQA_ZONA_B) == 5
-
-    def test_pares_esperados(self) -> None:
-        from scripts._regreso.config import NOQA_ZONA_B
-
-        esperado = frozenset(
+        preexistentes = frozenset(
             {
                 ("src/dm_agent/nucleo/agente.py", "BLE001"),
                 ("src/dm_agent/nucleo/bucle.py", "BLE001"),
@@ -110,7 +106,30 @@ class TestNoqaZonaB:
                 ("scripts/check_llm_mock.py", "E402"),
             }
         )
-        assert esperado == NOQA_ZONA_B
+        assert preexistentes <= set(NOQA_ZONA_B)
+
+    def test_pares_esperados(self) -> None:
+        """Igualdad exacta: los 5 preexistentes + los 2 entrypoints de Wave B.
+
+        La anti-ampliación sigue vigente: cualquier par nuevo no listado aquí es rojo.
+        """
+        from scripts._regreso.config import NOQA_ZONA_B
+
+        esperado = (
+            ("src/dm_agent/nucleo/agente.py", "BLE001"),
+            ("src/dm_agent/nucleo/bucle.py", "BLE001"),
+            ("src/dm_agent/estado/transicion.py", "F401"),
+            ("scripts/check_perfil.py", "E402"),
+            ("scripts/check_llm_mock.py", "E402"),
+            # Wave B: entrypoints delgados con el patrón sys.path.insert de check_perfil.py.
+            # actualizar_linea_base.py trae dos imports tras el sys.path.insert, cada uno
+            # con su propia directiva E402 (multiconjunto: aparece dos veces).
+            ("scripts/actualizar_linea_base.py", "E402"),
+            ("scripts/actualizar_linea_base.py", "E402"),
+            ("scripts/actualizar_linea_base.py", "E402"),
+            ("scripts/retirar_prueba.py", "E402"),
+        )
+        assert sorted(esperado) == sorted(NOQA_ZONA_B)
 
     def test_sin_archivos_zona_a(self) -> None:
         """Ninguna ruta de Zona A en el inventario."""

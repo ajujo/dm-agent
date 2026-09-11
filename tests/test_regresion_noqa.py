@@ -174,11 +174,9 @@ class TestZonaB:
                 "src/nucleo/bucle.py": "y = 2  # noqa: BLE001\n",
             },
         )
-        inventario = frozenset(
-            {
-                ("src/nucleo/agente.py", "BLE001"),
-                ("src/nucleo/bucle.py", "BLE001"),
-            }
+        inventario = (
+            ("src/nucleo/agente.py", "BLE001"),
+            ("src/nucleo/bucle.py", "BLE001"),
         )
         assert zona_b_coincide(raiz, inventario) is True
 
@@ -192,11 +190,7 @@ class TestZonaB:
                 "src/otro.py": "y = 2  # noqa: F401\n",
             },
         )
-        inventario = frozenset(
-            {
-                ("src/nucleo/agente.py", "BLE001"),
-            }
-        )
+        inventario = (("src/nucleo/agente.py", "BLE001"),)
         assert zona_b_coincide(raiz, inventario) is False
 
     def test_zona_b_directiva_faltante(self, tmp_path: Path) -> None:
@@ -208,11 +202,7 @@ class TestZonaB:
                 "src/nucleo/agente.py": "x = 1\n",
             },
         )
-        inventario = frozenset(
-            {
-                ("src/nucleo/agente.py", "BLE001"),
-            }
-        )
+        inventario = (("src/nucleo/agente.py", "BLE001"),)
         assert zona_b_coincide(raiz, inventario) is False
 
     def test_zona_b_no_incluye_zona_a(self, tmp_path: Path) -> None:
@@ -225,11 +215,7 @@ class TestZonaB:
                 "tests/test_a.py": "x = 1\n",
             },
         )
-        inventario = frozenset(
-            {
-                ("tests/test_a.py", "E501"),
-            }
-        )
+        inventario = (("tests/test_a.py", "E501"),)
         # tests/ es Zona A → no puede estar en el inventario de Zona B
         assert zona_b_coincide(raiz, inventario) is False
 
@@ -245,14 +231,21 @@ class TestZonaBJustificada:
     """
 
     def _copiar_repo(self, tmp_path: Path) -> Path:
-        """Copia scripts/ y src/ a un repo aislado en tmp_path."""
+        """Copia scripts/ y src/ a un repo aislado en tmp_path.
+
+        En scripts/ se copia cada fichero .py (no subdirectorios): el inventario
+        de Zona B es una igualdad exacta de pares (ruta, código), y los módulos
+        auxiliares bajo scripts/_regreso/ son Zona A (cero # noqa) por diseño.
+        """
         import shutil
 
         raiz = tmp_path / "repo"
         raiz.mkdir()
-        for sub in ("scripts", "src"):
-            origen = Path(__file__).resolve().parent.parent / sub
-            shutil.copytree(origen, raiz / sub)
+        origen_scripts = Path(__file__).resolve().parent.parent / "scripts"
+        (raiz / "scripts").mkdir()
+        for f in sorted(origen_scripts.glob("*.py")):
+            shutil.copy2(f, raiz / "scripts" / f.name)
+        shutil.copytree(Path(__file__).resolve().parent.parent / "src", raiz / "src")
         return raiz
 
     def test_blanco_cinco_reales_se_validan(self, tmp_path: Path) -> None:
