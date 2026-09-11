@@ -72,6 +72,12 @@ NOQA_ZONA_B: tuple[tuple[str, str], ...] = (
     ("scripts/actualizar_linea_base.py", "E402"),
     ("scripts/actualizar_linea_base.py", "E402"),
     ("scripts/retirar_prueba.py", "E402"),
+    # Wave C: el verificador no-pytest (espejo de check_perfil.py) trae cuatro
+    # imports tras su sys.path.insert, cada uno con su propia E402.
+    ("scripts/check_linea_base.py", "E402"),
+    ("scripts/check_linea_base.py", "E402"),
+    ("scripts/check_linea_base.py", "E402"),
+    ("scripts/check_linea_base.py", "E402"),
 )
 
 # Módulos de primer nivel que no pueden existir como .py en tests/**.

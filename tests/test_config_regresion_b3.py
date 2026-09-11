@@ -372,14 +372,12 @@ class TestI4IgnoradosRuff:
 
 
 class TestI5Makefile:
-    """El verificador debe estar cableado en ``check:``. En B3 el Makefile real aún no
-    tiene el target (se añade en Wave C), así que los casos negro/blanco se demuestran
-    sobre copias en tmp, y sobre el Makefile real solo se aserta la invariante
-    estructural que sí es cierta ahora.
+    """El verificador debe estar cableado en ``check:`` del Makefile REAL (Wave C).
 
-    TODO(Wave C): cuando ``TARGET_VERIFICADOR`` exista cableado en ``check:``, endurecer
-    ``test_makefile_real_verificador_cableado`` para exigir el token del target en las
-    dependencias de ``check`` (hoy solo exige que ``check`` sea parseable).
+        En B3 el target aún no existía y los casos negro/blanco se demostraban sobre
+        copias en tmp. En Wave C el target ``check-regresion`` está definido y
+    cableado, así que la invariante se aserta directamente sobre el Makefile real;
+        las mutaciones (quitar/añadir el token) siguen ejercitándose sobre copias.
     """
 
     def _makefile_con_target(self, tmp_path: Path, cableado: bool) -> Path:
@@ -387,26 +385,32 @@ class TestI5Makefile:
         texto = makefile.read_text(encoding="utf-8")
         from scripts._regreso.config import TARGET_VERIFICADOR
 
-        if cableado:
-            # Añadir el target del verificador a las dependencias de check.
-            assert "check: lint test check-config" in texto
-            texto = texto.replace(
-                "check: lint test check-config",
-                f"check: lint test check-config {TARGET_VERIFICADOR}",
-                1,
+        if not cableado:
+            # Simular la regresión: quitar el token SOLO de la línea de deps de check
+            # (aparece también en .PHONY; no tocar esa).
+            lineas = texto.splitlines()
+            for i, linea in enumerate(lineas):
+                if linea.startswith("check:") and f" {TARGET_VERIFICADOR}" in linea:
+                    lineas[i] = linea.replace(f" {TARGET_VERIFICADOR}", "", 1)
+            assert any(
+                linea.startswith("check:") and TARGET_VERIFICADOR not in linea for linea in lineas
             )
-        else:
-            # Estado actual (sin el target).
-            pass
+            texto = "\n".join(lineas) + "\n"
         makefile.write_text(texto, encoding="utf-8")
         return makefile
 
     def test_parser_no_confunde_check_con_check_config(self) -> None:
         """``check`` y ``check-config`` son targets distintos (ancla exacta)."""
+        from scripts._regreso.config import TARGET_VERIFICADOR
         from scripts._regreso.makefile import leer_dependencias
 
         mk = _raiz_proyecto() / "Makefile"
-        assert leer_dependencias(mk, "check") == ["lint", "test", "check-config"]
+        assert leer_dependencias(mk, "check") == [
+            "lint",
+            "test",
+            "check-config",
+            TARGET_VERIFICADOR,
+        ]
         # check-config tiene una receta (línea de tab), no dependencias en su línea.
         assert leer_dependencias(mk, "check-config") in ([], None)
 
@@ -416,20 +420,18 @@ class TestI5Makefile:
         assert leer_dependencias(_raiz_proyecto() / "Makefile", "no-existe") is None
 
     def test_negro_quitar_token_verificador(self, tmp_path: Path) -> None:
-        """Quitar el token del verificador de ``check`` ⇒ no está cableado (rojo)."""
+        """Quitar el token del verificador de ``check`` (copia del Makefile real)
+        ⇒ no está cableado (rojo). Refutación I-5."""
         from scripts._regreso.config import TARGET_VERIFICADOR
         from scripts._regreso.makefile import leer_dependencias
 
-        mk = self._makefile_con_target(tmp_path, cableado=True)
-        # Simular la regresión: quitar el token.
-        texto = mk.read_text(encoding="utf-8").replace(f" {TARGET_VERIFICADOR}", "", 1)
-        mk.write_text(texto, encoding="utf-8")
+        mk = self._makefile_con_target(tmp_path, cableado=False)
         deps = leer_dependencias(mk, "check")
         assert deps is not None
         assert TARGET_VERIFICADOR not in deps
 
     def test_blanco_anadir_token_verificador(self, tmp_path: Path) -> None:
-        """Añadir el token del verificador a ``check`` ⇒ está cableado (verde)."""
+        """El Makefile real (copia intacta, cableado=True) ⇒ está cableado (verde)."""
         from scripts._regreso.config import TARGET_VERIFICADOR
         from scripts._regreso.makefile import leer_dependencias
 
@@ -439,16 +441,16 @@ class TestI5Makefile:
         assert TARGET_VERIFICADOR in deps
 
     def test_makefile_real_verificador_cableado(self) -> None:
-        """Sobre el Makefile REAL (B3): invariante estructural — ``check`` existe y es
-        parseable como target con dependencias. El token del verificador se exigirá en
-        Wave C cuando el target exista (ver TODO de la clase).
-        """
+        """Sobre el Makefile REAL (Wave C): ``check`` existe, es parseable y sus
+        dependencias contienen el token del verificador. Refutación: quitar el
+        token en una copia ⇒ rojo (test_negro_quitar_token_verificador)."""
+        from scripts._regreso.config import TARGET_VERIFICADOR
         from scripts._regreso.makefile import leer_dependencias
 
         deps = leer_dependencias(_raiz_proyecto() / "Makefile", "check")
         assert deps is not None, "el target `check` debe existir y ser parseable"
-        # Invariante estructural mínima que es cierta ya en B3.
         assert "test" in deps
+        assert TARGET_VERIFICADOR in deps
 
     def test_target_verificador_definido(self) -> None:
         """El nombre del target está definido como constante (no hardcodeado en tests)."""

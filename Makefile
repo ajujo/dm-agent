@@ -1,7 +1,7 @@
-.PHONY: help install test lint format check check-config clean
+.PHONY: help install test lint format check check-config check-regresion clean
 
 help:
-	@echo "Targets: install | test | lint | format | check | check-config | clean"
+	@echo "Targets: install | test | lint | format | check | check-config | check-regresion | clean"
 
 install:
 	@echo "Recuerda: conda activate rpg"
@@ -19,7 +19,10 @@ format:
 check-config:
 	python scripts/check_perfil.py
 
-check: lint test check-config
+check-regresion:
+	python scripts/check_linea_base.py
+
+check: lint test check-config check-regresion
 
 clean:
 	rm -rf build dist *.egg-info .pytest_cache .ruff_cache .mypy_cache
