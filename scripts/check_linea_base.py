@@ -44,10 +44,12 @@ if str(_RAIZ) not in sys.path:
     sys.path.insert(0, str(_RAIZ))
 
 from scripts._regreso.config import (  # noqa: E402
+    CLAVES_OBLIGATORIAS,
     MODULOS_PROHIBIDOS_EN_TESTS,
     NOQA_ZONA_B,
     TARGET_VERIFICADOR,
 )
+from scripts._regreso.config_guarda import violaciones  # noqa: E402
 from scripts._regreso.diferencial import (  # noqa: E402
     ContratoRoto,
     evaluar_diferencial,
@@ -239,6 +241,26 @@ def _tests_que_importan_guarda(raiz: Path) -> list[Path]:
     return out
 
 
+def _condicion_config(raiz: Path) -> list[str]:
+    """I-4 en el verificador: la configuracion de pytest no se reduce (§7/§14.3).
+
+    Corre ``config_guarda.violaciones`` (tomllib + AST, **sin subprocess**) dentro
+    del verificador. Importe porque cierra una auto-exencion: un token de
+    ``addopts`` que desactive la ejecucion (``--co``/``--collect-only``) o un hook
+    que descarte ``items`` harian que pytest ejecute cero tests, y las guardas
+    que los detectan viven *en* pytest -> auto-exentas. El verificador es un
+    target de ``make check`` que corre **fuera** de pytest, asi que ahi si se
+    detectan. Cubre: clave nueva/ausente, addopts ilegal/obligatorio perdido,
+    filterwarnings reducido, marcador no declarado, config rival, hooks y
+    ignorados de ruff sobre tests/**.
+    """
+    errores: list[str] = []
+    for clave, items in violaciones(raiz, CLAVES_OBLIGATORIAS).items():
+        for item in items:
+            errores.append(f"config ({clave}): {item}")
+    return errores
+
+
 def _cableado_makefile(raiz: Path) -> list[str]:
     """El verificador debe estar cableado en ``check:`` del Makefile (I-5)."""
     deps = leer_dependencias(raiz / "Makefile", "check")
@@ -352,6 +374,7 @@ def validar_linea_base(raiz: Path) -> list[str]:
     errores += _condicion_i3(raiz)
     errores += _condicion_silencio(raiz)
     errores += _condicion_sombra(raiz)
+    errores += _condicion_config(raiz)
     return errores
 
 

@@ -20,6 +20,19 @@ CLAVES_PERMITIDAS: frozenset[str] = frozenset(
     }
 )
 
+# Claves de ini que deben PERMANECER: perder cualquiera es reducción (I-4).
+# ``addopts`` lleva el whitelist y ``--strict-markers``; ``filterwarnings`` el
+# paraguas de warnings-as-errors; ``testpaths`` acota qué se colecta. Son las
+# tres claves actuales del pyproject y a la vez el mínimo que el verificador
+# exige. Tabla congelada (frontera autorizada).
+CLAVES_OBLIGATORIAS: frozenset[str] = frozenset(
+    {
+        "addopts",
+        "filterwarnings",
+        "testpaths",
+    }
+)
+
 # Whitelist por token para addopts. -v es legal; --deselect, -m, -k, etc. no.
 # Se excluyen deliberadamente los tokens que DESHABILITAN la ejecución: una sola
 # línea `addopts = "... --collect-only"` haría que pytest coleccionara sin ejecutar
@@ -100,9 +113,10 @@ NOQA_ZONA_B: tuple[tuple[str, str], ...] = (
     ("scripts/retirar_prueba.py", "E402"),
     # Wave C: el verificador no-pytest (espejo de check_perfil.py) trae imports
     # tras su sys.path.insert, cada uno con su propia E402.
-    # Wave E: se cablean las condiciones de silencio (noqa) y sombra, anadiendo
-    # imports al bloque (config pasa a bloque multilínea con E402 en la apertura y
-    # se anade el import de zona_a_vacia/zona_b_justificada): seis E402 en total.
+    # Wave E: se cablean las condiciones de silencio (noqa), sombra y config
+    # (violaciones), anadiendo imports al bloque (config pasa a bloque multilínea
+    # con E402 en la apertura). Siete E402 en total en check_linea_base.py.
+    ("scripts/check_linea_base.py", "E402"),
     ("scripts/check_linea_base.py", "E402"),
     ("scripts/check_linea_base.py", "E402"),
     ("scripts/check_linea_base.py", "E402"),

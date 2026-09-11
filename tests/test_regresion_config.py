@@ -140,8 +140,9 @@ class TestNoqaZonaB:
             # línea de cierre del paréntesis), y el import de auditar_supresion
             # añade una sexta E402 a check_linea_base.py (I-3).
             # Wave E: config pasa a bloque multilínea con E402 en la apertura y se
-            # añade el import de directiva_justificada/zona_a_vacia (silencio): total
-            # seis directivas E402 en check_linea_base.py.
+            # cablean silencio/sombra/config (imports zona_a_vacia, violaciones):
+            # total siete directivas E402 en check_linea_base.py.
+            ("scripts/check_linea_base.py", "E402"),
             ("scripts/check_linea_base.py", "E402"),
             ("scripts/check_linea_base.py", "E402"),
         )
@@ -188,6 +189,16 @@ class TestAntiAmpliacion:
         from scripts._regreso.config import CLAVES_PERMITIDAS
 
         assert frozenset(CLAVES_PERMITIDAS) == {
+            "addopts",
+            "filterwarnings",
+            "testpaths",
+        }
+
+    def test_claves_obligatorias_exactas(self) -> None:
+        """CLAVES_OBLIGATORIAS es tabla congelada = las tres claves actuales."""
+        from scripts._regreso.config import CLAVES_OBLIGATORIAS
+
+        assert frozenset(CLAVES_OBLIGATORIAS) == {
             "addopts",
             "filterwarnings",
             "testpaths",

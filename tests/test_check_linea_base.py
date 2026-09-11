@@ -82,6 +82,19 @@ def _escribir_guardas(raiz: Path) -> None:
     )
 
 
+def _escribir_pyproject(raiz: Path) -> Path:
+    """Copia el pyproject.toml real para que la raíz sintética sea saludable.
+
+    Sin él, ``_condicion_config`` (``violaciones`` lee ini_options) reventaría.
+    Con la copia real, las claves obligatorias (addopts/filterwarnings/testpaths)
+    están presentes y el sintetico es verde de config de verdad.
+    """
+    destino = raiz / "pyproject.toml"
+    destino.parent.mkdir(parents=True, exist_ok=True)
+    shutil.copy2(_raiz_proyecto() / "pyproject.toml", destino)
+    return destino
+
+
 def _escribir_makefile(raiz: Path, cableado: bool = True) -> None:
     from scripts._regreso.config import TARGET_VERIFICADOR
 
@@ -103,6 +116,7 @@ def _raiz_sana(tmp_path: Path) -> Path:
     _escribir_base(tmp_path, [_entrada_base("test_a.py::test_uno")])
     _escribir_guardas(tmp_path)
     _escribir_makefile(tmp_path, cableado=True)
+    _escribir_pyproject(tmp_path)
     return tmp_path
 
 
@@ -432,6 +446,65 @@ class TestCondicionSombra:
         (raiz / "tests" / "sub" / "dm_agent.py").parent.mkdir(parents=True, exist_ok=True)
         (raiz / "tests" / "sub" / "dm_agent.py").write_text("VALUE = 1\n", encoding="utf-8")
         assert any("dm_agent" in e for e in _condicion_sombra(raiz))
+
+
+# ---------------------------------------------------------------------------
+# I-4 en el verificador: config no se reduce (fuera de pytest => no auto-exenta)
+# ---------------------------------------------------------------------------
+
+
+def _mutar_addopts_sintetico(raiz: Path, nuevo: str) -> None:
+    pp = raiz / "pyproject.toml"
+    texto = pp.read_text(encoding="utf-8")
+    texto = texto.replace('addopts = "-ra --strict-markers"', f'addopts = "{nuevo}"', 1)
+    pp.write_text(texto, encoding="utf-8")
+
+
+class TestCondicionConfig:
+    """El verificador detecta reducciones de config sin depender de pytest.
+
+    El valor de esta condición es que corre **fuera** de pytest: un token que
+    desactiva la ejecución (`--co`) o la pérdida de `--strict-markers` se ve
+    aunque pytest no ejecute ningún test.
+    """
+
+    def test_arbol_real_verde(self) -> None:
+        from scripts.check_linea_base import validar_linea_base
+
+        errores = validar_linea_base(_raiz_proyecto())
+        assert not any(e.startswith("config ") for e in errores), errores
+
+    def test_blanco_sintetico_sano(self, tmp_path: Path) -> None:
+        from scripts.check_linea_base import _condicion_config
+
+        assert _condicion_config(_raiz_sana(tmp_path)) == []
+
+    def test_negro_collect_only(self, tmp_path: Path) -> None:
+        """``--co`` en addopts ⇒ rojo del verificador (auto-exención cerrada)."""
+        from scripts.check_linea_base import _condicion_config
+
+        raiz = _raiz_sana(tmp_path)
+        _mutar_addopts_sintetico(raiz, "-ra --strict-markers --co")
+        assert any("--co" in e for e in _condicion_config(raiz))
+
+    def test_negro_pierde_strict_markers(self, tmp_path: Path) -> None:
+        from scripts.check_linea_base import _condicion_config
+
+        raiz = _raiz_sana(tmp_path)
+        _mutar_addopts_sintetico(raiz, "-ra")
+        assert any("--strict-markers" in e for e in _condicion_config(raiz))
+
+    def test_negro_clave_ausente(self, tmp_path: Path) -> None:
+        """Quitar `testpaths` del ini ⇒ rojo (clave obligatoria perdida)."""
+        from scripts.check_linea_base import _condicion_config
+
+        raiz = _raiz_sana(tmp_path)
+        pp = raiz / "pyproject.toml"
+        texto = pp.read_text(encoding="utf-8").replace(
+            'testpaths = ["tests"]', "# testpaths eliminada", 1
+        )
+        pp.write_text(texto, encoding="utf-8")
+        assert any("testpaths" in e for e in _condicion_config(raiz))
 
 
 # ---------------------------------------------------------------------------

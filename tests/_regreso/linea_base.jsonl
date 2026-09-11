@@ -1548,3 +1548,9 @@
 {"id": "test_transicion_estado.py::transiciones", "n_comprobaciones": 0, "n_aserciones": 0, "n_raises": 0, "n_llamadas_helper": 0, "n_parametros": 0}
 {"id": "test_transicion_tools.py::_pendiente_huerfano", "n_comprobaciones": 3, "n_aserciones": 2, "n_raises": 0, "n_llamadas_helper": 0, "n_parametros": 0}
 {"id": "test_transicion_tools.py::storage", "n_comprobaciones": 0, "n_aserciones": 0, "n_raises": 0, "n_llamadas_helper": 0, "n_parametros": 0}
+{"id": "test_check_linea_base.py::TestCondicionConfig::test_arbol_real_verde", "n_comprobaciones": 1, "n_aserciones": 1, "n_raises": 0, "n_llamadas_helper": 0, "n_parametros": 0}
+{"id": "test_check_linea_base.py::TestCondicionConfig::test_blanco_sintetico_sano", "n_comprobaciones": 1, "n_aserciones": 1, "n_raises": 0, "n_llamadas_helper": 0, "n_parametros": 0}
+{"id": "test_check_linea_base.py::TestCondicionConfig::test_negro_clave_ausente", "n_comprobaciones": 1, "n_aserciones": 1, "n_raises": 0, "n_llamadas_helper": 0, "n_parametros": 0}
+{"id": "test_check_linea_base.py::TestCondicionConfig::test_negro_collect_only", "n_comprobaciones": 1, "n_aserciones": 1, "n_raises": 0, "n_llamadas_helper": 0, "n_parametros": 0}
+{"id": "test_check_linea_base.py::TestCondicionConfig::test_negro_pierde_strict_markers", "n_comprobaciones": 1, "n_aserciones": 1, "n_raises": 0, "n_llamadas_helper": 0, "n_parametros": 0}
+{"id": "test_regresion_config.py::TestAntiAmpliacion::test_claves_obligatorias_exactas", "n_comprobaciones": 1, "n_aserciones": 1, "n_raises": 0, "n_llamadas_helper": 0, "n_parametros": 0}
