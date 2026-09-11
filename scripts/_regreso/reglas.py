@@ -78,11 +78,14 @@ def auditar_fragmento(codigo: str, nombre_regla: str) -> list[str]:
 # ---------------------------------------------------------------------------
 
 
-def _auditar_supresion_marcador(arbol: ast.Module, codigo: str) -> list[str]:
-    """I-3 familia 1: marcadores de supresión (skip/skipif/xfail)."""
-    # El fragmento se audita como si fuera tests/<nombre>.py: se reutiliza el
-    # auditor real escribiendo en un tmp in-memory no es posible, así que se
-    # delega a una versión local que recorre el AST directamente.
+def _auditar_supresion_familia(codigo: str, familia: str) -> list[str]:
+    """Cuerpo compartido de los auditores I-3 (evita duplicar 4 veces lo mismo).
+
+    Audita un fragmento como si fuera ``tests/fragmento.py`` reutilizando el
+    auditor real (``auditar_supresion``) y devuelve solo las ocurrencias de
+    ``familia``. Un auditor por familia es una linea que filtra por esa familia;
+    el acceso a un tmp y el parseo viven aqui una sola vez.
+    """
     import tempfile
     from pathlib import Path
 
@@ -93,52 +96,27 @@ def _auditar_supresion_marcador(arbol: ast.Module, codigo: str) -> list[str]:
         (raiz / "tests").mkdir()
         (raiz / "tests" / "fragmento.py").write_text(codigo, encoding="utf-8")
         ocurrencias = auditar_supresion(raiz)
-    return [f"{o.familia}:{o.forma}" for o in ocurrencias if o.familia == "marcador"]
+    return [f"{o.familia}:{o.forma}" for o in ocurrencias if o.familia == familia]
+
+
+def _auditar_supresion_marcador(arbol: ast.Module, codigo: str) -> list[str]:
+    """I-3 familia 1: marcadores de supresión (skip/skipif/xfail)."""
+    return _auditar_supresion_familia(codigo, "marcador")
 
 
 def _auditar_supresion_llamada(arbol: ast.Module, codigo: str) -> list[str]:
-    """I-3 familia 2: llamadas de supresión (pytest.skip, importorskip)."""
-    import tempfile
-    from pathlib import Path
-
-    from scripts._regreso.supresion import auditar_supresion
-
-    with tempfile.TemporaryDirectory() as tmp:
-        raiz = Path(tmp)
-        (raiz / "tests").mkdir()
-        (raiz / "tests" / "fragmento.py").write_text(codigo, encoding="utf-8")
-        ocurrencias = auditar_supresion(raiz)
-    return [f"{o.familia}:{o.forma}" for o in ocurrencias if o.familia == "llamada"]
+    """I-3 familia 2: llamadas de supresión (pytest.skip/importorskip/exit/...)."""
+    return _auditar_supresion_familia(codigo, "llamada")
 
 
 def _auditar_supresion_warnings(arbol: ast.Module, codigo: str) -> list[str]:
     """I-3 familia 3: API de warnings desde el código."""
-    import tempfile
-    from pathlib import Path
-
-    from scripts._regreso.supresion import auditar_supresion
-
-    with tempfile.TemporaryDirectory() as tmp:
-        raiz = Path(tmp)
-        (raiz / "tests").mkdir()
-        (raiz / "tests" / "fragmento.py").write_text(codigo, encoding="utf-8")
-        ocurrencias = auditar_supresion(raiz)
-    return [f"{o.familia}:{o.forma}" for o in ocurrencias if o.familia == "warnings"]
+    return _auditar_supresion_familia(codigo, "warnings")
 
 
 def _auditar_supresion_subproceso(arbol: ast.Module, codigo: str) -> list[str]:
     """I-3 familia 4: ejecución de subprocesos."""
-    import tempfile
-    from pathlib import Path
-
-    from scripts._regreso.supresion import auditar_supresion
-
-    with tempfile.TemporaryDirectory() as tmp:
-        raiz = Path(tmp)
-        (raiz / "tests").mkdir()
-        (raiz / "tests" / "fragmento.py").write_text(codigo, encoding="utf-8")
-        ocurrencias = auditar_supresion(raiz)
-    return [f"{o.familia}:{o.forma}" for o in ocurrencias if o.familia == "subproceso"]
+    return _auditar_supresion_familia(codigo, "subproceso")
 
 
 _AUDITORS: dict[str, Callable[[ast.Module, str], list[str]]] = {
