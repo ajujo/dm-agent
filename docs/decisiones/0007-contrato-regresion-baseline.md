@@ -166,6 +166,39 @@ reales y rechazó un par de juicio. Registradas para auditoría:
   aceptan como seam documentado (análogo a la inyección de dependencias), no como
   deuda.
 
+## Revisión de conformidad (bloqueo 1/2 y notas N1–N5)
+
+Un tercer revisor (conformidad end-to-end §14/§7/§13) encontró, con inyección,
+dos no-conformidades **que la suite verde ocultaba** — exactamente el anti-patrón
+§0:
+
+- **Bloqueo 1 — la base no cubría los cuatro universos (I-7 inerte en
+  producción).** `linea_base.jsonl` tenía solo entradas de tests (0 helpers, 0
+  fixtures); borrar una fixture de `conftest.py` NO ponía rojo, porque
+  `evaluar_miembros` recorre `set(base) − set(nodos)` y la base no listaba la
+  fixture. El `test_refutacion_borrar_fixture_conftest` no lo veía porque regen-
+  era en tmp antes de mutar. Causa raíz: `actualizar_linea_base.py` solo derivaba
+  `descubrir_tests`. Arreglado: deriva los cuatro universos (igual que
+  `materializar`); la base pasa a incluir los 9 helpers y 58 fixtures.
+- **Bloqueo 2 — el suelo `n_comprobaciones ≥ 1` no aplicaba a defs registradas**
+  (solo a `nuevo`): el bug de v3 que §6/§13 K11 decían corregir. Dos tests del
+  propio R0-04 lo violaban con `sin_cambio` verde. Añadido el suelo a la rama
+  registrada de `evaluar_diferencial` y `evaluar_miembros`, y arreglados los dos
+  tests.
+- **N1/N2 — auto-exención de config.** Las guardas de `addopts`/hooks vivían en
+  pytest; un `--co` en addopts o un hook con filtro selectivo desactivaban la
+  ejecución *de los propios tests que los comprueban*. Añadido
+  `_condicion_config` al verificador (corre `violaciones`, 0 subprocess, **fuera**
+  de pytest): ahí sí se detecta. Clave obligatoria `CLAVES_OBLIGATORIAS`.
+- **N3 — `pytestmark` ciego**: `descubrir_marcadores` solo veía decorators de
+  función; ahora lee también la asignación `pytestmark` (módulo y lista).
+- **N4 — cardinal de `NOQA_ZONA_B`**: §14.5 «exactamente los 5» era observación
+  histórica como 1264/1381; errata E1.b fija el invariante real (0 en Zona A,
+  congelación por `==`), no el recuento.
+- **N5 — K15 blancos**: añadido un test contra el fichero real
+  `test_auditoria_rutas_mutacion.py` (0 directivas contadas), además de las
+  reproducciones sintéticas.
+
 ## Consecuencias
 
 - `src/dm_agent` no crece: todo vive en `scripts/` + `tests/`.
