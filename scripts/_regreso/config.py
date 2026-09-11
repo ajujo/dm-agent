@@ -40,6 +40,22 @@ TOKENS_ADDOPTS: frozenset[str] = frozenset(
 # Cualquier hook nuevo es rojo (I-4).
 HOOKS_PERMITIDOS: frozenset[str] = frozenset()
 
+# Nombre del target del Makefile que ejecuta el verificador de línea base (I-5).
+# El target se AÑADE en Wave C; B3 solo define su nombre y comprueba la invariante
+# estructural sobre copias. Decisión: 'check-regresion' — sigue la convención de
+# puntos guion del Makefile existente (check-config) y nombra lo que hace.
+TARGET_VERIFICADOR: str = "check-regresion"
+
+# Ficheros de config rival de pytest cuya existencia es roja (I-4).
+CONFIG_RIVAL_PYTEST: frozenset[str] = frozenset(
+    {
+        "pytest.ini",
+        "tox.ini",
+        "setup.cfg",
+        "pytest.toml",
+    }
+)
+
 # Inventario congelado de directivas # noqa fuera de Zona A (§8).
 # Inventario de directivas # noqa legales en Zona B, como MULTICONJUNTO: una ruta
 # con varias directivas del mismo código aparece una vez por directiva
