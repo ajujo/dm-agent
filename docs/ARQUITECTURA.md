@@ -424,18 +424,24 @@ diferencial.py     clasifica: nuevo/sin_cambio/cambiado_no_debil (verde) vs
 supresion.py       I-3: auditoría de supresión por AST (4 familias, 0 en tests/**)
 reglas.py          I-8: registro estructural de reglas (dataclass, K3 por fields())
 paridad.py         I-1: candado AST vs pytest --collect-only (aborta discrepancia)
-check_linea_base.py verificador no-pytest (5 condiciones + I-3), cableado en `make check`
+check_linea_base.py verificador no-pytest (condiciones 1–5 + I-3 + silencio +
+                   sombra), cableado en `make check`
 ```
 
 Reglas: universos siempre derivados (AST/glob/extracción); Zona A (`tests/**`,
-`scripts/_regreso/**`) con cero `# noqa`; Zona B con inventario congelado y cada
-directiva justificada por re-diagnóstico de Ruff (`--ignore-noqa`) o AST (F401).
+`scripts/_regreso/**`) con cero `# noqa` auditado contra el **árbol real**
+(`_condicion_silencio`); Zona B con inventario congelado y cada directiva
+justificada por re-diagnóstico de Ruff (`--ignore-noqa`) o AST (F401).
 Borrar una def exige `retirar_prueba.py` (registra en `retiradas.jsonl`); el
 crecimiento del árbol es libre. No hay ninguna aserción de número total de tests
 (errata R0-04-E1). I-3: ninguna construcción de supresión en `tests/**`
-(skip/xfail/warnings/subproceso) — auditada por AST, cableada en el verificador.
-I-8: ninguna regla decorativa — cada regla tiene negro y blanco obligatorios,
-conjunto derivado por `dataclasses.fields`. Límite H.3: la eliminación total
+(skip/xfail/exit/abort/warnings/subproceso) — auditada por AST, cableada en el
+verificador. I-8: ninguna regla decorativa — cada regla tiene negro y blanco
+obligatorios, conjunto derivado por `dataclasses.fields`. La condición 5 deriva
+los módulos de guarda por **cierre de imports AST** (borrar cualquiera → rojo);
+`_condicion_sombra` rechaza `tests/**` que tapen un paquete (`tests/dm_agent.py`).
+addopts no permite `--co`/`--collect-only` (desactivan la ejecución) y exige
+`--strict-markers` y `filterwarnings=["error"]`. Límite H.3: la eliminación total
 del verificador no es detectable sin CI.
 
 ## 12. Memoria y continuidad

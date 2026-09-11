@@ -53,13 +53,16 @@ en silencio". Concretamente:
 
 6. **Auditoría de supresión por AST (I-3, Wave D).** Cuatro familias de
    construcción de supresión en `tests/**` son rojas por estructura: marcadores
-   (`skip`/`skipif`/`xfail`), llamadas (`pytest.skip`/`importorskip`), API de
+   (`skip`/`skipif`/`xfail`), llamadas (`pytest.skip`/`importorskip`/`exit`/
+   `abort`/`xfail`), API de
    warnings desde el código (`simplefilter`/`filterwarnings`/`resetwarnings`/
    `catch_warnings`/`mark.filterwarnings`) y ejecución de subprocesos
    (`subprocess.*`/`os.system`/`os.popen`/`os.spawn*`/`os.exec*`/`pty.spawn`/
    `asyncio.create_subprocess*`). El auditor (`scripts/_regreso/supresion.py`)
    recorre el AST de `tests/**`; no hay lista de tests silenciados. Cableado en
-   `validar_linea_base` como condición I-3.
+   `validar_linea_base` como condición I-3. `pytest.fail` NO es supresión (es una
+   comprobación de fallo esperado). `unittest.skip` está fuera de alcance (el
+   contrato audita idomas de pytest en `tests/**`).
 
 7. **Registro estructural de reglas (I-8, Wave D).** Cada regla del regresor es
    un `dataclass` congelado con `negro` y `blanco` obligatorios por construcción
@@ -83,6 +86,27 @@ en silencio". Concretamente:
    directamente, no solo sobre las entradas del descubrimiento: un helper
    vaciado a `pass` se detecta como debilitado aunque ya no cumpla los criterios
    de "helper" del descubrimiento.
+
+10. **Condiciones de silencio y sombra + cond5 por cierre de imports (Wave E).**
+    La segunda pasada de revisión refutó, con inyección reproducible, tres
+    afirmaciones del auto-reporte de la ola D (heredadas por el orquestador sin
+    verificar). Cerradas:
+    - `_condicion_silencio` (verificador): Zona A (`tests/**`,
+      `scripts/_regreso/**`) sin ningún `# noqa`, y toda directiva de Zona B
+      dentro de `NOQA_ZONA_B` **y** re-diagnosticada por Ruff en su línea (DEF-1),
+      siempre contra el **árbol real** (una copia que excluyera `tests/` haría la
+      guarda decorativa). Es el invariante fundacional de §8: el código del
+      contrato no puede silenciarse.
+    - `_condicion_sombra`: ningún `tests/**` con stem en `MODULOS_PROHIBIDOS_EN_TESTS`
+      (tabla) — `tests/dm_agent.py` ya no tapa el paquete (§7).
+    - Condición 5 por **cierre de imports por AST**: las raíces son cualquier test
+      que importe `scripts._regreso` + los entrypoints; borrar **cualquiera** de los
+      11 módulos de guarda deja de resolver el import y pone cond5 rojo bajo el
+      gate aislado (antes solo saltaba al reintenta `pytest` el import).
+    - addopts: `--co`/`--collect-only` fuera de la whitelist (desactivaban la
+      ejecución con una línea); `--strict-markers` y el `"error"` de
+      `filterwarnings` pasan a ser obligatorios (perderlos es reducción, I-4/§14.3).
+    - `pytest.exit`/`abort`/`xfail` entran en la familia 2 de I-3.
 
 ## Errata R0-04-E1 — el cardinal no es normativo
 
@@ -111,9 +135,10 @@ Recomendación: un `chore:` refs R0-02 que añada ambas dependencias a `check:`.
 - **H.1** — un `try/except` que traga en una tool no está guardado por este
   contrato (lo cubre la auditoría de mutación R0-03).
 - **H.3 / R-7** — el verificador se auto-exime: `git rm scripts/check_linea_base.py`
-  deja el gate sin gate y no es detectable sin CI externo. La condición 5 cubre
-  la degradación parcial (falta un módulo o un test de contrato), no la
-  eliminación total del ejecutor.
+  deja el gate sin gate y no es detectable sin CI externo. Desde la Wave E la
+  condición 5 **sí** cubre la desaparición de **cualquier** módulo de guarda
+  (cierre de imports AST) o de un test de contrato; lo que **no** cubre es la
+  eliminación total del ejecutor (borrar el propio verificador).
 - **R-1** — el contrato es falsificable por regeneración: quien controla
   `actualizar_linea_base.py` puede reescribir la base. Mitigado por append-only
   + refutación documentada, no eliminado.

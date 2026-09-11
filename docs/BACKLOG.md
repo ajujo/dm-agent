@@ -119,18 +119,26 @@ R0-02; **no** cierra R0-03.
 
 - **Aceptación:** la suite existente permanece verde; eliminar/debilitar una
   prueba exige justificación documental. No se congela el número de tests.
-- **Hecho (Wave A+B+C+D):** suite mono-tona por construcción. Descubrimiento AST
+- **Hecho (Wave A+B+C+D+E):** suite mono-tona por construcción. Descubrimiento AST
   (`scripts/_regreso/descubrimiento.py`), línea base append-only
   (`tests/_regreso/linea_base.jsonl`) con motor diferencial
   (`diferencial.py`), legalidad `# noqa` de Zona B por re-diagnóstico de Ruff
   (DEF-1), guarda de configuración pytest mono-tona (I-4) y verificador no-pytest
-  (`scripts/check_linea_base.py`, 5 condiciones + I-3, cableado en `make check` como
-  `check-regresion`). Wave D añade: auditoría de supresión por AST (I-3,
-  `supresion.py` + `test_auditoria_supresion.py`), registro estructural de reglas
-  sin regla decorativa (I-8, `reglas.py` + `test_regresion_reglas.py`, K3 por
-  `dataclasses.fields`), candado de paridad en `materializar` (I-1) y I-7a/I-7b
-  para los cuatro universos. Universos derivados, sin listas manuales; cero
-  aserciones de número total de tests (errata R0-04-E1).
+  (`scripts/check_linea_base.py`, cableado en `make check` como `check-regresion`).
+  Wave D: auditoría de supresión por AST (I-3, `supresion.py` +
+  `test_auditoria_supresion.py`), registro estructural de reglas sin regla
+  decorativa (I-8, `reglas.py` + `test_regresion_reglas.py`, K3 por
+  `dataclasses.fields`), candado de paridad en `materializar` (I-1) e I-7a/I-7b
+  para los cuatro universos. Wave E (segunda pasada de revisión): el verificador
+  añade `_condicion_silencio` (Zona A sin `# noqa` y Zona B congelada +
+  re-diagnosticada, contra el árbol real) y `_condicion_sombra` (ningún
+  `tests/**` tapa un paquete); la condición 5 deriva los módulos de guarda por
+  **cierre de imports AST** (borrar cualquiera de los 11 → rojo); `--co`/
+  `--collect-only` salen de la whitelist de addopts (desactivaban la ejecución);
+  `pytest.exit/abort/xfail` entran en la auditoría de supresión; perder
+  `--strict-markers` o el `"error"` de `filterwarnings` es reducción. Universos
+  derivados, sin listas manuales; cero aserciones de número total de tests
+  (errata R0-04-E1).
 - **Evidencia:** spec `doc/specs/2026-09-10-r0-04-contrato-regresion-baseline.md`
   (v5 + errata), ADR-0007, refutaciones negro/blanco en `tests/test_regresion_*.py`
   y `tests/test_check_linea_base.py`.
