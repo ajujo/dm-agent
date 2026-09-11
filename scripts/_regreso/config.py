@@ -14,23 +14,28 @@ from pathlib import Path
 
 # Claves permitidas en [tool.pytest.ini_options] del pyproject.toml.
 # xfail_strict está deliberadamente AUSENTE hoy (no se usa).
+# ``pythonpath = ["."]`` es necesaria para que los tests importen ``scripts.*``
+# bajo ``pytest`` pelado (``make check``); sin ella solo funcionan bajo
+# ``python -m pytest`` (que añade el cwd). Ver CLAVES_OBLIGATORIAS.
 CLAVES_PERMITIDAS: frozenset[str] = frozenset(
     {
         "addopts",
         "filterwarnings",
+        "pythonpath",
         "testpaths",
     }
 )
 
 # Claves de ini que deben PERMANECER: perder cualquiera es reducción (I-4).
 # ``addopts`` lleva el whitelist y ``--strict-markers``; ``filterwarnings`` el
-# paraguas de warnings-as-errors; ``testpaths`` acota qué se colecta. Son las
-# tres claves actuales del pyproject y a la vez el mínimo que el verificador
-# exige. Tabla congelada (frontera autorizada).
+# paraguas de warnings-as-errors; ``testpaths`` acota qué se colecta;
+# ``pythonpath`` mantiene ``scripts.*`` importable bajo ``pytest`` pelado (perderla
+# rompe la importación de las guardas: es reducción real). Tabla congelada.
 CLAVES_OBLIGATORIAS: frozenset[str] = frozenset(
     {
         "addopts",
         "filterwarnings",
+        "pythonpath",
         "testpaths",
     }
 )

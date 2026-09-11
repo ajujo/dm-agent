@@ -19,10 +19,11 @@ class TestClavesPermitidas:
     def test_claves_actuales(self) -> None:
         from scripts._regreso.config import CLAVES_PERMITIDAS
 
-        # Las tres claves actuales del pyproject.toml.
+        # Las cuatro claves actuales del pyproject.toml.
         assert "addopts" in CLAVES_PERMITIDAS
         assert "filterwarnings" in CLAVES_PERMITIDAS
         assert "testpaths" in CLAVES_PERMITIDAS
+        assert "pythonpath" in CLAVES_PERMITIDAS
 
     def test_xfail_strict_ausente(self) -> None:
         """xfail_strict NO está en la tabla hoy (ausencia intencional)."""
@@ -35,7 +36,7 @@ class TestClavesPermitidas:
         from scripts._regreso.config import CLAVES_PERMITIDAS
 
         # El conjunto exacto esperado.
-        esperado = frozenset({"addopts", "filterwarnings", "testpaths"})
+        esperado = frozenset({"addopts", "filterwarnings", "pythonpath", "testpaths"})
         assert frozenset(CLAVES_PERMITIDAS) == esperado
 
 
@@ -240,16 +241,18 @@ class TestAntiAmpliacion:
         assert frozenset(CLAVES_PERMITIDAS) == {
             "addopts",
             "filterwarnings",
+            "pythonpath",
             "testpaths",
         }
 
     def test_claves_obligatorias_exactas(self) -> None:
-        """CLAVES_OBLIGATORIAS es tabla congelada = las tres claves actuales."""
+        """CLAVES_OBLIGATORIAS es tabla congelada = las cuatro claves actuales."""
         from scripts._regreso.config import CLAVES_OBLIGATORIAS
 
         assert frozenset(CLAVES_OBLIGATORIAS) == {
             "addopts",
             "filterwarnings",
+            "pythonpath",
             "testpaths",
         }
 

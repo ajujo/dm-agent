@@ -224,6 +224,13 @@ viera las copias de sus propios scripts y las reportara como violaciones (16
 falsos positivos). `DIRS_EXCLUIDOS_WALK` + `ruta_excluida` (por componente de
 ruta) los excluyen; el verificador vuelve a verde con el worktree presente.
 
+**Corrección al mergear (`pythonpath`).** Los tests de R0-04 importan
+`scripts._regreso.*`, que solo es importable si el cwd está en `sys.path`. Bajo
+`python -m pytest` funciona (el cwd entra), pero `make check` ejecuta `pytest`
+pelado y rompia la importación de las guardas. Añadida `pythonpath = ["."]` al ini
+y incluida en CLAVES_PERMITIDAS **y** CLAVES_OBLIGATORIAS (perderla deja las
+guardas sin importar: es reducción real). `make check` queda verde end-to-end.
+
 ### Límite aceptado (doble diagnóstico, no falso verde)
 
 Al **borrar** una fixture del árbol, `evaluar_diferencial` (I-6) y

@@ -48,6 +48,7 @@ dm_agent = ["prompts/*.md"]
 
 [tool.pytest.ini_options]
 testpaths = ["tests"]
+pythonpath = ["."]
 addopts = "-ra --strict-markers"
 filterwarnings = ["error"]
 
