@@ -27,6 +27,7 @@ from scripts._regreso.config import (
     FILTERWARNINGS_OBLIGATORIO,
     HOOKS_PERMITIDOS,
     MARCADORES_BUILTIN,
+    TESTPATHS_OBLIGATORIO,
     TOKENS_ADDOPTS,
     TOKENS_ADDOPTS_OBLIGATORIOS,
 )
@@ -114,6 +115,31 @@ def tokens_addopts_obligatorios_ausentes(raiz: Path) -> list[str]:
     return sorted(TOKENS_ADDOPTS_OBLIGATORIOS - tokens)
 
 
+def testpaths_reducido(raiz: Path) -> list[str]:
+    """``testpaths`` que no cubre el directorio de las guardas (rojo, I-4).
+
+    ``testpaths = ["tests/unit"]`` excluiría ``tests/test_regresion_*.py`` de la
+    pasada: pytest ejecuta cero guardas y sale verde, y las comprobaciones que
+    viven en pytest quedan auto-exentas (mismo patrón que ``--co`` en addopts).
+    Se exige que algún valor de ``testpaths`` cubra ``TESTPATHS_OBLIGATORIO``
+    (igual o un prefijo). Si la clave está ausente, ``clave_permitida_ausente``
+    ya la reclama; aquí solo se mira el VALOR cuando existe.
+    """
+    ini = _ini_options(raiz / "pyproject.toml")
+    if "testpaths" not in ini:
+        return []  # la ausencia la cubre otra guarda.
+    valor = ini.get("testpaths") or []
+    if isinstance(valor, str):
+        valor = [valor]
+    valores = {str(v).strip().rstrip("/") for v in valor}
+    cubre = any(
+        v == TESTPATHS_OBLIGATORIO or TESTPATHS_OBLIGATORIO.startswith(v) for v in valores if v
+    )
+    if cubre:
+        return []
+    return [f"testpaths={sorted(valores)} no cubre {TESTPATHS_OBLIGATORIO!r}"]
+
+
 def filterwarnings_reducido(raiz: Path) -> list[str]:
     """``filterwarnings`` que ha perdido el valor ``error`` (rojo, I-4 / §14.3).
 
@@ -185,6 +211,7 @@ def violaciones(raiz: Path, obligatorias: frozenset[str]) -> dict[str, list[str]
         "addopts_ilegal": tokens_addopts_ilegales(raiz),
         "addopts_obligatorio_ausente": tokens_addopts_obligatorios_ausentes(raiz),
         "filterwarnings_reducido": filterwarnings_reducido(raiz),
+        "testpaths_reducido": testpaths_reducido(raiz),
         "marcador_no_declarado": marcadores_no_declarados(raiz),
         "config_rival": config_rival_presente(raiz),
         "hooks_no_permisibles": hooks_no_permisibles(raiz),

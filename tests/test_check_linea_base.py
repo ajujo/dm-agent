@@ -506,6 +506,34 @@ class TestCondicionConfig:
         pp.write_text(texto, encoding="utf-8")
         assert any("testpaths" in e for e in _condicion_config(raiz))
 
+    def test_negro_testpaths_narrowing(self, tmp_path: Path) -> None:
+        """``testpaths`` reducido a un subdir ⇒ rojo del verificador.
+
+        Auto-exención de la misma clase que ``--co``: excluir los tests del
+        contrato de la pasada deja las guardas pytest-side sin ejecutarse.
+        """
+        from scripts.check_linea_base import _condicion_config
+
+        raiz = _raiz_sana(tmp_path)
+        pp = raiz / "pyproject.toml"
+        texto = pp.read_text(encoding="utf-8").replace(
+            'testpaths = ["tests"]', 'testpaths = ["tests/unit"]', 1
+        )
+        pp.write_text(texto, encoding="utf-8")
+        assert any("testpaths" in e for e in _condicion_config(raiz))
+
+    def test_blanco_testpaths_superconjunto(self, tmp_path: Path) -> None:
+        """``testpaths = ["tests", "src"]`` cubre tests ⇒ verde (no es blacklist)."""
+        from scripts.check_linea_base import _condicion_config
+
+        raiz = _raiz_sana(tmp_path)
+        pp = raiz / "pyproject.toml"
+        texto = pp.read_text(encoding="utf-8").replace(
+            'testpaths = ["tests"]', 'testpaths = ["tests", "src"]', 1
+        )
+        pp.write_text(texto, encoding="utf-8")
+        assert not any("testpaths" in e for e in _condicion_config(raiz))
+
     def test_negro_hook_filtro_selectivo(self, tmp_path: Path) -> None:
         """Un hook que filtra `items` (no los borra todos) ⇒ rojo del verificador.
 

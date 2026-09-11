@@ -318,7 +318,9 @@ class TestSueloUniversal:
         assert any("suelo" in m for m in res["test_a.py::test_vacia"].motivos)
 
     def test_registrado_con_cero_comprobaciones(self, tmp_path: Path) -> None:
-        """Una def registrada que baja a 0 comprobaciones ⇒ rojo por el suelo."""
+        """Una def registrada que BAJA a 0 comprobaciones ⇒ rojo por degradación
+        de métrica (base=1 → actual=0). Es la rama de bajada, no el suelo.
+        """
         raiz = _escribir_raiz(
             tmp_path,
             {
@@ -333,6 +335,40 @@ class TestSueloUniversal:
 
         res = {r.id: r for r in evaluar_diferencial(raiz)}
         assert res["test_a.py::test_vacia"].estado == "debilitado"
+        assert any("bajó" in m for m in res["test_a.py::test_vacia"].motivos)
+
+    def test_registrada_base_cero_actual_cero_suelo(self, tmp_path: Path) -> None:
+        """Suelo universal (§6 I-2 / §13 K11) en la rama REGISTRADA.
+
+        El caso que la degradación de métrica NO cubre: una def registrada cuyo
+        valor ya era 0 en la base y sigue 0 en el árbol (no-bajada). Sin la rama
+        del suelo en ``evaluar_diferencial`` quedaría ``sin_cambio`` (verde). Este
+        negro es el que refuta esa rama; el de arriba dispara antes por bajada.
+        """
+        raiz = _escribir_raiz(
+            tmp_path,
+            {
+                "test_a.py": """
+                def test_vacia():
+                    pass
+            """,
+            },
+        )
+        # Base y árbol coinciden en 0 comprobaciones: no hay bajada que comparar.
+        _escribir_base(
+            raiz,
+            [
+                _base(
+                    "test_a.py::test_vacia",
+                    n_comprobaciones=0,
+                    n_aserciones=0,
+                )
+            ],
+        )
+
+        res = {r.id: r for r in evaluar_diferencial(raiz)}
+        assert res["test_a.py::test_vacia"].estado == "debilitado", res["test_a.py::test_vacia"]
+        assert any("suelo" in m for m in res["test_a.py::test_vacia"].motivos)
 
 
 class TestLineaBaseAusente:

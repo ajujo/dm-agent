@@ -204,6 +204,12 @@ class TestAntiAmpliacion:
             "testpaths",
         }
 
+    def test_testpaths_obligatorio_congelado(self) -> None:
+        """TESTPATHS_OBLIGATORIO es constante congelada = 'tests'."""
+        from scripts._regreso.config import TESTPATHS_OBLIGATORIO
+
+        assert TESTPATHS_OBLIGATORIO == "tests"
+
     def test_tokens_addopts_exactos(self) -> None:
         from scripts._regreso.config import TOKENS_ADDOPTS
 

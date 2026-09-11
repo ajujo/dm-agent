@@ -125,6 +125,14 @@ NOQA_ZONA_B: tuple[tuple[str, str], ...] = (
     ("scripts/check_linea_base.py", "E402"),
 )
 
+# Valor(es) que ``testpaths`` debe cubrir: el directorio de tests donde viven
+# las guardas. Reducirlo a un subdirectorio (p. ej. ["tests/unit"]) excluiría los
+# tests del contrato de la pasada de pytest sin tocar un solo test, y las guardas
+# pytest-side no se ejecutarían (auto-exención de la misma clase que --co).
+# Se exige que algún entrada de testpaths cubra este prefijo.
+TESTPATHS_OBLIGATORIO: str = "tests"
+
+
 # Marcadores de pytest que existen sin declararlos (builtins). Un
 # ``@pytest.mark.X`` cuyo X está aquí o en la tabla ini ``markers`` está
 # declarado; cualquiera otro es un marcador no declarado (rojo, I-3 familia 1).
