@@ -15,7 +15,7 @@ from pathlib import Path
 from typing import Any
 
 
-def _iterar_funcs(
+def iterar_funcs(
     raiz_tests: Path,
 ) -> list[tuple[Path, str, ast.FunctionDef | ast.AsyncFunctionDef]]:
     """Recorre todos los .py bajo raiz_tests y devuelve (ruta_rel, qualname, nodo).
@@ -54,7 +54,7 @@ def _nombre_corto(qn: str) -> str:
     return qn.split("::")[-1]
 
 
-def _es_test(qn: str) -> bool:
+def es_test(qn: str) -> bool:
     return _nombre_corto(qn).startswith("test_")
 
 
@@ -114,7 +114,7 @@ def _tiene_comprobacion(node: ast.AST) -> bool:
     return False
 
 
-def _contar_mtricas(
+def contar_metricas(
     node: ast.FunctionDef | ast.AsyncFunctionDef,
     helper_keys: set[tuple[Path, str]],
     ruta_rel: Path,
@@ -188,7 +188,7 @@ def _contar_mtricas(
     }
 
 
-def _calcular_helpers(
+def calcular_helpers(
     funcs: list[tuple[Path, str, ast.FunctionDef | ast.AsyncFunctionDef]],
 ) -> set[tuple[Path, str]]:
     """Clausura transitiva de helpers con comprobaciones (§5).
@@ -212,7 +212,7 @@ def _calcular_helpers(
         llamados[clave] = _llamadas_dentro(node)
 
     # Tests: punto de partida.
-    test_keys = {(r, qn) for (r, qn) in nodos if _es_test(qn)}
+    test_keys = {(r, qn) for (r, qn) in nodos if es_test(qn)}
 
     # Alcanzables por clausura transitiva (punto fijo).
     alcanzables: set[tuple[Path, str]] = set(test_keys)
@@ -220,7 +220,7 @@ def _calcular_helpers(
     while cambiado:
         cambiado = False
         for clave in list(nodos.keys()):
-            if clave in alcanzables or _es_test(clave[1]):
+            if clave in alcanzables or es_test(clave[1]):
                 continue
             ruta_rel, qn = clave
             nombre_corto = _nombre_corto(qn)
@@ -235,7 +235,7 @@ def _calcular_helpers(
     helpers: set[tuple[Path, str]] = set()
     for clave in alcanzables:
         ruta_rel, qn = clave
-        if _es_test(qn):
+        if es_test(qn):
             continue
         node = nodos[clave]
         if _tiene_decorador_fixture(node):
@@ -256,14 +256,14 @@ def descubrir_tests(raiz: Path) -> list[dict[str, Any]]:
     if not raiz_tests.exists():
         return []
 
-    funcs = _iterar_funcs(raiz_tests)
-    helper_keys = _calcular_helpers(funcs)
+    funcs = iterar_funcs(raiz_tests)
+    helper_keys = calcular_helpers(funcs)
 
     resultado: list[dict[str, Any]] = []
     for ruta_rel, qn, node in funcs:
-        if not _es_test(qn):
+        if not es_test(qn):
             continue
-        metricas = _contar_mtricas(node, helper_keys, ruta_rel)
+        metricas = contar_metricas(node, helper_keys, ruta_rel)
         entrada: dict[str, Any] = {
             "id": f"{ruta_rel}::{qn}",
             "n_comprobaciones": metricas["n_comprobaciones"],
@@ -283,15 +283,15 @@ def descubrir_helpers(raiz: Path) -> list[dict[str, Any]]:
     if not raiz_tests.exists():
         return []
 
-    funcs = _iterar_funcs(raiz_tests)
-    helper_keys = _calcular_helpers(funcs)
+    funcs = iterar_funcs(raiz_tests)
+    helper_keys = calcular_helpers(funcs)
 
     resultado: list[dict[str, Any]] = []
     for ruta_rel, qn, node in funcs:
         clave = (ruta_rel, qn)
         if clave not in helper_keys:
             continue
-        metricas = _contar_mtricas(node, helper_keys, ruta_rel)
+        metricas = contar_metricas(node, helper_keys, ruta_rel)
         entrada: dict[str, Any] = {
             "id": f"{ruta_rel}::{qn}",
             "n_comprobaciones": metricas["n_comprobaciones"],
@@ -311,11 +311,11 @@ def descubrir_fixtures(raiz: Path) -> list[dict[str, Any]]:
     if not raiz_tests.exists():
         return []
 
-    funcs = _iterar_funcs(raiz_tests)
+    funcs = iterar_funcs(raiz_tests)
     resultado: list[dict[str, Any]] = []
     for ruta_rel, qn, node in funcs:
         if _tiene_decorador_fixture(node):
-            metricas = _contar_mtricas(node, set(), ruta_rel)
+            metricas = contar_metricas(node, set(), ruta_rel)
             entrada: dict[str, Any] = {
                 "id": f"{ruta_rel}::{qn}",
                 "n_comprobaciones": metricas["n_comprobaciones"],

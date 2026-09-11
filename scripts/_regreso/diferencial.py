@@ -25,7 +25,7 @@ from dataclasses import dataclass
 from pathlib import Path
 from typing import Any
 
-import scripts._regreso.descubrimiento as _desc
+import scripts._regreso.descubrimiento as descubrimiento
 from scripts._regreso.descubrimiento import (
     descubrir_fixtures,
     descubrir_helpers,
@@ -149,8 +149,8 @@ def _nodos_test(raiz: Path) -> dict[str, ast.AST]:
     if not raiz_tests.exists():
         return {}
     resultado: dict[str, ast.AST] = {}
-    for ruta_rel, qn, node in _desc._iterar_funcs(raiz_tests):
-        if _desc._es_test(qn):
+    for ruta_rel, qn, node in descubrimiento.iterar_funcs(raiz_tests):
+        if descubrimiento.es_test(qn):
             resultado[f"{ruta_rel}::{qn}"] = node
     return resultado
 
@@ -241,8 +241,8 @@ def _entradas_miembros(
     nodos: dict[str, ast.AST] = {}
     helper_keys: set[tuple[Path, str]] = set()
     if raiz_tests.exists():
-        funcs = _desc._iterar_funcs(raiz_tests)
-        helper_keys = _desc._calcular_helpers(funcs)
+        funcs = descubrimiento.iterar_funcs(raiz_tests)
+        helper_keys = descubrimiento.calcular_helpers(funcs)
         for ruta_rel, qn, node in funcs:
             nodos[f"{ruta_rel}::{qn}"] = node
 
@@ -286,7 +286,7 @@ def evaluar_miembros(raiz: Path) -> list[ResultadoDiferencial]:
     for mid in sorted(set(base_por_id) & set(nodos)):
         base = base_por_id[mid]
         ruta_rel = Path(mid.split("::")[0])
-        actual = _desc._contar_mtricas(nodos[mid], helper_keys, ruta_rel)
+        actual = descubrimiento.contar_metricas(nodos[mid], helper_keys, ruta_rel)
         motivos: list[str] = []
         for m in _METRICAS:
             if int(base[m]) > int(actual[m]):
