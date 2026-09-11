@@ -387,6 +387,41 @@ def descubrir_hooks(raiz: Path) -> list[dict[str, Any]]:
     return sorted(resultado, key=lambda e: e["id"])
 
 
+# Variables de nivel de módulo en un conftest que excluyen archivos de la
+# colecta de pytest. Asignar una (p. ej. ``collect_ignore = ["test_x.py"]``) deja
+# fuera guardas del contrato sin tocar un test, con el verificador verde: es la
+# misma clase de auto-exención que ``--co``/``testpaths``.
+VARIABLES_EXCLUSION_CONFTEST: frozenset[str] = frozenset(
+    {"collect_ignore", "collect_ignore_glob", "pytest_plugins"}
+)
+
+
+def descubrir_exclusiones_conftest(raiz: Path) -> list[str]:
+    """Nombres de variables de exclusión asignadas a nivel de módulo en conftests.
+
+    Devuelve p. ej. ["tests/conftest.py::collect_ignore"]. Vacío = ningún conftest
+    de ``tests/**`` manipula la colecta vía variables de módulo (H.11).
+    """
+    raiz_tests = raiz / "tests"
+    if not raiz_tests.exists():
+        return []
+    halladas: list[str] = []
+    for f in sorted(raiz_tests.rglob("conftest.py")):
+        try:
+            tree = ast.parse(f.read_text(encoding="utf-8"))
+        except SyntaxError:
+            continue
+        for nodo in tree.body:  # solo nivel de módulo
+            if isinstance(nodo, (ast.Assign, ast.AnnAssign)):
+                blancos: list[ast.expr] = (
+                    list(nodo.targets) if isinstance(nodo, ast.Assign) else [nodo.target]
+                )
+                for b in blancos:
+                    if isinstance(b, ast.Name) and b.id in VARIABLES_EXCLUSION_CONFTEST:
+                        halladas.append(f"{f.relative_to(raiz)}::{b.id}")
+    return sorted(halladas)
+
+
 def descubrir_marcadores(raiz: Path) -> set[str]:
     """Descubre todo @pytest.mark.X en tests/** (§5)."""
     raiz_tests = raiz / "tests"

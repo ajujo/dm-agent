@@ -443,8 +443,10 @@ los módulos de guarda por **cierre de imports AST** (borrar cualquiera → rojo
 addopts no permite `--co`/`--collect-only` (desactivan la ejecución) y exige
 `--strict-markers` y `filterwarnings=["error"]`. El valor de `testpaths` debe
 cubrir `tests` (no basta que la clave exista: reducirlo a un subdirectorio
-excluiría las guardas pytest-side). El suelo `n_comprobaciones ≥ 1` aplica a defs
-nuevas y registradas (incluso con base 0). Límite H.3: la eliminación total
+excluiría las guardas pytest-side). Ninguna variable de exclusión
+(`collect_ignore`/`collect_ignore_glob`/`pytest_plugins`) puede aparecer en un
+conftest de `tests/**`. El suelo `n_comprobaciones ≥ 1` aplica a defs nuevas y
+registradas (incluso con base 0). Límite H.3: la eliminación total
 del verificador no es detectable sin CI.
 
 ## 12. Memoria y continuidad

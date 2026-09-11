@@ -211,6 +211,11 @@ dos no-conformidades **que la suite verde ocultaba** — exactamente el anti-pat
   y `descubrir_fixtures` no contaba llamadas a helper en la métrica de la fixture
   (quitarle la llamada pasaba verde). Ambos cerrados; latentes hoy (0 fixtures del
   árbol llaman a un helper) pero con negro propio en tmp.
+- **H.11 — exclusión por variable de conftest** (tercera vuelta):
+  `collect_ignore`/`collect_ignore_glob`/`pytest_plugins` a nivel de módulo en un
+  conftest excluyen (o inyectan) archivos de la pasada con el verificador verde —
+  misma clase que `--co`/`testpaths`. `descubrir_exclusiones_conftest` +
+  `exclusion_conftest` lo convierten en rojo; hoy ningún conftest real las usa.
 
 ### Límite aceptado (doble diagnóstico, no falso verde)
 

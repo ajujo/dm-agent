@@ -1564,3 +1564,5 @@
 {"id": "test_regresion_diferencial.py::TestSueloUniversal::test_registrada_base_cero_actual_cero_suelo", "n_comprobaciones": 2, "n_aserciones": 2, "n_raises": 0, "n_llamadas_helper": 0, "n_parametros": 0}
 {"id": "test_regresion_diferencial.py::TestRefutacionSobreArbolReal::test_negro_fixture_pierde_llamada_a_helper", "n_comprobaciones": 1, "n_aserciones": 1, "n_raises": 0, "n_llamadas_helper": 0, "n_parametros": 0}
 {"id": "test_regresion_diferencial.py::TestRefutacionSobreArbolReal::test_negro_helper_solo_desde_fixture", "n_comprobaciones": 1, "n_aserciones": 1, "n_raises": 0, "n_llamadas_helper": 0, "n_parametros": 0}
+{"id": "test_check_linea_base.py::TestCondicionConfig::test_negro_exclusion_conftest", "n_comprobaciones": 1, "n_aserciones": 1, "n_raises": 0, "n_llamadas_helper": 0, "n_parametros": 0}
+{"id": "test_regresion_config.py::TestAntiAmpliacion::test_variables_exclusion_conftest_congeladas", "n_comprobaciones": 1, "n_aserciones": 1, "n_raises": 0, "n_llamadas_helper": 0, "n_parametros": 0}

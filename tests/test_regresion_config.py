@@ -210,6 +210,16 @@ class TestAntiAmpliacion:
 
         assert TESTPATHS_OBLIGATORIO == "tests"
 
+    def test_variables_exclusion_conftest_congeladas(self) -> None:
+        """VARIABLES_EXCLUSION_CONFTEST es tabla congelada = las tres actuales."""
+        from scripts._regreso.descubrimiento import VARIABLES_EXCLUSION_CONFTEST
+
+        assert frozenset(VARIABLES_EXCLUSION_CONFTEST) == {
+            "collect_ignore",
+            "collect_ignore_glob",
+            "pytest_plugins",
+        }
+
     def test_tokens_addopts_exactos(self) -> None:
         from scripts._regreso.config import TOKENS_ADDOPTS
 

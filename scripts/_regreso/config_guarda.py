@@ -31,6 +31,7 @@ from scripts._regreso.config import (
     TOKENS_ADDOPTS,
     TOKENS_ADDOPTS_OBLIGATORIOS,
 )
+from scripts._regreso.descubrimiento import descubrir_exclusiones_conftest
 
 
 class ConfigReducida(Exception):
@@ -203,6 +204,18 @@ def ignorados_ruff_tests(raiz: Path) -> list[str]:
     return sorted(p for p in patrones if "tests" in p and p not in IGNORADOS_RUFF)
 
 
+def exclusion_conftest(raiz: Path) -> list[str]:
+    """Variables de exclusión de colecta en un conftest (rojo, I-4 / H.11).
+
+    ``collect_ignore``/``collect_ignore_glob``/``pytest_plugins`` a nivel de módulo
+    excluyen (o inyectan) archivos de la pasada de pytest. Un ``collect_ignore =
+    ["test_regresion_x.py"]`` deja fuera guardas del contrato con el verificador
+    verde (misma clase que ``--co``/``testpaths``). Hoy ningún conftest real las
+    usa; cualquier uso se trata como violación del contrato.
+    """
+    return descubrir_exclusiones_conftest(raiz)
+
+
 def violaciones(raiz: Path, obligatorias: frozenset[str]) -> dict[str, list[str]]:
     """Todas las reducciones detectadas en una raíz. Vacío ⇒ verde."""
     return {
@@ -213,6 +226,7 @@ def violaciones(raiz: Path, obligatorias: frozenset[str]) -> dict[str, list[str]
         "filterwarnings_reducido": filterwarnings_reducido(raiz),
         "testpaths_reducido": testpaths_reducido(raiz),
         "marcador_no_declarado": marcadores_no_declarados(raiz),
+        "exclusion_conftest": exclusion_conftest(raiz),
         "config_rival": config_rival_presente(raiz),
         "hooks_no_permisibles": hooks_no_permisibles(raiz),
         "ignorados_ruff_tests": ignorados_ruff_tests(raiz),

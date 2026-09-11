@@ -506,6 +506,21 @@ class TestCondicionConfig:
         pp.write_text(texto, encoding="utf-8")
         assert any("testpaths" in e for e in _condicion_config(raiz))
 
+    def test_negro_exclusion_conftest(self, tmp_path: Path) -> None:
+        """``collect_ignore`` en un conftest ⇒ rojo del verificador (H.11).
+
+        Excluir archivos de la colecta por variable de módulo es la misma
+        auto-exención que ``--co``/``testpaths``.
+        """
+        from scripts.check_linea_base import _condicion_config
+
+        raiz = _raiz_sana(tmp_path)
+        (raiz / "tests" / "conftest.py").write_text(
+            "import pytest\n\ncollect_ignore = ['test_regresion_x.py']\n",
+            encoding="utf-8",
+        )
+        assert any("exclusion" in e for e in _condicion_config(raiz))
+
     def test_negro_testpaths_narrowing(self, tmp_path: Path) -> None:
         """``testpaths`` reducido a un subdir ⇒ rojo del verificador.
 
