@@ -41,6 +41,20 @@ fuerce**. Esta errata no amplía el ticket: corrige una contradicción interna
 detectada antes de construir sobre ella. La justificación y la evidencia van
 también en ADR-0007.
 
+### Extensión E1.b — el cardinal de `NOQA_ZONA_B` tampoco es normativo
+
+§14.5 fija «el inventario es exactamente los 5 actuales» para `NOQA_ZONA_B`. Es
+la misma clase de observación histórica que 1264/1381: el tamaño del inventario
+Zona B depende de cuántos entrypoints con `sys.path.insert` añada el propio
+R0-04 (los entrypoints `check_linea_base.py`/`actualizar_linea_base.py`/etc. son
+Zona B legítima según §8/[v5:F-4]). El **invariante** no es el recuento 5, sino:
+(i) **cero** directivas en Zona A (`tests/**`, `scripts/_regreso/**`) — ese sí es
+invariante duro, §8; (ii) cada directiva de Zona B está en el inventario
+congelado y justificada por re-diagnóstico de Ruff/AST (DEF-1); (iii) el
+inventario se **congela por igualdad de multiconjuntos** (`==`, no `≥`), así que
+anadir una directiva nueva sin registrarla es rojo. El número concreto de pares
+es consecuencia de los entrypoints existentes, no un objetivo.
+
 ---
 
 ## 0. La lección que gobierna todo el diseño

@@ -71,6 +71,25 @@ class TestExtractorNoqa:
         assert ("src/modulo.py", "E501") in directivas
         assert ("src/modulo.py", "F401") in directivas
 
+    def test_arbol_real_noqa_en_rutas_mutacion_no_cuenta(self) -> None:
+        """K15 sobre el ÁRBOL REAL: el extractor no cuenta las menciones de
+        'noqa' en el docstring (:34) ni en prosa (:590) de
+        ``test_auditoria_rutas_mutacion.py``.
+
+        Los blancos sintéticos reproducen el caso; este lo fija contra el fichero
+        real que la spec §8 cita literalmente, para que un cambio que convierta
+        una mención en directiva real ponga rojo.
+        """
+        from pathlib import Path
+
+        from scripts._regreso.noqa import extraer_directivas
+
+        raiz = Path(__file__).resolve().parent.parent
+        hits = [
+            d for d in extraer_directivas(raiz) if "test_auditoria_rutas_mutacion" in d.ruta_rel
+        ]
+        assert hits == [], f"menciones de 'noqa' contadas como directivas: {hits}"
+
     def test_docstring_con_noqa_no_cuenta(self, tmp_path: Path) -> None:
         """K15: un docstring que menciona 'noqa' no es una directiva."""
         from scripts._regreso.noqa import extraer_noqa
