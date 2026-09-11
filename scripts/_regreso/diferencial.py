@@ -175,6 +175,14 @@ def evaluar_diferencial(raiz: Path) -> list[ResultadoDiferencial]:
                     motivos.append(f"{m} bajó de {base[m]} a {actual[m]}")
             if _hay_asercion_trivial_en(nodos[tid]):
                 motivos.append("gana una aserción trivial")
+            # Suelo universal (I-2, §6/§13 K11): n_comprobaciones >= 1 también para
+            # una def REGISTRADA, no solo para una nueva. Limitarlo a "nuevo" era
+            # el bug de v3 que la spec dice corregir: dejaba fuera el único test
+            # que se sostiene solo por un raise/manual. Una def registrada con 0
+            # comprobaciones en árbol está debilitada aunque la base también diga 0
+            # (la base puede arrastrar el mismo defecto: la métrica no baja).
+            if int(actual["n_comprobaciones"]) == 0:
+                motivos.append("suelo n_comprobaciones==0 (def registrada)")
             estado = "debilitado" if motivos else "sin_cambio"
             resultados.append(ResultadoDiferencial(tid, estado, tuple(motivos)))
         elif tid in retiradas:
@@ -190,10 +198,17 @@ def evaluar_diferencial(raiz: Path) -> list[ResultadoDiferencial]:
             else:
                 resultados.append(ResultadoDiferencial(tid, "nuevo"))
 
-    # 2. Entradas de la línea base sin def en el árbol.
+    # 2. Entradas de la línea base sin def de TEST en el árbol.
+    #    Se excluyen las identidades que pertenecen a los otros universos
+    #    (helpers/fixtures/hooks): ésas las gobierna :func:`evaluar_miembros` con
+    #    I-7a/I-7b. Si no se excluyeran, una fixture en la base (no un test)
+    #    aparecería como ``ausente`` en ambas guardas y duplicaría el diagnóstico.
+    ids_miembros_no_test = _ids_miembros_no_test(raiz)
     for bid in sorted(set(base_por_id) - set(nodos)):
         if bid in retiradas:
             continue  # retirada referenciada: legal.
+        if bid in ids_miembros_no_test:
+            continue  # lo cubre evaluar_miembros (I-7a/I-7b).
         resultados.append(
             ResultadoDiferencial(bid, "ausente", ("def no existe y no está retirada",))
         )
@@ -218,6 +233,26 @@ def verificar_contrato(raiz: Path) -> None:
             fallos.append(f"[{r.estado}] {r.id}{' — ' + detalle if detalle else ''}")
     if fallos:
         raise ContratoRoto(fallos)
+
+
+def _ids_miembros_no_test(raiz: Path) -> set[str]:
+    """Identidades de helpers/fixtures/hooks que NO son tests.
+
+    Se usa para que :func:`evaluar_diferencial` (universo de tests) no reclame
+    entradas de la base que pertenecen a los otros universos y que gobierna
+    :func:`evaluar_miembros`. Un id que es a la vez test y miembro (no deber\xeda
+    darse: la identidad canónica es única) se trata como test y no se excluye.
+    """
+    tests = {e["id"] for e in descubrir_tests(raiz)}
+    miembros = {
+        e["id"]
+        for e in [
+            *descubrir_helpers(raiz),
+            *descubrir_fixtures(raiz),
+            *descubrir_hooks(raiz),
+        ]
+    }
+    return miembros - tests
 
 
 def _entradas_miembros(
@@ -287,6 +322,13 @@ def evaluar_miembros(raiz: Path) -> list[ResultadoDiferencial]:
                 motivos.append(f"{m} bajó de {base[m]} a {actual[m]}")
         if _hay_asercion_trivial_en(nodos[mid]):
             motivos.append("gana una aserción trivial")
+        # Suelo universal para un miembro registrado con comprobaciones en la base
+        # (I-7b): si la base decía >=1 y el árbol ahora tiene 0, el miembro vació
+        # su contenido. Se protege solo si la base tenia comprobaciones (una
+        # fixture sin aserciones legitima no se marca: I-7b habla de miembros CON
+        # comprobaciones).
+        if int(base["n_comprobaciones"]) > 0 and int(actual["n_comprobaciones"]) == 0:
+            motivos.append("suelo n_comprobaciones==0 (miembro registrado)")
         estado = "debilitado" if motivos else "sin_cambio"
         resultados.append(ResultadoDiferencial(mid, estado, tuple(motivos)))
 

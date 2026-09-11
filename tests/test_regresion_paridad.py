@@ -115,8 +115,10 @@ class TestParidad:
             """,
             },
         )
-        # No debe lanzar excepción.
-        verificar_paridad(raiz)
+        # No debe lanzar excepción; el assert da al test una comprobacion real
+        # (suelo n_comprobaciones >= 1) sin ejecutar --collect-only dos veces.
+        resultado = verificar_paridad(raiz)
+        assert resultado is None
 
     def test_discrepancia_aborta(self, tmp_path: Path) -> None:
         """K1: el candado ABORTA ante discrepancia inyectada."""

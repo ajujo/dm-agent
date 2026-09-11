@@ -404,7 +404,7 @@ class TestVerificarContrato:
                 )
             ],
         )
-        verificar_contrato(raiz)  # no debe lanzar
+        assert verificar_contrato(raiz) is None  # no debe lanzar
 
     def test_rojo_lanza(self, tmp_path: Path) -> None:
         raiz = _escribir_raiz(

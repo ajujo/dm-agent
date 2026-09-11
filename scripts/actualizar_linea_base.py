@@ -26,8 +26,32 @@ if str(_RAIZ) not in sys.path:
 
 import json as _json  # noqa: E402
 
-from scripts._regreso.descubrimiento import descubrir_tests  # noqa: E402
+from scripts._regreso.descubrimiento import (  # noqa: E402
+    descubrir_fixtures,
+    descubrir_helpers,
+    descubrir_hooks,
+    descubrir_tests,
+)
 from scripts._regreso.registro import LineaBaseIleal, Registro  # noqa: E402
+
+
+def _universo_arbol(raiz: Path) -> dict[str, dict[str, object]]:
+    """Los cuatro universos derivados (tests+helpers+fixtures+hooks) por id.
+
+    Mismo universo que escribe ``materializar_linea_base``: así el workflow
+    normal (``actualizar_linea_base.py``) mantiene la base coherente con *todos*
+    los miembros protegidos por I-7, no solo con los tests. Si aquí solo se
+    derivaran tests, una fixture/helper nunca entraría en la base y la guarda
+    I-7a sería inerte en producción (el hueco que la revisión de conformidad
+    encontró: base con 1483 entradas, 0 helpers, 0 fixtures).
+    """
+    entradas = [
+        *descubrir_tests(raiz),
+        *descubrir_helpers(raiz),
+        *descubrir_fixtures(raiz),
+        *descubrir_hooks(raiz),
+    ]
+    return {e["id"]: e for e in entradas}
 
 
 def actualizar(raiz: Path) -> tuple[int, int]:
@@ -72,7 +96,7 @@ def actualizar(raiz: Path) -> tuple[int, int]:
                 raise SystemExit(1)
             ids_retirados.add(obj["id"])
 
-    arbol = {e["id"]: e for e in descubrir_tests(raiz)}
+    arbol = _universo_arbol(raiz)
 
     # Condición de aborto: una entrada histórica, no retirada, sin def en el árbol.
     perdidas = sorted(base_ids - set(arbol) - ids_retirados)
