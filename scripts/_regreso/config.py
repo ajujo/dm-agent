@@ -111,6 +111,21 @@ NOQA_ZONA_B: tuple[tuple[str, str], ...] = (
     ("scripts/check_linea_base.py", "E402"),
 )
 
+# Marcadores de pytest que existen sin declararlos (builtins). Un
+# ``@pytest.mark.X`` cuyo X está aquí o en la tabla ini ``markers`` está
+# declarado; cualquiera otro es un marcador no declarado (rojo, I-3 familia 1).
+# Tabla congelada (frontera autorizada): ampliarla es anti-ampliable por ==.
+MARCADORES_BUILTIN: frozenset[str] = frozenset(
+    {
+        "parametrize",
+        "usefixtures",
+        "tryfirst",
+        "trylast",
+        "hookwrapper",
+    }
+)
+
+
 # Módulos de primer nivel que no pueden existir como .py en tests/**.
 # Evita que tests/dm_agent.py tape el paquete real.
 MODULOS_PROHIBIDOS_EN_TESTS: frozenset[str] = frozenset(

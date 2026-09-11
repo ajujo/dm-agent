@@ -233,3 +233,15 @@ class TestAntiAmpliacion:
         assert frozenset(TOKENS_ADDOPTS_PROHIBIDOS) == frozenset({"--co", "--collect-only"})
         assert frozenset(TOKENS_ADDOPTS_OBLIGATORIOS) == frozenset({"--strict-markers"})
         assert frozenset(FILTERWARNINGS_OBLIGATORIO) == frozenset({"error"})
+
+    def test_marcadores_builtin_exactos(self) -> None:
+        """MARCADORES_BUILTIN es tabla congelada: ampliarla es anti-ampliable."""
+        from scripts._regreso.config import MARCADORES_BUILTIN
+
+        assert frozenset(MARCADORES_BUILTIN) == {
+            "parametrize",
+            "usefixtures",
+            "tryfirst",
+            "trylast",
+            "hookwrapper",
+        }

@@ -64,6 +64,15 @@ def _obligatorias() -> frozenset[str]:
     return frozenset({"addopts", "filterwarnings", "testpaths"})
 
 
+def _raiz_con_tests(tmp_path: Path, nombre_test: str, cuerpo: str) -> Path:
+    """Copia el pyproject real y planta un fichero de test con ``cuerpo``."""
+    _copiar_pyproject(tmp_path)
+    tests = tmp_path / "tests"
+    tests.mkdir(parents=True, exist_ok=True)
+    (tests / nombre_test).write_text(textwrap.dedent(cuerpo), encoding="utf-8")
+    return tmp_path
+
+
 # ---------------------------------------------------------------------------
 # I-4 — claves de ini_options
 # ---------------------------------------------------------------------------
@@ -328,6 +337,96 @@ class TestI4Filterwarnings:
 
         self._mutar_filterwarnings(tmp_path, "filterwarnings = []")
         assert filterwarnings_reducido(tmp_path)
+
+
+class TestI3MarcadoresNoDeclarados:
+    """Un @pytest.mark.X no declarado es rojo con negro propio (§6 I-3, §5, §7).
+
+    Independiente de ``--strict-markers``: el universo de usados se deriva por AST
+    y se compara con MARCADORES_BUILTIN + tabla ini ``markers``.
+    """
+
+    def test_arbol_real_verde(self) -> None:
+        from scripts._regreso.config_guarda import marcadores_no_declarados
+
+        assert not marcadores_no_declarados(_raiz_proyecto())
+
+    def test_blanco_parametrize_builtin(self, tmp_path: Path) -> None:
+        """``parametrize`` es builtin declarado ⇒ verde."""
+        from scripts._regreso.config_guarda import marcadores_no_declarados
+
+        raiz = _raiz_con_tests(
+            tmp_path,
+            "test_a.py",
+            """\
+            import pytest
+
+            @pytest.mark.parametrize("x", [1, 2])
+            def test_uno(x):
+                assert x > 0
+            """,
+        )
+        assert not marcadores_no_declarados(raiz)
+
+    def test_negro_marcador_nuevo(self, tmp_path: Path) -> None:
+        """``@pytest.mark.integration`` sin declarar ⇒ rojo."""
+        from scripts._regreso.config_guarda import marcadores_no_declarados
+
+        raiz = _raiz_con_tests(
+            tmp_path,
+            "test_a.py",
+            """\
+            import pytest
+
+            @pytest.mark.integration
+            def test_uno():
+                assert True
+            """,
+        )
+        assert "integration" in marcadores_no_declarados(raiz)
+
+    def test_blanco_declarado_en_ini(self, tmp_path: Path) -> None:
+        """Si la tabla ini ``markers`` lo declara, deja de ser rojo."""
+        from scripts._regreso.config_guarda import marcadores_no_declarados
+
+        raiz = _raiz_con_tests(
+            tmp_path,
+            "test_a.py",
+            """\
+            import pytest
+
+            @pytest.mark.integration
+            def test_uno():
+                assert True
+            """,
+        )
+        pyproject = raiz / "pyproject.toml"
+        texto = pyproject.read_text(encoding="utf-8")
+        texto = texto.replace(
+            'addopts = "-ra --strict-markers"',
+            'addopts = "-ra --strict-markers"\nmarkers = ["integration: tests de integracion"]',
+            1,
+        )
+        pyproject.write_text(texto, encoding="utf-8")
+        assert not marcadores_no_declarados(raiz)
+
+    def test_negro_via_violaciones(self, tmp_path: Path) -> None:
+        """La guarda esta cableada a ``violaciones`` (no es una funcion suelta)."""
+        from scripts._regreso.config_guarda import violaciones
+
+        raiz = _raiz_con_tests(
+            tmp_path,
+            "test_a.py",
+            """\
+            import pytest
+
+            @pytest.mark.slow
+            def test_uno():
+                assert True
+            """,
+        )
+        v = violaciones(raiz, _obligatorias())
+        assert v["marcador_no_declarado"] == ["slow"]
 
 
 # ---------------------------------------------------------------------------

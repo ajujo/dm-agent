@@ -1475,3 +1475,9 @@
 {"id": "test_regresion_config.py::TestAntiAmpliacion::test_modulos_prohibidos_exactos", "n_comprobaciones": 1, "n_aserciones": 1, "n_raises": 0, "n_llamadas_helper": 0, "n_parametros": 0}
 {"id": "test_regresion_config.py::TestAntiAmpliacion::test_tablas_nuevas_wave_e_exactas", "n_comprobaciones": 3, "n_aserciones": 3, "n_raises": 0, "n_llamadas_helper": 0, "n_parametros": 0}
 {"id": "test_regresion_config.py::TestAntiAmpliacion::test_tokens_addopts_exactos", "n_comprobaciones": 1, "n_aserciones": 1, "n_raises": 0, "n_llamadas_helper": 0, "n_parametros": 0}
+{"id": "test_config_regresion_b3.py::TestI3MarcadoresNoDeclarados::test_arbol_real_verde", "n_comprobaciones": 1, "n_aserciones": 1, "n_raises": 0, "n_llamadas_helper": 0, "n_parametros": 0}
+{"id": "test_config_regresion_b3.py::TestI3MarcadoresNoDeclarados::test_blanco_declarado_en_ini", "n_comprobaciones": 1, "n_aserciones": 1, "n_raises": 0, "n_llamadas_helper": 0, "n_parametros": 0}
+{"id": "test_config_regresion_b3.py::TestI3MarcadoresNoDeclarados::test_blanco_parametrize_builtin", "n_comprobaciones": 1, "n_aserciones": 1, "n_raises": 0, "n_llamadas_helper": 0, "n_parametros": 0}
+{"id": "test_config_regresion_b3.py::TestI3MarcadoresNoDeclarados::test_negro_marcador_nuevo", "n_comprobaciones": 1, "n_aserciones": 1, "n_raises": 0, "n_llamadas_helper": 0, "n_parametros": 0}
+{"id": "test_config_regresion_b3.py::TestI3MarcadoresNoDeclarados::test_negro_via_violaciones", "n_comprobaciones": 1, "n_aserciones": 1, "n_raises": 0, "n_llamadas_helper": 0, "n_parametros": 0}
+{"id": "test_regresion_config.py::TestAntiAmpliacion::test_marcadores_builtin_exactos", "n_comprobaciones": 1, "n_aserciones": 1, "n_raises": 0, "n_llamadas_helper": 0, "n_parametros": 0}

@@ -26,6 +26,7 @@ from scripts._regreso.config import (
     CONFIG_RIVAL_PYTEST,
     FILTERWARNINGS_OBLIGATORIO,
     HOOKS_PERMITIDOS,
+    MARCADORES_BUILTIN,
     TOKENS_ADDOPTS,
     TOKENS_ADDOPTS_OBLIGATORIOS,
 )
@@ -38,6 +39,31 @@ class ConfigReducida(Exception):
 def _ini_options(pyproject: Path) -> dict:
     datos = tomllib.loads(pyproject.read_text(encoding="utf-8"))
     return datos.get("tool", {}).get("pytest", {}).get("ini_options", {}) or {}
+
+
+def marcadores_no_declarados(raiz: Path) -> list[str]:
+    """Marcadores ``@pytest.mark.X`` usados en tests/** y NO declarados (I-3, §5, §7).
+
+    "Declarado" = en la tabla ini ``markers`` (claves) o en ``MARCADORES_BUILTIN``
+    (tabla congelada). El universo de *usados* se deriva por AST
+    (``descubrir_marcadores``), no por lista. Un marcador nuevo que nadie declaró
+    es rojo por esta guarda con independencia de ``--strict-markers``: §6 pide que
+    la familia "marcador no declarado" tenga su propio negro, no que dependa del
+    paraguas incidental de I-4.
+    """
+    from scripts._regreso.descubrimiento import descubrir_marcadores
+
+    ini = _ini_options(raiz / "pyproject.toml")
+    declarados = set(MARCADORES_BUILTIN)
+    markers = ini.get("markers")
+    if isinstance(markers, dict):
+        declarados.update(markers.keys())
+    elif isinstance(markers, list):
+        for m in markers:
+            # forma "nombre: descripción"
+            declarados.add(str(m).split(":", 1)[0].strip())
+    usados = descubrir_marcadores(raiz)
+    return sorted(usados - declarados)
 
 
 def clave_nueva(raiz: Path) -> list[str]:
@@ -159,6 +185,7 @@ def violaciones(raiz: Path, obligatorias: frozenset[str]) -> dict[str, list[str]
         "addopts_ilegal": tokens_addopts_ilegales(raiz),
         "addopts_obligatorio_ausente": tokens_addopts_obligatorios_ausentes(raiz),
         "filterwarnings_reducido": filterwarnings_reducido(raiz),
+        "marcador_no_declarado": marcadores_no_declarados(raiz),
         "config_rival": config_rival_presente(raiz),
         "hooks_no_permisibles": hooks_no_permisibles(raiz),
         "ignorados_ruff_tests": ignorados_ruff_tests(raiz),
