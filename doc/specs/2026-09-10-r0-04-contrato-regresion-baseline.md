@@ -10,6 +10,39 @@
 
 ---
 
+## Errata R0-04-E1 — el cardinal de la línea base no es normativo
+
+**Descubierta antes de Wave B, al implementar.** Esta SPEC fija en varios puntos
+la cifra «1264 entradas» para `linea_base.jsonl` (§2, §5, §12 paso 5) y «1381
+`tests passed`» en la cabecera. Ninguna de las dos es un invariante, y tratarlas
+como tal **contradice el propio §6/§14**, que prohíben fijar un total de tests.
+
+- **1264** es únicamente la observación histórica del número de `def test_*` en
+  `tests/**` **en el momento de redactar la SPEC** (HEAD `9de9f36`).
+- **1334** era ya solo una observación temporal tras materializar Wave A (que
+  añade sus propios tests legítimos).
+- **Ningún cardinal es invariante.** Ningún test debe asertar un número total de
+  tests, ni el de la línea base ni el de la suite recolectada.
+
+**Regla correctiva (normativa):** `linea_base.jsonl` se **materializa desde el
+descubrimiento estructural real** (§3/§5) en el momento en que el conjunto de
+tests propio de R0-04 queda estable —no se congela en 1334 si Wave B/C añaden
+tests legítimos—. Sus consecuencias:
+
+1. **crecer el árbol es libre**: una `def test_*` nueva sin entrada en la base es
+   `nuevo` ⇒ verde, sin exigir igualdad de conteo (§6 I-6, dirección ya fijada).
+2. **degradar un elemento protegido** por la base ⇒ rojo (§6 I-1/I-2/I-7).
+3. **ninguna aserción de número total** de tests existe, ni como constante ni como
+   mensaje de fallo (§14.1).
+
+Los datos históricos **1264** y **1381** se **preservan** en §2 como descripción
+fiel del árbol al redactar la SPEC, pero **no son un objetivo que la guarda
+fuerce**. Esta errata no amplía el ticket: corrige una contradicción interna
+detectada antes de construir sobre ella. La justificación y la evidencia van
+también en ADR-0007.
+
+---
+
 ## 0. La lección que gobierna todo el diseño
 
 R0-03 falló **tres veces con la suite en verde**, siempre por el mismo patrón, que su
