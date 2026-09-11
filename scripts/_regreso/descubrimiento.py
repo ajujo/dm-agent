@@ -390,8 +390,26 @@ def descubrir_marcadores(raiz: Path) -> set[str]:
                 continue
             for dec in node.decorator_list:
                 _extraer_marcadores(dec, marcadores)
+        # pytestmark a nivel de módulo o de clase: la misma forma pytest.mark.X
+        # pero en asignación, no en decorator. Sin esto, un @pytest.mark no
+        # declarado colocado via ``pytestmark = [pytest.mark.foo]`` escapaba a la
+        # guarda de marcadores no declarados.
+        for node in ast.walk(tree):
+            if isinstance(node, ast.Assign):
+                for objetivo in node.targets:
+                    if isinstance(objetivo, ast.Name) and objetivo.id == "pytestmark":
+                        _extraer_de_pytestmark(node.value, marcadores)
 
     return marcadores
+
+
+def _extraer_de_pytestmark(value: ast.AST, marcadores: set[str]) -> None:
+    """Extrae marcadores de ``pytestmark = pytest.mark.X`` o ``= [ ... ]``."""
+    if isinstance(value, (ast.List, ast.Tuple, ast.Set)):
+        for elt in value.elts:
+            _extraer_marcadores(elt, marcadores)
+    else:
+        _extraer_marcadores(value, marcadores)
 
 
 def _extraer_marcadores(node: ast.AST, marcadores: set[str]) -> None:

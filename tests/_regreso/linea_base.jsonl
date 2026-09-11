@@ -1554,3 +1554,6 @@
 {"id": "test_check_linea_base.py::TestCondicionConfig::test_negro_collect_only", "n_comprobaciones": 1, "n_aserciones": 1, "n_raises": 0, "n_llamadas_helper": 0, "n_parametros": 0}
 {"id": "test_check_linea_base.py::TestCondicionConfig::test_negro_pierde_strict_markers", "n_comprobaciones": 1, "n_aserciones": 1, "n_raises": 0, "n_llamadas_helper": 0, "n_parametros": 0}
 {"id": "test_regresion_config.py::TestAntiAmpliacion::test_claves_obligatorias_exactas", "n_comprobaciones": 1, "n_aserciones": 1, "n_raises": 0, "n_llamadas_helper": 0, "n_parametros": 0}
+{"id": "test_check_linea_base.py::TestCondicionConfig::test_negro_hook_filtro_selectivo", "n_comprobaciones": 1, "n_aserciones": 1, "n_raises": 0, "n_llamadas_helper": 0, "n_parametros": 0}
+{"id": "test_config_regresion_b3.py::TestI3MarcadoresNoDeclarados::test_negro_pytestmark_lista", "n_comprobaciones": 1, "n_aserciones": 1, "n_raises": 0, "n_llamadas_helper": 0, "n_parametros": 0}
+{"id": "test_config_regresion_b3.py::TestI3MarcadoresNoDeclarados::test_negro_pytestmark_nivel_modulo", "n_comprobaciones": 1, "n_aserciones": 1, "n_raises": 0, "n_llamadas_helper": 0, "n_parametros": 0}

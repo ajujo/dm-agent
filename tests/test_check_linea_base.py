@@ -506,6 +506,24 @@ class TestCondicionConfig:
         pp.write_text(texto, encoding="utf-8")
         assert any("testpaths" in e for e in _condicion_config(raiz))
 
+    def test_negro_hook_filtro_selectivo(self, tmp_path: Path) -> None:
+        """Un hook que filtra `items` (no los borra todos) ⇒ rojo del verificador.
+
+        Cierra la auto-exención N2: el hook no vacía la lista, así pytest no da
+        rc=5 y seguiría verde; pero descarta tests en silencio. La guarda de hooks
+        corre fuera de pytest y lo pille por AST.
+        """
+        from scripts.check_linea_base import _condicion_config
+
+        raiz = _raiz_sana(tmp_path)
+        (raiz / "tests" / "conftest.py").write_text(
+            "def pytest_collection_modifyitems(items):\n"
+            "    items[:] = [i for i in items if 'test_a' not in i.nodeid]\n",
+            encoding="utf-8",
+        )
+        errores = _condicion_config(raiz)
+        assert any("pytest_collection_modifyitems" in e for e in errores), errores
+
 
 # ---------------------------------------------------------------------------
 # I-5 — cableado en `check:` del Makefile (lectura como texto, sin make)

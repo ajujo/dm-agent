@@ -385,6 +385,46 @@ class TestI3MarcadoresNoDeclarados:
         )
         assert "integration" in marcadores_no_declarados(raiz)
 
+    def test_negro_pytestmark_nivel_modulo(self, tmp_path: Path) -> None:
+        """``pytestmark = pytest.mark.integration`` a nivel de módulo ⇒ rojo.
+
+        Sin leer la asignación pytestmark, un marcador no declarado colocado así
+        escapaba a la guarda (sólo se miraban decorators de FunctionDef).
+        """
+        from scripts._regreso.config_guarda import marcadores_no_declarados
+
+        raiz = _raiz_con_tests(
+            tmp_path,
+            "test_a.py",
+            """\
+            import pytest
+
+            pytestmark = pytest.mark.integration
+
+            def test_uno():
+                assert True
+            """,
+        )
+        assert "integration" in marcadores_no_declarados(raiz)
+
+    def test_negro_pytestmark_lista(self, tmp_path: Path) -> None:
+        """``pytestmark = [pytest.mark.slow, pytest.mark.smoke]`` ⇒ ambos rojos."""
+        from scripts._regreso.config_guarda import marcadores_no_declarados
+
+        raiz = _raiz_con_tests(
+            tmp_path,
+            "test_a.py",
+            """\
+            import pytest
+
+            pytestmark = [pytest.mark.slow, pytest.mark.smoke]
+
+            def test_uno():
+                assert True
+            """,
+        )
+        assert marcadores_no_declarados(raiz) == ["slow", "smoke"]
+
     def test_blanco_declarado_en_ini(self, tmp_path: Path) -> None:
         """Si la tabla ini ``markers`` lo declara, deja de ser rojo."""
         from scripts._regreso.config_guarda import marcadores_no_declarados
