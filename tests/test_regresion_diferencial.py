@@ -603,6 +603,61 @@ class TestRefutacionSobreArbolReal:
         )
         assert all(r.id.startswith("conftest.py::") for r in ausentes)
 
+    def test_negro_helper_solo_desde_fixture(self, tmp_path: Path) -> None:
+        """Hueco #4: un helper al que solo llama una fixture esta protegido.
+
+        Sembrar la clausura de helpers tambien desde fixtures. Vaciar ese helper
+        (solo alcanzable desde el cuerpo de una fixture) debe ser ``debilitado``,
+        no ``sin_cambio``.
+        """
+        from scripts._regreso.materializar_linea_base import materializar
+
+        raiz = self._copiar_repo_real(tmp_path)
+        (raiz / "tests" / "conftest.py").write_text(
+            "import pytest\n\n\ndef _helper_de_fixture(x):\n    assert x > 0\n"
+            "    assert x != 100\n\n\n@pytest.fixture\ndef fixture_que_llama():\n"
+            "    _helper_de_fixture(5)\n    return 5\n",
+            encoding="utf-8",
+        )
+        materializar(raiz, chequear_paridad=False)
+        # Vaciar el helper (deja de tener asserts)
+        (raiz / "tests" / "conftest.py").write_text(
+            "import pytest\n\n\ndef _helper_de_fixture(x):\n    return None\n\n\n"
+            "@pytest.fixture\ndef fixture_que_llama():\n    _helper_de_fixture(5)\n"
+            "    return 5\n",
+            encoding="utf-8",
+        )
+        res = {r.id: r for r in evaluar_miembros(raiz)}
+        hit = [r for r in res.values() if "_helper_de_fixture" in r.id]
+        assert hit and hit[0].estado == "debilitado", hit
+
+    def test_negro_fixture_pierde_llamada_a_helper(self, tmp_path: Path) -> None:
+        """Hueco #3: quitar a una fixture la llamada a su helper (helper intacto).
+
+        La fixture debe contar la llamada a helper como comprobacion propia (no
+        set() en descubrir_fixtures), asi que perder la llamada la deja
+        ``debilitada`` aunque el helper siga intacto.
+        """
+        from scripts._regreso.materializar_linea_base import materializar
+
+        raiz = self._copiar_repo_real(tmp_path)
+        (raiz / "tests" / "conftest.py").write_text(
+            "import pytest\n\n\ndef _helper_de_fixture(x):\n    assert x > 0\n\n\n"
+            "@pytest.fixture\ndef fixture_que_llama():\n    _helper_de_fixture(5)\n"
+            "    return 5\n",
+            encoding="utf-8",
+        )
+        materializar(raiz, chequear_paridad=False)
+        # Quitar la llamada al helper del cuerpo de la fixture (helper intacto)
+        (raiz / "tests" / "conftest.py").write_text(
+            "import pytest\n\n\ndef _helper_de_fixture(x):\n    assert x > 0\n\n\n"
+            "@pytest.fixture\ndef fixture_que_llama():\n    return 5\n",
+            encoding="utf-8",
+        )
+        res = {r.id: r for r in evaluar_miembros(raiz)}
+        hit = [r for r in res.values() if "fixture_que_llama" in r.id]
+        assert hit and hit[0].estado == "debilitado", hit
+
     def test_blanco_cero_fixtures_con_comprobaciones(self, tmp_path: Path) -> None:
         """I-7b blanco declarado y obligatorio: hoy 0 fixtures tienen comprobaciones.
 

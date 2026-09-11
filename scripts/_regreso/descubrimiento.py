@@ -207,10 +207,13 @@ def calcular_helpers(
     """Clausura transitiva de helpers con comprobaciones (§5).
 
     Un helper es una def (no test y no fixture) que tiene ≥1 assert o
-    pytest.raises/fail, y es transitivamente alcanzable desde algún def test_*
-    por cadenas de llamada dentro del mismo fichero. Las fixtures NO entran en
-    el universo de helpers: son un universo propio (§5), se descubren por
-    decorador y su vaciado lo cubre I-7b vía su propia métrica.
+    pytest.raises/fail, y es transitivamente alcanzable desde un def test_* **o
+    desde una fixture** por cadenas de llamada dentro del mismo fichero. Las
+    fixtures NO entran en el universo de helpers (son universo propio, §5), pero
+    **sienen como semilla** de la clausura: un helper al que solo llama una
+    fixture es tan protector como uno al que llama un test, y si no se sembraba
+    desde fixtures, vaciarlo pasaba verde (el hueco #4 que la revisión de
+    conformidad encontró). El propio fixture sigue protegido por su métrica.
     """
     # Índices por (ruta, nombre_corto) → lista de qns
     por_ruta_nombre: dict[tuple[Path, str], list[str]] = {}
@@ -224,16 +227,21 @@ def calcular_helpers(
         por_ruta_nombre.setdefault((ruta_rel, nombre), []).append(qn)
         llamados[clave] = _llamadas_dentro(node)
 
-    # Tests: punto de partida.
+    # Tests y fixtures: puntos de partida de la clausura. Las fixtures consumen
+    # asserts indirectamente vía helpers, igual que los tests.
     test_keys = {(r, qn) for (r, qn) in nodos if es_test(qn)}
+    fixture_keys = {(r, qn) for (r, qn) in nodos if _tiene_decorador_fixture(nodos[(r, qn)])}
 
     # Alcanzables por clausura transitiva (punto fijo).
-    alcanzables: set[tuple[Path, str]] = set(test_keys)
+    alcanzables: set[tuple[Path, str]] = test_keys | fixture_keys
     cambiado = True
     while cambiado:
         cambiado = False
         for clave in list(nodos.keys()):
             if clave in alcanzables or es_test(clave[1]):
+                continue
+            if _tiene_decorador_fixture(nodos[clave]):
+                # Una fixture es semilla pero nunca helper: no se reclasifica.
                 continue
             ruta_rel, qn = clave
             nombre_corto = _nombre_corto(qn)
@@ -325,17 +333,23 @@ def descubrir_fixtures(raiz: Path) -> list[dict[str, Any]]:
         return []
 
     funcs = iterar_funcs(raiz_tests)
+    # helper_keys real (no set()): un fixture cuyo assert vive en un helper que
+    # llama debe contar esa llamada como comprobacion, igual que un test. Si se
+    # paso set(), una fixture sin assert propio pero que delegaba su comprobacion
+    # a un helper tenia n_comprobaciones=0 y quitarle la llamada pasaba verde
+    # (hueco #3 de la revision de conformidad).
+    helper_keys = calcular_helpers(funcs)
     resultado: list[dict[str, Any]] = []
     for ruta_rel, qn, node in funcs:
         if _tiene_decorador_fixture(node):
-            metricas = contar_metricas(node, set(), ruta_rel)
+            metricas = contar_metricas(node, helper_keys, ruta_rel)
             entrada: dict[str, Any] = {
                 "id": f"{ruta_rel}::{qn}",
                 "n_comprobaciones": metricas["n_comprobaciones"],
                 "n_aserciones": metricas["n_aserciones"],
                 "n_raises": metricas["n_raises"],
-                "n_llamadas_helper": 0,
-                "n_parametros": 0,
+                "n_llamadas_helper": metricas["n_llamadas_helper"],
+                "n_parametros": metricas["n_parametros"],
             }
             resultado.append(entrada)
 
