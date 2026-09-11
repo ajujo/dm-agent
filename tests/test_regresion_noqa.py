@@ -232,3 +232,92 @@ class TestZonaB:
         )
         # tests/ es Zona A → no puede estar en el inventario de Zona B
         assert zona_b_coincide(raiz, inventario) is False
+
+
+class TestZonaBJustificada:
+    """DEF-1 (opción a): la legalidad de Zona B se deriva de evidencia que Ruff
+    produce sobre el árbol actual, no de un inventario congelado de pares.
+
+    El exploit derrotado: mover una directiva intacta a una línea donde la causa
+    ya no existe conservaba el par (ruta, código) y dejaba la guarda en verde.
+    Ahora la legalidad exige re-diagnóstico de Ruff en la línea de la directiva
+    (o, para re-exports F401, que la línea sea un import real por AST).
+    """
+
+    def _copiar_repo(self, tmp_path: Path) -> Path:
+        """Copia scripts/ y src/ a un repo aislado en tmp_path."""
+        import shutil
+
+        raiz = tmp_path / "repo"
+        raiz.mkdir()
+        for sub in ("scripts", "src"):
+            origen = Path(__file__).resolve().parent.parent / sub
+            shutil.copytree(origen, raiz / sub)
+        return raiz
+
+    def test_blanco_cinco_reales_se_validan(self, tmp_path: Path) -> None:
+        """BLANCO: los 5 noqa reales del repo siguen siendo legales (verde)."""
+        from scripts._regreso.config import NOQA_ZONA_B
+        from scripts._regreso.noqa import zona_b_justificada
+
+        raiz = self._copiar_repo(tmp_path)
+        assert zona_b_justificada(raiz, NOQA_ZONA_B) is True
+
+    def test_negro_exploit_mover_e402_a_linea_1(self, tmp_path: Path) -> None:
+        """NEGRO: el exploit exacto. Mover el # noqa: E402 de check_perfil.py a la
+        línea 1 (por encima del bloque sys.path.insert que lo justifica) hace la
+        directiva ilegítima: Ruff deja de diagnosticar E402 en esa línea y la
+        guarda se pone roja, aunque el par (ruta, código) siga presente.
+        """
+        from scripts._regreso.config import NOQA_ZONA_B
+        from scripts._regreso.noqa import zona_b_justificada
+
+        raiz = self._copiar_repo(tmp_path)
+        p = raiz / "scripts" / "check_perfil.py"
+        lineas = p.read_text(encoding="utf-8").splitlines()
+        original = [linea for linea in lineas if "noqa: E402" in linea][0]
+        resto = [linea for linea in lineas if "noqa: E402" not in linea]
+        # Mover la directiva intacta a la línea 1 (antes del sys.path.insert).
+        p.write_text(original + "\n" + "\n".join(resto) + "\n")
+
+        assert zona_b_justificada(raiz, NOQA_ZONA_B) is False
+
+    def test_negro_borrar_causa_f401_reexport(self, tmp_path: Path) -> None:
+        """NEGRO: borrar el import de re-export F401 (transicion.py:53) elimina la
+        causa. La directiva deja de estar justificada y la guarda se pone roja."""
+        from scripts._regreso.config import NOQA_ZONA_B
+        from scripts._regreso.noqa import zona_b_justificada
+
+        raiz = self._copiar_repo(tmp_path)
+        t = raiz / "src" / "dm_agent" / "estado" / "transicion.py"
+        lineas = t.read_text(encoding="utf-8").splitlines()
+        # La directiva F401 está en la línea 53 (índice 52).
+        assert "noqa: F401" in lineas[52]
+        del lineas[52]
+        t.write_text("\n".join(lineas) + "\n")
+
+        assert zona_b_justificada(raiz, NOQA_ZONA_B) is False
+
+    def test_negro_mover_ble001_a_linea_sin_causa(self, tmp_path: Path) -> None:
+        """NEGRO: mover el # noqa: BLE001 de bucle.py a una línea donde Ruff no
+        diagnostica BLE001 (un comentario suelto al final del fichero) la pone
+        ilegítima, aunque el par siga presente."""
+        from scripts._regreso.config import NOQA_ZONA_B
+        from scripts._regreso.noqa import zona_b_justificada
+
+        raiz = self._copiar_repo(tmp_path)
+        b = raiz / "src" / "dm_agent" / "nucleo" / "bucle.py"
+        lineas = b.read_text(encoding="utf-8").splitlines()
+        original = [linea for linea in lineas if "noqa: BLE001" in linea][0]
+        resto = [linea for linea in lineas if "noqa: BLE001" not in linea]
+        # Quitar la directiva de su sitio y añadirla como comentario final.
+        b.write_text("\n".join(resto) + "\n" + original + "\n")
+
+        assert zona_b_justificada(raiz, NOQA_ZONA_B) is False
+
+    def test_zona_a_sigue_cero(self, tmp_path: Path) -> None:
+        """Zona A (tests/**, scripts/_regreso/**): sigue siendo cero # noqa."""
+        from scripts._regreso.noqa import zona_a_vacia
+
+        raiz = self._copiar_repo(tmp_path)
+        assert zona_a_vacia(raiz) is True
