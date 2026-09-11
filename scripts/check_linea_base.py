@@ -62,7 +62,7 @@ from scripts._regreso.supresion import auditar_supresion  # noqa: E402
 _RUTA_LINEA_BASE = Path("tests") / "_regreso" / "linea_base.jsonl"
 
 
-def _condicion_1_y_2(raiz: Path) -> list[str]:
+def _condiciones_1_a_3(raiz: Path) -> list[str]:
     """Condiciones 1-3: base ausente/vacía, no parsea estricto, id duplicado.
 
     Usa la carga estricta de ``Registro`` (misma que el diferencial): una línea
@@ -343,7 +343,7 @@ def validar_linea_base(raiz: Path) -> list[str]:
     ``# noqa`` (invocar Ruff) vive en el lado pytest (§9 pieza 11), no aquí.
     """
     errores: list[str] = []
-    errores += _condicion_1_y_2(raiz)
+    errores += _condiciones_1_a_3(raiz)
     # La condición 4 solo tiene sentido si la base es legible.
     if not any(e.startswith(("cond2", "cond3")) for e in errores):
         errores += _condicion_4(raiz)

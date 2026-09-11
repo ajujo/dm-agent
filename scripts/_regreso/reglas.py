@@ -22,6 +22,7 @@ from __future__ import annotations
 
 import ast
 import dataclasses
+from collections.abc import Callable
 from dataclasses import dataclass
 
 
@@ -46,7 +47,8 @@ class Regla:
             )
         if not self.blanco.strip():
             raise TypeError(
-                f"Regla {self.nombre!r} sin blanco: un negro sin falso-positivo no demuestra selectividad"
+                f"Regla {self.nombre!r} sin blanco: un negro sin falso-positivo "
+                "no demuestra selectividad"
             )
 
 
@@ -139,7 +141,7 @@ def _auditar_supresion_subproceso(arbol: ast.Module, codigo: str) -> list[str]:
     return [f"{o.familia}:{o.forma}" for o in ocurrencias if o.familia == "subproceso"]
 
 
-_AUDITORS: dict[str, callable] = {
+_AUDITORS: dict[str, Callable[[ast.Module, str], list[str]]] = {
     "supresion_marcador": _auditar_supresion_marcador,
     "supresion_llamada": _auditar_supresion_llamada,
     "supresion_warnings": _auditar_supresion_warnings,
@@ -172,7 +174,9 @@ class ReglasR004:
     )
     supresion_llamada: Regla = Regla(
         nombre="supresion_llamada",
-        descripcion="I-3 familia 2: ninguna llamada de supresión (pytest.skip/importorskip) en tests/**",
+        descripcion=(
+            "I-3 familia 2: ninguna llamada de supresión (pytest.skip/importorskip) en tests/**"
+        ),
         negro=(
             "import pytest\n"
             "def test_uno():\n"

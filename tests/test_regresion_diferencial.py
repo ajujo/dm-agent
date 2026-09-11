@@ -509,7 +509,8 @@ class TestRefutacionSobreArbolReal:
         res = {r.id: r for r in evaluar_miembros(raiz)}
         helper_id = "test_exploracion_tirada_f592b.py::TestPlantillasSinDano::_verificar_sin_dano"
         assert res[helper_id].estado == "debilitado", (
-            f"vaciar el helper no se detectó: {[(r.id, r.estado) for r in res.values() if 'f592b' in r.id][:3]}"
+            f"vaciar el helper no se detectó: "
+            f"{[(r.id, r.estado) for r in res.values() if 'f592b' in r.id][:3]}"
         )
 
     def test_refutacion_borrar_helper(self, tmp_path: Path) -> None:
@@ -683,7 +684,8 @@ class TestRefutacionSobreArbolReal:
         rojos = estados_rojos(res)
         # Al menos un test del fichero debe haber bajado n_parametros.
         assert any("n_parametros" in " ".join(r.motivos) for r in rojos), (
-            f"no se detectó la reducción de parámetros; rojos={[(r.id, r.motivos) for r in rojos][:3]}"
+            f"no se detectó la reducción de parámetros; "
+            f"rojos={[(r.id, r.motivos) for r in rojos][:3]}"
         )
 
 

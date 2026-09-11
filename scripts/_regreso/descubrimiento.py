@@ -62,7 +62,8 @@ def _tiene_decorador_fixture(node: ast.FunctionDef | ast.AsyncFunctionDef) -> bo
     """Devuelve True si el nodo tiene @pytest.fixture (con o sin argumentos)."""
     for dec in node.decorator_list:
         if isinstance(dec, ast.Attribute):
-            # @pytest.fixture o @pytest.fixture(autouse=True) → Attribute(value=Name('pytest'), attr='fixture')
+            # @pytest.fixture o @pytest.fixture(autouse=True)
+            # → Attribute(value=Name('pytest'), attr='fixture')
             if (
                 isinstance(dec.value, ast.Name)
                 and dec.value.id == "pytest"
