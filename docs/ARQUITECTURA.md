@@ -441,7 +441,10 @@ obligatorios, conjunto derivado por `dataclasses.fields`. La condición 5 deriva
 los módulos de guarda por **cierre de imports AST** (borrar cualquiera → rojo);
 `_condicion_sombra` rechaza `tests/**` que tapen un paquete (`tests/dm_agent.py`).
 addopts no permite `--co`/`--collect-only` (desactivan la ejecución) y exige
-`--strict-markers` y `filterwarnings=["error"]`. Límite H.3: la eliminación total
+`--strict-markers` y `filterwarnings=["error"]`. El valor de `testpaths` debe
+cubrir `tests` (no basta que la clave exista: reducirlo a un subdirectorio
+excluiría las guardas pytest-side). El suelo `n_comprobaciones ≥ 1` aplica a defs
+nuevas y registradas (incluso con base 0). Límite H.3: la eliminación total
 del verificador no es detectable sin CI.
 
 ## 12. Memoria y continuidad

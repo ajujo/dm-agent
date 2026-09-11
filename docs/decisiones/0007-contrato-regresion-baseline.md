@@ -184,7 +184,11 @@ dos no-conformidades **que la suite verde ocultaba** — exactamente el anti-pat
   (solo a `nuevo`): el bug de v3 que §6/§13 K11 decían corregir. Dos tests del
   propio R0-04 lo violaban con `sin_cambio` verde. Añadido el suelo a la rama
   registrada de `evaluar_diferencial` y `evaluar_miembros`, y arreglados los dos
-  tests.
+  tests. **Segunda vuelta**: el negro del suelo era decorativo para la rama nueva
+  (el único test usaba base=1→actual=0, que dispara por degradación antes que por
+  el suelo). Añadido `test_registrada_base_cero_actual_cero_suelo` (base=0,
+  actual=0) que sí refuta la rama: neutralizar el suelo en `evaluar_diferencial`
+  lo hace fallar.
 - **N1/N2 — auto-exención de config.** Las guardas de `addopts`/hooks vivían en
   pytest; un `--co` en addopts o un hook con filtro selectivo desactivaban la
   ejecución *de los propios tests que los comprueban*. Añadido
@@ -198,6 +202,23 @@ dos no-conformidades **que la suite verde ocultaba** — exactamente el anti-pat
 - **N5 — K15 blancos**: añadido un test contra el fichero real
   `test_auditoria_rutas_mutacion.py` (0 directivas contadas), además de las
   reproducciones sintéticas.
+- **H.10 — autoexención por `testpaths`** (segunda vuelta): el verificador solo
+  exigía que la clave `testpaths` existiera, no que su valor cubriera `tests`.
+  `testpaths = ["tests/unit"]` dejaba fuera todas las guardas pytest-side con el
+  verificador verde (misma clase que `--co`). `testpaths_reducido` lo cierra.
+- **Huecos fixture↔helper #3/#4** (segunda vuelta): la clausura de helpers no
+  sembraba desde fixtures (un helper llamado solo por una fixture era invisible)
+  y `descubrir_fixtures` no contaba llamadas a helper en la métrica de la fixture
+  (quitarle la llamada pasaba verde). Ambos cerrados; latentes hoy (0 fixtures del
+  árbol llaman a un helper) pero con negro propio en tmp.
+
+### Límite aceptado (doble diagnóstico, no falso verde)
+
+Al **borrar** una fixture del árbol, `evaluar_diferencial` (I-6) y
+`evaluar_miembros` (I-7) pueden marcarla `ausente` ambas, porque
+`_ids_miembros_no_test` se calcula sobre el árbol actual. No es un falso verde
+(disparan las dos); es redundancia de señal, no un hueco. Se prefiere redundancia
+a el riesgo de que una sola guarda la vea.
 
 ## Consecuencias
 
