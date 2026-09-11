@@ -14,6 +14,18 @@ import ast
 from pathlib import Path
 from typing import Any
 
+# Métricas ordinales de una def, en el orden canónico. Fuente única de verdad
+# (Data Clump): las mismas cinco claves viajan por descubrimiento, diferencial
+# (los compara) y registro (las exige por entrada). Anadir una metrica es editar
+# aqui y nada mas; los demas la derivan.
+METRICAS: tuple[str, ...] = (
+    "n_comprobaciones",
+    "n_aserciones",
+    "n_raises",
+    "n_llamadas_helper",
+    "n_parametros",
+)
+
 
 def iterar_funcs(
     raiz_tests: Path,
@@ -179,13 +191,14 @@ def contar_metricas(
 
     n_comprobaciones = n_aserciones + n_raises + n_raise_manual + n_llamadas_helper
 
-    return {
+    valores = {
         "n_aserciones": n_aserciones,
         "n_raises": n_raises,
         "n_llamadas_helper": n_llamadas_helper,
         "n_parametros": n_parametros,
         "n_comprobaciones": n_comprobaciones,
     }
+    return {k: valores[k] for k in METRICAS}
 
 
 def calcular_helpers(

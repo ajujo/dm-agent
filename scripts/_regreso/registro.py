@@ -17,15 +17,17 @@ import os
 from pathlib import Path
 from typing import Any
 
+from scripts._regreso.descubrimiento import METRICAS
+
 
 class LineaBaseIleal(Exception):
     """La línea base no parsea estrictamente, tiene ids duplicados o esquema inválido."""
 
 
-# Claves obligatorias en cada entrada de la línea base.
-_CLAVES_OBLIGATORIAS: frozenset[str] = frozenset(
-    {"id", "n_comprobaciones", "n_aserciones", "n_raises", "n_llamadas_helper", "n_parametros"}
-)
+# Claves obligatorias en cada entrada de la línea base: ``id`` + las métricas
+# canónicas, derivadas de la fuente única ``descubrimiento.METRICAS`` (Data
+# Clump: una sola definicion para las cinco metricas que recorren el contrato).
+_CLAVES_OBLIGATORIAS: frozenset[str] = frozenset({"id", *METRICAS})
 
 
 class Registro:

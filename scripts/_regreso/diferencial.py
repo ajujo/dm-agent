@@ -27,6 +27,7 @@ from typing import Any
 
 import scripts._regreso.descubrimiento as descubrimiento
 from scripts._regreso.descubrimiento import (
+    METRICAS,
     descubrir_fixtures,
     descubrir_helpers,
     descubrir_hooks,
@@ -39,16 +40,9 @@ VERDE = frozenset({"nuevo", "sin_cambio", "cambiado_no_debil"})
 # Estados rojos: el contrato se ha roto.
 ROJO = frozenset({"debilitado", "ausente", "retirada_reintroducida", "linea_base_ausente"})
 
-# Métricas ordinales comparables (una baja cualquiera ⇒ debilitado).
-_METRICAS: tuple[str, ...] = (
-    "n_comprobaciones",
-    "n_aserciones",
-    "n_raises",
-    "n_llamadas_helper",
-    "n_parametros",
-)
 
-
+# Las métricas ordinales comparables (una baja cualquiera ⇒ debilitado) se
+# derivan de la fuente única ``descubrimiento.METRICAS`` (import directo arriba).
 class ContratoRoto(Exception):
     """El contrato de regresión se ha roto: hay al menos un estado rojo."""
 
@@ -176,7 +170,7 @@ def evaluar_diferencial(raiz: Path) -> list[ResultadoDiferencial]:
             base = base_por_id[tid]
             actual = metricas_arbol[tid]
             motivos: list[str] = []
-            for m in _METRICAS:
+            for m in METRICAS:
                 if int(base[m]) > int(actual[m]):
                     motivos.append(f"{m} bajó de {base[m]} a {actual[m]}")
             if _hay_asercion_trivial_en(nodos[tid]):
@@ -288,7 +282,7 @@ def evaluar_miembros(raiz: Path) -> list[ResultadoDiferencial]:
         ruta_rel = Path(mid.split("::")[0])
         actual = descubrimiento.contar_metricas(nodos[mid], helper_keys, ruta_rel)
         motivos: list[str] = []
-        for m in _METRICAS:
+        for m in METRICAS:
             if int(base[m]) > int(actual[m]):
                 motivos.append(f"{m} bajó de {base[m]} a {actual[m]}")
         if _hay_asercion_trivial_en(nodos[mid]):
