@@ -21,6 +21,10 @@ CLAVES_PERMITIDAS: frozenset[str] = frozenset(
 )
 
 # Whitelist por token para addopts. -v es legal; --deselect, -m, -k, etc. no.
+# Se excluyen deliberadamente los tokens que DESHABILITAN la ejecución: una sola
+# línea `addopts = "... --collect-only"` haría que pytest coleccionara sin ejecutar
+# ningún test y saliera con rc=0, desactivando todo el contrato con un diff de una
+# línea. `-q`/`-v`/`-x`/`--tb*` no suprimen ejecución y sí son legales.
 TOKENS_ADDOPTS: frozenset[str] = frozenset(
     {
         "-ra",
@@ -31,10 +35,32 @@ TOKENS_ADDOPTS: frozenset[str] = frozenset(
         "--tb=long",
         "--tb=line",
         "-q",
+    }
+)
+
+# Tokens que NUNCA deben aparecer en addopts (anulan la ejecución de tests).
+# Son además ilegales por no estar en la whitelist; se listan explícitos para que
+# el negro de la guarda los nombre y para documentar el motivo de la exclusión.
+TOKENS_ADDOPTS_PROHIBIDOS: frozenset[str] = frozenset(
+    {
         "--co",
         "--collect-only",
     }
 )
+
+# Tokens que deben PERMANECER en addopts: perderlos es reducción (I-4), no solo
+# un cambio neutro. `--strict-markers` es el paraguas contra marcadores no
+# declarados; quitarlo abriría la puerta a `@pytest.mark.<nada>` silencioso.
+TOKENS_ADDOPTS_OBLIGATORIOS: frozenset[str] = frozenset(
+    {
+        "--strict-markers",
+    }
+)
+
+# Valor obligatorio de filterwarnings: el ini debe conservar "error" (convertir
+# warnings en fallos). `filterwarnings = ["ignore"]` sería una reducción que el
+# I-4 enumera como roja aunque la clave siga presente.
+FILTERWARNINGS_OBLIGATORIO: frozenset[str] = frozenset({"error"})
 
 # Inventario de hooks permitidos en conftest.py. Hoy: vacío.
 # Cualquier hook nuevo es rojo (I-4).
@@ -72,11 +98,12 @@ NOQA_ZONA_B: tuple[tuple[str, str], ...] = (
     ("scripts/actualizar_linea_base.py", "E402"),
     ("scripts/actualizar_linea_base.py", "E402"),
     ("scripts/retirar_prueba.py", "E402"),
-    # Wave C: el verificador no-pytest (espejo de check_perfil.py) trae cinco
-    # imports tras su sys.path.insert, cada uno con su propia E402.
-    # Wave D: el import de evaluar_miembros se añade al bloque multi-línea
-    # existente de diferencial (una directiva E402 en la línea de cierre),
-    # y el import de auditar_supresion añade una sexta E402 (I-3).
+    # Wave C: el verificador no-pytest (espejo de check_perfil.py) trae imports
+    # tras su sys.path.insert, cada uno con su propia E402.
+    # Wave E: se cablean las condiciones de silencio (noqa) y sombra, anadiendo
+    # imports al bloque (config pasa a bloque multilínea con E402 en la apertura y
+    # se anade el import de zona_a_vacia/zona_b_justificada): seis E402 en total.
+    ("scripts/check_linea_base.py", "E402"),
     ("scripts/check_linea_base.py", "E402"),
     ("scripts/check_linea_base.py", "E402"),
     ("scripts/check_linea_base.py", "E402"),

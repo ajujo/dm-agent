@@ -18,6 +18,8 @@ from __future__ import annotations
 import textwrap
 from pathlib import Path
 
+import pytest
+
 
 def _raiz_proyecto() -> Path:
     return Path(__file__).resolve().parent.parent
@@ -161,6 +163,27 @@ class TestFamiliaLlamadas:
         )
         oc = auditar_supresion(raiz)
         assert any(o.familia == "llamada" and o.forma == "pytest.importorskip" for o in oc), oc
+
+    @pytest.mark.parametrize("forma", ["exit", "abort", "xfail"])
+    def test_negro_pytest_abortir(self, tmp_path: Path, forma: str) -> None:
+        """``pytest.exit``/``abort``/``xfail`` abortan o marcan sin tocar ficheros."""
+        from scripts._regreso.supresion import auditar_supresion
+
+        raiz = _escribir_raiz(
+            tmp_path,
+            {
+                "test_a.py": f"""
+                import pytest
+
+                def test_uno():
+                    if False:
+                        pytest.{forma}("no aqui")
+                    assert True
+            """,
+            },
+        )
+        oc = auditar_supresion(raiz)
+        assert any(o.familia == "llamada" and o.forma == f"pytest.{forma}" for o in oc), oc
 
     def test_blanco_pytest_fail_es_comprobacion(self, tmp_path: Path) -> None:
         """pytest.fail dentro de un try/except que lo espera es una comprobación."""

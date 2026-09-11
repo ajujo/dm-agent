@@ -24,8 +24,10 @@ from pathlib import Path
 from scripts._regreso.config import (
     CLAVES_PERMITIDAS,
     CONFIG_RIVAL_PYTEST,
+    FILTERWARNINGS_OBLIGATORIO,
     HOOKS_PERMITIDOS,
     TOKENS_ADDOPTS,
+    TOKENS_ADDOPTS_OBLIGATORIOS,
 )
 
 
@@ -62,10 +64,44 @@ def clave_permitida_ausente(raiz: Path, obligatorias: frozenset[str]) -> list[st
 
 
 def tokens_addopts_ilegales(raiz: Path) -> list[str]:
-    """Tokens de ``addopts`` fuera de la whitelist (rojo). Whitelist, no blacklist."""
+    """Tokens de ``addopts`` fuera de la whitelist (rojo). Whitelist, no blacklist.
+
+    Incluye los tokens ``TOKENS_ADDOPTS_PROHIBIDOS`` (``--co``/``--collect-only``):
+    ya no están en la whitelist, así que caen aquí por la rama de whitelist; se
+    nombran aparte solo para el mensaje.
+    """
     ini = _ini_options(raiz / "pyproject.toml")
     addopts = ini.get("addopts", "") or ""
-    return [t for t in addopts.split() if t not in TOKENS_ADDOPTS]
+    ilegales = [t for t in addopts.split() if t not in TOKENS_ADDOPTS]
+    return ilegales
+
+
+def tokens_addopts_obligatorios_ausentes(raiz: Path) -> list[str]:
+    """Tokens obligatorios que han **desaparecido** de ``addopts`` (rojo, I-4).
+
+    Quitar ``--strict-markers`` es una reducción aunque el resto siga legal: deja
+    sin paraguas a los marcadores no declarados. Se comprueba contra la tabla
+    ``TOKENS_ADDOPTS_OBLIGATORIOS``, no contra una lista del test.
+    """
+    ini = _ini_options(raiz / "pyproject.toml")
+    tokens = set((ini.get("addopts", "") or "").split())
+    return sorted(TOKENS_ADDOPTS_OBLIGATORIOS - tokens)
+
+
+def filterwarnings_reducido(raiz: Path) -> list[str]:
+    """``filterwarnings`` que ha perdido el valor ``error`` (rojo, I-4 / §14.3).
+
+    La clave puede seguir presente y aun así estar reducida: ``["ignore"]`` o
+    ``[]`` silencian warnings que antes fallaban. Se exige que el conjunto de
+    valores conserve ``FILTERWARNINGS_OBLIGATORIO``.
+    """
+    ini = _ini_options(raiz / "pyproject.toml")
+    valor = ini.get("filterwarnings", []) or []
+    if isinstance(valor, str):
+        valor = [valor]
+    presentes = {str(v).strip() for v in valor}
+    faltan = FILTERWARNINGS_OBLIGATORIO - presentes
+    return sorted(f"filterwarnings pierde {f!r}" for f in faltan)
 
 
 def config_rival_presente(raiz: Path) -> list[str]:
@@ -121,6 +157,8 @@ def violaciones(raiz: Path, obligatorias: frozenset[str]) -> dict[str, list[str]
         "clave_nueva": clave_nueva(raiz),
         "clave_ausente": clave_permitida_ausente(raiz, obligatorias),
         "addopts_ilegal": tokens_addopts_ilegales(raiz),
+        "addopts_obligatorio_ausente": tokens_addopts_obligatorios_ausentes(raiz),
+        "filterwarnings_reducido": filterwarnings_reducido(raiz),
         "config_rival": config_rival_presente(raiz),
         "hooks_no_permisibles": hooks_no_permisibles(raiz),
         "ignorados_ruff_tests": ignorados_ruff_tests(raiz),

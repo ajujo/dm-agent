@@ -34,6 +34,7 @@ R0-02) ni la eliminación total del propio verificador (H.3).
 from __future__ import annotations
 
 import argparse
+import ast
 import sys
 from pathlib import Path
 
@@ -42,13 +43,18 @@ _RAIZ = Path(__file__).resolve().parent.parent
 if str(_RAIZ) not in sys.path:
     sys.path.insert(0, str(_RAIZ))
 
-from scripts._regreso.config import TARGET_VERIFICADOR  # noqa: E402
+from scripts._regreso.config import (  # noqa: E402
+    MODULOS_PROHIBIDOS_EN_TESTS,
+    NOQA_ZONA_B,
+    TARGET_VERIFICADOR,
+)
 from scripts._regreso.diferencial import (  # noqa: E402
     ContratoRoto,
     evaluar_diferencial,
     evaluar_miembros,
 )
 from scripts._regreso.makefile import leer_dependencias  # noqa: E402
+from scripts._regreso.noqa import directiva_justificada, zona_a_vacia  # noqa: E402
 from scripts._regreso.registro import LineaBaseIleal, Registro  # noqa: E402
 from scripts._regreso.supresion import auditar_supresion  # noqa: E402
 
@@ -108,30 +114,95 @@ def _condicion_4(raiz: Path) -> list[str]:
     return mensajes
 
 
+_PAQUETE_GUARDA = "scripts._regreso"
+
+
+def _importa_modulos_guarda(arbol: ast.AST) -> set[str]:
+    """Nombres de módulo de ``scripts._regreso.X`` importados por un AST.
+
+    Reconoce ambas formas: ``from scripts._regreso.X import ..`` / ``import
+    scripts._regreso.X`` y ``from scripts._regreso import X``.
+    """
+    nombres: set[str] = set()
+    for nodo in ast.walk(arbol):
+        if isinstance(nodo, ast.ImportFrom):
+            mod = nodo.module or ""
+            if mod == _PAQUETE_GUARDA:
+                nombres.update(a.name for a in nodo.names)
+            elif mod.startswith(_PAQUETE_GUARDA + "."):
+                nombres.add(mod.split(".", 2)[2].split(".")[0])
+        elif isinstance(nodo, ast.Import):
+            for a in nodo.names:
+                if a.name.startswith(_PAQUETE_GUARDA + "."):
+                    nombres.add(a.name.split(".", 2)[2].split(".")[0])
+    return nombres
+
+
+def _cierre_imports_guarda(raiz: Path) -> set[str]:
+    """Cierre transitivo de módulos de guarda alcanzables por import por AST.
+
+    Raíces: este verificador + los entrypoints + los tests de contrato. Se sigue
+    el cierre transitivo (un módulo de guarda que importa a otro arrastra al
+    segundo). Sin lista de nombres.
+    """
+    seeds: list[Path] = [Path(__file__)]
+    for nombre in ("actualizar_linea_base.py", "retirar_prueba.py"):
+        seeds.append(raiz / "scripts" / nombre)
+    # Raíces de test: cualquier test del árbol que importe scripts._regreso.
+    # Derivado (no por nombre): el fichero que sostiene una guarda entra en el
+    # cierre pase como se llame, sin enumerar patrones de nombre concretos.
+    for candidato in sorted((raiz / "tests").rglob("*.py")):
+        seeds.append(candidato)
+
+    dir_guardas = raiz / "scripts" / "_regreso"
+    alcanzados: set[str] = set()
+    pendientes: list[Path] = [p for p in seeds if p.is_file()]
+    vistos: set[Path] = set()
+
+    while pendientes:
+        p = pendientes.pop()
+        rp = p.resolve()
+        if rp in vistos:
+            continue
+        vistos.add(rp)
+        try:
+            arbol = ast.parse(p.read_text(encoding="utf-8"))
+        except (OSError, SyntaxError):
+            continue
+        for nombre in _importa_modulos_guarda(arbol):
+            if nombre in alcanzados:
+                continue
+            alcanzados.add(nombre)
+            sub = dir_guardas / f"{nombre}.py"
+            if sub.is_file():
+                pendientes.append(sub)
+    return alcanzados
+
+
 def _condicion_5(raiz: Path) -> list[str]:
     """Condición 5: ausente alguno de los ficheros de guarda.
 
-    El universo se DERIVA, no se enumera (lección R0-03):
-    - módulos de guarda = ``scripts/_regreso/*.py`` glob; el contrato exige que
-      el paquete exista, no esté vacío y contenga ``__init__.py``. Si falta un
-      módulo concreto, el import en la parte superior de este script ya ha
-      fallado (rojo estructural antes de llegar aquí); lo que se verifica es la
-      integridad del conjunto derivado.
-    - entrypoints críticos = ``scripts/check_linea_base.py`` + los demás
-      scripts R0-04 derivados por el patrón ``*_linea_base.py`` / ``retirar_prueba.py``.
-    - tests de contrato = ``tests/test_regresion_*.py`` + este test, por glob.
+    El universo de módulos se DERIVA por cierre de imports por AST (lección
+    R0-03), NO por glob ni por los que este script recuerda importar: se recorre
+    ``scripts._regreso.X`` desde las raíces (verificador + entrypoints + tests de
+    contrato) y se exige que exista cada ``scripts/_regreso/X.py``. Borrar un
+    módulo alcanzable solo por pytest (p. ej. ``noqa.py``) pone esta condición
+    roja bajo el gate aislado, no solo cuando ``pytest`` reintenta importarlo.
+
+    Además: el paquete existe y tiene ``__init__.py``; entrypoints presentes;
+    existe al menos un test de contrato (glob).
     """
     errores: list[str] = []
 
     dir_guardas = raiz / "scripts" / "_regreso"
     if not dir_guardas.is_dir():
         errores.append("cond5: falta el paquete de guarda scripts/_regreso/")
-    else:
-        modulos = sorted(dir_guardas.glob("*.py"))
-        if not modulos:
-            errores.append("cond5: scripts/_regreso/ está vacío")
-        elif not (dir_guardas / "__init__.py").exists():
-            errores.append("cond5: scripts/_regreso/__init__.py ausente")
+    elif not (dir_guardas / "__init__.py").exists():
+        errores.append("cond5: scripts/_regreso/__init__.py ausente")
+
+    for nombre in sorted(_cierre_imports_guarda(raiz)):
+        if not (dir_guardas / f"{nombre}.py").is_file():
+            errores.append(f"cond5: falta módulo de guarda scripts/_regreso/{nombre}.py")
 
     for nombre in ("check_linea_base.py", "actualizar_linea_base.py", "retirar_prueba.py"):
         if not (raiz / "scripts" / nombre).is_file():
@@ -167,11 +238,92 @@ def _condicion_i3(raiz: Path) -> list[str]:
     ]
 
 
+def _directivas_zona_a(raiz: Path) -> list[str]:
+    """Rutas con directiva # noqa que caen en Zona A (para el mensaje de error)."""
+    from scripts._regreso.noqa import _es_zona_a, extraer_directivas
+
+    return [d.ruta_rel for d in extraer_directivas(raiz) if _es_zona_a(d.ruta_rel)]
+
+
+def _condicion_silencio(raiz: Path) -> list[str]:
+    """I-2 / §8: el código del contrato no puede silenciarse (Zona A/B real).
+
+    Ambas partes corren contra el ÁRBOL REAL que se le pase (no contra una copia
+    que excluya tests/ y scripts/_regreso/, que sería decorativa):
+
+    - **Zona A** (``tests/**``, ``scripts/_regreso/**``) sin ninguna directiva
+      ``# noqa``: una directiva nueva en cualquier sitio de la Zona A es rojo (§8).
+    - **Zona B** (resto): cada directiva presente debe (a) estar en el inventario
+      congelado ``NOQA_ZONA_B`` y (b) estar re-diagnosticada por Ruff en su línea
+      (DEF-1). Una directiva **nueva** de Zona B (fuera del inventario) o una cuya
+      causa desapareció (Ruff ya no la diagnostica) es rojo.
+
+    La comprobación *inversa* (inventario congelado sin entradas sobrantes,
+    anti-ampliación por igualdad de multiconjuntos) vive en el pytest sobre el
+    árbol real, donde la Zona B está completa; exigir las 14 entradas en una raíz
+    sintética parcial no tendría sentido.
+
+    Ejecuta el único subprocess del verificador (``noqa._ejecutar_ruff``), una vez
+    por directiva de Zona B presente.
+    """
+    errores: list[str] = []
+    if not zona_a_vacia(raiz):
+        malas = sorted(set(_directivas_zona_a(raiz)))
+        errores.append(
+            "Zona A no puede contener # noqa (tests/**, scripts/_regreso/**): " + ", ".join(malas)
+        )
+    for d in _directivas_zona_b_presentes(raiz):
+        justificado: dict[str, bool] | None = None
+        for codigo in sorted(d.codigos):
+            if (d.ruta_rel, codigo) not in _INVENTARIO_NOQA_B:
+                errores.append(
+                    f"Zona B: directiva # noqa {codigo} en {d.ruta_rel} no está en "
+                    "el inventario congelado (§8 anti-ampliación)"
+                )
+                continue
+            if justificado is None:
+                justificado = directiva_justificada(raiz, d)
+            if not justificado:
+                errores.append(
+                    f"Zona B: directiva # noqa {codigo} en {d.ruta_rel}:{d.linea} ya "
+                    "no está justificada por Ruff en su línea (DEF-1)"
+                )
+    return errores
+
+
+def _directivas_zona_b_presentes(raiz: Path):
+    """Directivas # noqa del árbol que caen fuera de Zona A."""
+    from scripts._regreso.noqa import _es_zona_a, extraer_directivas
+
+    return [d for d in extraer_directivas(raiz) if not _es_zona_a(d.ruta_rel)]
+
+
+# Pares (ruta, código) del inventario congelado, para pertenencia.
+_INVENTARIO_NOQA_B = set(NOQA_ZONA_B)
+
+
+def _condicion_sombra(raiz: Path) -> list[str]:
+    """I-4 / §7: ningún ``tests/**/*.py`` puede tapar un paquete real.
+
+    Deriva los stems de los ficheros bajo tests/ y los compara contra
+    ``MODULOS_PROHIBIDOS_EN_TESTS`` (tabla). ``tests/dm_agent.py`` taparía el
+    paquete importado. Fuente de verdad: la tabla, no una lista en el test.
+    """
+    errores: list[str] = []
+    for f in sorted((raiz / "tests").rglob("*.py")):
+        if f.stem in MODULOS_PROHIBIDOS_EN_TESTS:
+            errores.append(
+                f"sombra: {f.relative_to(raiz)} tapa el módulo prohibido {f.stem!r} (§7)"
+            )
+    return errores
+
+
 def validar_linea_base(raiz: Path) -> list[str]:
     """Valida el contrato de regresión completo. Devuelve lista de errores ([] = ok).
 
-    Sin subprocess en la lógica de validación (el único subprocess del módulo
-    vive en ``noqa._ejecutar_ruff`` y no se invoca desde aquí).
+    La lógica es in-process salvo el re-diagnóstico de ``# noqa`` (I-2 / DEF-1),
+    que necesita invocar Ruff: el único subprocess vive en ``noqa._ejecutar_ruff``
+    y se llama una vez por directiva de Zona B.
     """
     errores: list[str] = []
     errores += _condicion_1_y_2(raiz)
@@ -181,6 +333,8 @@ def validar_linea_base(raiz: Path) -> list[str]:
     errores += _condicion_5(raiz)
     errores += _cableado_makefile(raiz)
     errores += _condicion_i3(raiz)
+    errores += _condicion_silencio(raiz)
+    errores += _condicion_sombra(raiz)
     return errores
 
 

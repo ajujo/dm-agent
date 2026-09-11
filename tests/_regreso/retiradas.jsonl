@@ -1,0 +1,1 @@
+{"id": "test_regresion_config.py::TestAntiAmpliacion::test_total_entradas", "ref": "R0-04 M3: asercion vacua 'assert total > 0' (siempre cierta; anadir entradas la mantenia cierta). Sustituida por igualdades '==' por tabla en TestAntiAmpliacion."}

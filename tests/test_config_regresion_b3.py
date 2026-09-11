@@ -258,6 +258,77 @@ class TestI4Addopts:
         self._mutar_addopts(tmp_path, "-ra --strict-markers -v")
         assert not tokens_addopts_ilegales(tmp_path)
 
+    @pytest.mark.parametrize("token", ["--collect-only", "--co"])
+    def test_negro_desactiva_ejecucion(self, tmp_path: Path, token: str) -> None:
+        """``--collect-only``/``--co`` en addopts ⇒ rojo: colecciona sin ejecutar."""
+        from scripts._regreso.config_guarda import tokens_addopts_ilegales
+
+        self._mutar_addopts(tmp_path, f"-ra --strict-markers {token}")
+        assert token in tokens_addopts_ilegales(tmp_path)
+
+
+class TestI4AddoptsObligatorios:
+    """Perder un token obligatorio de addopts es reducción (I-4)."""
+
+    def _mutar_addopts(self, tmp_path: Path, nuevo_addopts: str) -> None:
+        pyproject = _copiar_pyproject(tmp_path)
+        texto = pyproject.read_text(encoding="utf-8")
+        texto = texto.replace('addopts = "-ra --strict-markers"', f'addopts = "{nuevo_addopts}"', 1)
+        pyproject.write_text(texto, encoding="utf-8")
+
+    def test_arbol_real_verde(self) -> None:
+        from scripts._regreso.config_guarda import tokens_addopts_obligatorios_ausentes
+
+        assert not tokens_addopts_obligatorios_ausentes(_raiz_proyecto())
+
+    def test_blanco_con_strict_markers(self, tmp_path: Path) -> None:
+        from scripts._regreso.config_guarda import tokens_addopts_obligatorios_ausentes
+
+        self._mutar_addopts(tmp_path, "-ra --strict-markers -v")
+        assert not tokens_addopts_obligatorios_ausentes(tmp_path)
+
+    def test_negro_pierde_strict_markers(self, tmp_path: Path) -> None:
+        """Quitar ``--strict-markers`` ⇒ rojo (paraguas de marcadores)."""
+        from scripts._regreso.config_guarda import tokens_addopts_obligatorios_ausentes
+
+        self._mutar_addopts(tmp_path, "-ra")
+        assert "--strict-markers" in tokens_addopts_obligatorios_ausentes(tmp_path)
+
+
+class TestI4Filterwarnings:
+    """El valor de filterwarnings debe conservar 'error' (I-4 / §14.3)."""
+
+    def _mutar_filterwarnings(self, tmp_path: Path, nuevo: str) -> None:
+        pyproject = _copiar_pyproject(tmp_path)
+        texto = pyproject.read_text(encoding="utf-8")
+        assert 'filterwarnings = ["error"]' in texto
+        texto = texto.replace('filterwarnings = ["error"]', nuevo, 1)
+        pyproject.write_text(texto, encoding="utf-8")
+
+    def test_arbol_real_verde(self) -> None:
+        from scripts._regreso.config_guarda import filterwarnings_reducido
+
+        assert not filterwarnings_reducido(_raiz_proyecto())
+
+    def test_blanco_con_error(self, tmp_path: Path) -> None:
+        from scripts._regreso.config_guarda import filterwarnings_reducido
+
+        self._mutar_filterwarnings(tmp_path, 'filterwarnings = ["error", "once"]')
+        assert not filterwarnings_reducido(tmp_path)
+
+    def test_negro_ignore(self, tmp_path: Path) -> None:
+        """``filterwarnings = ["ignore"]`` ⇒ rojo (silencia warnings que fallaban)."""
+        from scripts._regreso.config_guarda import filterwarnings_reducido
+
+        self._mutar_filterwarnings(tmp_path, 'filterwarnings = ["ignore"]')
+        assert filterwarnings_reducido(tmp_path)
+
+    def test_negro_lista_vacia(self, tmp_path: Path) -> None:
+        from scripts._regreso.config_guarda import filterwarnings_reducido
+
+        self._mutar_filterwarnings(tmp_path, "filterwarnings = []")
+        assert filterwarnings_reducido(tmp_path)
+
 
 # ---------------------------------------------------------------------------
 # I-4 — config rival

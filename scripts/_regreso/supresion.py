@@ -52,6 +52,13 @@ _LLAMADAS_SUPRESION = frozenset(
     {
         ("pytest", "skip"),
         ("pytest", "importorskip"),
+        # pytest.abort() es el nombre moderno de pytest.exit(); ambos abortan la
+        # sesión entera (rc puede ser 0) sin tocar ficheros: vía directa a un
+        # falso verde. pytest.xfail() es la forma-llamada de xfail (marca el test
+        # como esperado-fallar en runtime).
+        ("pytest", "exit"),
+        ("pytest", "abort"),
+        ("pytest", "xfail"),
     }
 )
 

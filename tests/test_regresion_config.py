@@ -139,6 +139,10 @@ class TestNoqaZonaB:
             # multi-línea existente de diferencial (una sola directiva E402 en la
             # línea de cierre del paréntesis), y el import de auditar_supresion
             # añade una sexta E402 a check_linea_base.py (I-3).
+            # Wave E: config pasa a bloque multilínea con E402 en la apertura y se
+            # añade el import de directiva_justificada/zona_a_vacia (silencio): total
+            # seis directivas E402 en check_linea_base.py.
+            ("scripts/check_linea_base.py", "E402"),
             ("scripts/check_linea_base.py", "E402"),
         )
         assert sorted(esperado) == sorted(NOQA_ZONA_B)
@@ -173,27 +177,59 @@ class TestIgnoradosRuff:
 
 
 class TestAntiAmpliacion:
-    """Ninguna entrada nueva de R0-04 en ninguna tabla."""
+    """Anti-ampliación real: cada tabla iguala a su inventario exacto.
 
-    def test_total_entradas(self) -> None:
+    Se sustituye el antiguo ``assert total > 0`` (siempre cierto: anadir entradas
+    lo mantenía cierto) por igualdades por tabla. El anti-patrón ``≥`` es justo el
+    que I-8 documenta; aquí se mata con ``==``.
+    """
+
+    def test_claves_exactas(self) -> None:
+        from scripts._regreso.config import CLAVES_PERMITIDAS
+
+        assert frozenset(CLAVES_PERMITIDAS) == {
+            "addopts",
+            "filterwarnings",
+            "testpaths",
+        }
+
+    def test_tokens_addopts_exactos(self) -> None:
+        from scripts._regreso.config import TOKENS_ADDOPTS
+
+        assert frozenset(TOKENS_ADDOPTS) == {
+            "-ra",
+            "--strict-markers",
+            "-v",
+            "-x",
+            "--tb=short",
+            "--tb=long",
+            "--tb=line",
+            "-q",
+        }
+
+    def test_hooks_exactos(self) -> None:
+        from scripts._regreso.config import HOOKS_PERMITIDOS
+
+        assert frozenset(HOOKS_PERMITIDOS) == frozenset()
+
+    def test_modulos_prohibidos_exactos(self) -> None:
+        from scripts._regreso.config import MODULOS_PROHIBIDOS_EN_TESTS
+
+        assert frozenset(MODULOS_PROHIBIDOS_EN_TESTS) == frozenset({"dm_agent"})
+
+    def test_ignorados_ruff_exactos(self) -> None:
+        from scripts._regreso.config import IGNORADOS_RUFF
+
+        assert frozenset(IGNORADOS_RUFF) == frozenset()
+
+    def test_tablas_nuevas_wave_e_exactas(self) -> None:
+        """Las tablas anadidas en la ola E tambien quedan congeladas."""
         from scripts._regreso.config import (
-            CLAVES_PERMITIDAS,
-            HOOKS_PERMITIDOS,
-            IGNORADOS_RUFF,
-            MODULOS_PROHIBIDOS_EN_TESTS,
-            NOQA_ZONA_B,
-            TOKENS_ADDOPTS,
+            FILTERWARNINGS_OBLIGATORIO,
+            TOKENS_ADDOPTS_OBLIGATORIOS,
+            TOKENS_ADDOPTS_PROHIBIDOS,
         )
 
-        # Recuento total de entradas en todas las tablas.
-        total = (
-            len(CLAVES_PERMITIDAS)
-            + len(TOKENS_ADDOPTS)
-            + len(HOOKS_PERMITIDOS)
-            + len(NOQA_ZONA_B)
-            + len(MODULOS_PROHIBIDOS_EN_TESTS)
-            + len(IGNORADOS_RUFF)
-        )
-        # 3 + N_tokens + 0 + 5 + 1 + N_ignorados
-        # El exacto depende del contenido, pero no debe crecer.
-        assert total > 0
+        assert frozenset(TOKENS_ADDOPTS_PROHIBIDOS) == frozenset({"--co", "--collect-only"})
+        assert frozenset(TOKENS_ADDOPTS_OBLIGATORIOS) == frozenset({"--strict-markers"})
+        assert frozenset(FILTERWARNINGS_OBLIGATORIO) == frozenset({"error"})

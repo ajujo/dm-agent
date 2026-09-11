@@ -1,12 +1,15 @@
 """Tests in-process del verificador no-pytest (R0-04, K5).
 
-Qué protege: las cinco condiciones de ``validar_linea_base`` + el cableado del
-verificador en ``check:`` del Makefile. Se prueba **in-process** importando la
-función (patrón ``tests/test_check_perfil.py``): 0 subprocess en estos tests.
+Qué protege: las condiciones de ``validar_linea_base`` (base íntegra, diferencial,
+ficheros de guarda por cierre de imports, supresión I-3, silencio de # noqa en
+Zona A/B, sombra de módulos, cableado del Makefile). Se prueba **in-process**
+importando la función (patrón ``tests/test_check_perfil.py``). Salvo el
+re-diagnóstico de # noqa (DEF-1), que invoca Ruff, no hay subprocess.
 
 Derivación (lección R0-03): la condición 5 deriva el universo de ficheros de
-guarda por glob, no por lista hardcodeada. Se demuestra que crecer el conjunto
-(añadir un módulo de guarda de relleno) NO rompe, y que borrar uno SÍ lo hace.
+guarda por cierre de imports por AST, no por glob ni lista hardcodeada. Se
+demuestra que crecer el conjunto (añadir un módulo de guarda de relleno) NO
+rompe, y que borrar uno SÍ lo hace.
 
 Qué NO protege: la eliminación total del propio verificador (límite H.3/R-7).
 """
@@ -335,6 +338,94 @@ class TestCondicionI3:
         )
         errores = validar_linea_base(raiz)
         assert any(e.startswith("I-3") and "simplefilter" in e for e in errores), errores
+
+
+# ---------------------------------------------------------------------------
+# Silencio — el código del contrato no puede silenciarse (§8 / I-2)
+# ---------------------------------------------------------------------------
+
+
+class TestCondicionSilencio:
+    """Zona A sin # noqa; Zona B dentro del inventario y justificada."""
+
+    def test_arbol_real_sin_zona_a(self) -> None:
+        """El árbol real no tiene # noqa en tests/** ni scripts/_regreso/**."""
+        from scripts.check_linea_base import validar_linea_base
+
+        errores = validar_linea_base(_raiz_proyecto())
+        assert not any("Zona A" in e for e in errores), errores
+
+    def test_blanco_sintetico_sano(self, tmp_path: Path) -> None:
+        """Una raíz sin # noqa no dispara la condición (no es siempre-roja)."""
+        from scripts.check_linea_base import _condicion_silencio
+
+        assert _condicion_silencio(_raiz_sana(tmp_path)) == []
+
+    def test_negro_zona_a_tests(self, tmp_path: Path) -> None:
+        """Un # noqa en tests/** (Zona A) pone rojo el verificador."""
+        from scripts.check_linea_base import validar_linea_base
+
+        raiz = _raiz_sana(tmp_path)
+        (raiz / "tests" / "test_b.py").write_text(
+            "import os  # noqa: F401\n\n\ndef test_dos():\n    assert True\n", encoding="utf-8"
+        )
+        errores = validar_linea_base(raiz)
+        assert any("Zona A" in e and "test_b.py" in e for e in errores), errores
+
+    def test_negro_zona_a_regreso(self, tmp_path: Path) -> None:
+        """Un # noqa en scripts/_regreso/** (Zona A) también es rojo."""
+        from scripts.check_linea_base import validar_linea_base
+
+        raiz = _raiz_sana(tmp_path)
+        f = raiz / "scripts" / "_regreso" / "noqa.py"
+        f.write_text(f.read_text(encoding="utf-8") + "\nimport sys  # noqa: F401\n", "utf-8")
+        errores = validar_linea_base(raiz)
+        assert any("Zona A" in e and "scripts/_regreso/noqa.py" in e for e in errores), errores
+
+    def test_negro_zona_b_fuera_inventario(self, tmp_path: Path) -> None:
+        """Una directiva nueva en Zona B fuera del inventario es rojo (§8)."""
+        from scripts.check_linea_base import _condicion_silencio
+
+        raiz = _raiz_sana(tmp_path)
+        scripts = raiz / "scripts"
+        # Nuevo fichero en scripts/ (Zona B) con un # noqa que nadie congeló.
+        (scripts / "nuevo_script.py").write_text(
+            "import os  # noqa: F401\n\nX = 1\n", encoding="utf-8"
+        )
+        errores = _condicion_silencio(raiz)
+        assert any("nuevo_script.py" in e and "inventario" in e for e in errores), errores
+
+
+# ---------------------------------------------------------------------------
+# Sombra — ningún tests/**/*.py tapa un paquete real (§7 / I-4)
+# ---------------------------------------------------------------------------
+
+
+class TestCondicionSombra:
+    def test_blanco_sintetico(self, tmp_path: Path) -> None:
+        from scripts.check_linea_base import _condicion_sombra
+
+        assert _condicion_sombra(_raiz_sana(tmp_path)) == []
+
+    def test_negro_shadow_dm_agent(self, tmp_path: Path) -> None:
+        """tests/dm_agent.py taparía el paquete: rojo."""
+        from scripts.check_linea_base import validar_linea_base
+
+        raiz = _raiz_sana(tmp_path)
+        (raiz / "tests" / "dm_agent.py").write_text(
+            "def test_shadow():\n    assert True\n", encoding="utf-8"
+        )
+        errores = validar_linea_base(raiz)
+        assert any("sombra" in e and "dm_agent" in e for e in errores), errores
+
+    def test_negro_aun_con_test_registrado(self, tmp_path: Path) -> None:
+        """El shadow se detecta por tabla, no solo si además hay base inconsistente."""
+        from scripts.check_linea_base import _condicion_sombra
+
+        raiz = _raiz_sana(tmp_path)
+        (raiz / "tests" / "sub" / "dm_agent.py").parent.mkdir(parents=True, exist_ok=True)
+        (raiz / "tests" / "sub" / "dm_agent.py").write_text("VALUE = 1\n", encoding="utf-8")
+        assert any("dm_agent" in e for e in _condicion_sombra(raiz))
 
 
 # ---------------------------------------------------------------------------
