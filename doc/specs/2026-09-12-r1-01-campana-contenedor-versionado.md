@@ -38,8 +38,6 @@ no queden homónimos (`ESCRITORES_ESTADO_DE_CAMPAÑA`, `_mutaciones_de_gestor_es
 `_escritores_crudos_de_gestor_estado`) y cada guarda se enuncia como una **fórmula con el
 operador escrito** (`-`, `==`, `∅`) y con la **raíz** por la que se resuelve.
 
----
-
 ## 0. Alcance canónico demostrado
 
 Fuente: `docs/BACKLOG.md:159-171`, `docs/PLAN_FASES.md:148-170`. R1 = **"Campaña,
@@ -1043,3 +1041,301 @@ que ningún código lee); regenerar la línea base; cambiar `ESCRITORES_ESTADO`,
 `ESCRITORES_GENERICOS` u `HOJAS_GESTOR_ESTADO`; redefinir `ALLOWLIST_PRIMITIVOS`,
 `PRIMITIVOS_ATOMICOS` o `ESCRITORES_CRUDOS`; alinear `marcar_activo`/`limpiar_activo` con el
 vocabulario R1.
+
+---
+
+## 23. Errata de la pasada de implementación — §6 A frente a §6 B
+
+> Estado: **errata post-entrega**. No reabre el ticket ni cambia su alcance: no añade,
+> retira ni endurece ningún requisito, ningún criterio de §19 y ninguna refutación de §15.
+> Su única función es dejar sin contradicción dos cláusulas de este documento, que
+> convivieron en la v5 sin que ninguna pasada de revisión la señalara, y poner por escrito
+> la formulación con la que el ticket se implementó y se revisó. Lo que sigue es un
+> añadido al final del historial; el registro de la v4 se conserva sin tocar.
+>
+> **Dónde está, y por qué ahí.** Va **después de §22 (Fuera de scope)**, al final del
+> documento, y no entre el registro de la v4 y el §0. La razón es mecánica y es la regla que
+> esta sección aplica a sí misma. Las dos cláusulas que esta errata refuta viven en §13 (una
+> fila de su tabla) y en el paso 7 de §14 (un paso de su plan TDD), y las dos se citan aquí
+> **por sección y por nombre de paso**, no por número de línea. Insertar la errata antes del
+> §0 desplazó el documento **hacia abajo** sin que nadie
+> lo contara, y así fue como la primera versión de **esta misma sección** pudo escribir
+> «§13 (`:656`)» y sonar plausible: ese número era cierto **después** de su propia inserción y
+> falso en el documento que decía corregir. Un número de línea que solo es cierto gracias a la
+> edición que lo cita no es una cita, y una errata que se coloca fuera de la numeración no
+> puede falsificar ninguna. Por eso va al final, con su fecha, su evidencia y su enlace desde
+> el registro de la v4.
+>
+> **Su límite, y es el punto que la pasada de revisión encontró.** Esta sección **no** puede
+> enmendar los criterios de aceptación de §19: añadirían o quitarían requisitos, y una errata
+> post-entrega no añade requisitos. Su poder es consignar qué afirmaciones de la v5 no se
+> sostienen y qué formulación es la que el entregable ejecuta. Por eso **no** reescribe
+> §19.10 ni el paso 4 de §14: los nombra y declara cuál es la lectura operativa. Cambiar un
+> criterio sería una decisión de alcance, y las decisiones de alcance no viven en una errata.
+
+**Qué hay que leer antes de usar los números de línea de este documento.** §1, §6, §13 y
+§14 citan posiciones en `src/dm_agent/estado/transicion.py` y en el fichero de auditoría
+que corresponden al árbol de BASE (`c717333`). Sirven para localizar la cláusula que la v5
+**examinó**; no son aserciones del entregable, y el ticket los movió. La tabla de
+veridades del punto 5 más abajo dice, uno a uno, qué números dejaron de describir el árbol
+y en qué commit dejó de describirlos.
+
+**La contradicción.** §6 A declara `ESCRITORES_ESTADO` (auditor `:50-55`) **intocable** y
+fija los vocabularios con los que pulsan R1/R2. §6 B enuncia a la vez el predicado de
+G-B1 como «públicos de `GestorEstado` **cuyo cuerpo llama una primitiva de escritura
+bruta**» y un negro —«mutador **delegando** (`self.transiciones.guardar_campaña(...)`) →
+`{guardar_campaña}`»— que con ese predicado **no existe**. Las dos cosas no pueden ser
+ciertas a la vez, y no lo eran: el predicado literal de §6 B cuenta al público cuyo cuerpo
+termina en `_escribir_json_atomico`, que son los mutadores del diseño y **también** los
+escritores que §6 A no autoriza a añadir al vocabulario.
+
+**Ejecutado sobre el árbol entregado** —`src/` de `60efb41` con
+`tests/test_auditoria_rutas_mutacion.py` de ese mismo commit, el árbol en el que las dos
+formulaciones son aún comparables; sobre el `HEAD` final la tabla diría lo mismo, porque las
+guardas no cambiaron desde entonces—:
+
+| montaje | objetivo del recorrido | universal derivado | `G_B1` | negro delegado |
+|---|---|---|---|---|
+| **G-B1 como está entregada** | los escritores del árbol (`_definiciones_de_escritores`) | `{guardar_ficha, guardar_estado_partida}` | **`∅`** (blanco) | `∅` |
+| **§6 B literal, lectura A**: «la primitiva» = `_escribir_json_atomico`, **una capa** (lo que dice el `def` de §6 B: «cuyo cuerpo llama») | esa primitiva | `{cargar_estado_partida, existe_campaña, guardar_estado_partida, guardar_ficha, listar_fichas, ruta_campaña, ruta_estado_partida, ruta_meta}` | **rojo**: 6 nombres fuera del vocabulario | `∅` |
+| **§6 B literal, lectura B**: la misma primitiva, **transitiva** (lo que el negro de §6 B exige, porque un mutador delegado no llama nunca al primitivo en su cuerpo) | esa primitiva | `{escribir_estado_partida_por_texto, escribir_ficha_por_texto, escribir_meta_por_texto, guardar_estado_partida, guardar_ficha}` | **rojo**: los tres `escribir_*_por_texto` | `∅` |
+
+Las dos lecturas del §6 B literal son rojas y ninguna ve el negro delegado, que es el
+problema: la cláusula es roja sobre el árbol entregado y su salida es ampliar
+`ESCRITORES_ESTADO` —exactamente lo que §6 A prohíbe—. La lectura A se obtiene midiendo el
+cuerpo de cada público contra `PRIMITIVOS_ATOMICOS` y la lectura B añadiendo el cierre
+transitivo; se consignan las dos porque la cláusula no dice cuál, y un lector de R1-02 tiene
+que poder reproducir el rojo sin adivinar el montaje. Los conjuntos son distintos entre las
+dos lecturas (una cuenta lectores del dueño, la otra cuenta escritores) y lo que comparten
+es el desenlace: **rojo con el vocabulario intacto y negro invisible en las dos**.
+
+Una guarda cuya única salida al rojo es tocar el vocabulario que vigila no vigila nada, y un
+rojo permanente que no nombra un defecto es ruido que acaba apagándose.
+
+**Cuál de las dos formulaciones es normativa.** **§6 A es normativa sobre los
+vocabularios** (`ESCRITORES_ESTADO` del auditor `:50-55`, `ESCRITORES_GENERICOS`,
+`HOJAS_GESTOR_ESTADO`, `ESCRITORES_CRUDOS`): intactos, cero nombres añadidos, y esta
+condición sigue siendo una condición de aceptación. **§6 B es normativa en su operador,
+su vocabulario y sus dos negros ejecutables** (`-`, `ESCRITORES_ESTADO` del auditor,
+blanco con el universal exacto, negro directo, negro anti-fantasma de G-B2); **deja de ser
+normativa en el sintagma «primitiva de escritura bruta»**, que queda sustituido por la
+formulación del entregable:
+
+```python
+#: Públicos de `GestorEstado` desde los que se termina escribiendo un estado autoritativo,
+#: transitivamente, con los **escritores** del árbol como objetivo del recorrido
+#: (`_definiciones_de_escritores`, derivado por forma de nombre y no por lista humana).
+#: El primitivo en crudo (`_escribir_json_atomico`) **no** es objetivo: es el escalón que
+#: comparten dueño y escritores, y tomarlo como objetivo mete en el universal a los
+#: lectores del dueño, que no escriben nada.
+def _mutaciones_de_gestor_estado(raiz: Path = SRC) -> set[str]: ...
+
+G_B1 = _mutaciones_de_gestor_estado() - ESCRITORES_ESTADO     == set()
+```
+
+Es un **estrechamiento, no una relajación**, y se comprueba sobre el árbol y no por
+lectura: `_alcanzables_desde` resuelve destinos **por nombre y sin resolver el receptor**,
+así que un método del dueño que escriba solo a través del conmutador sigue siendo
+invisible a G-B1 (§18 R-8, negro ejecutado en
+`test_gb1_un_mutador_que_escribe_solo_por_el_conmutador_deja_de_serlo`). Lo que se perdió
+al cambiar el objetivo no se recuperó añadiendo vocabulario; lo cubren G-E1 (tabla de
+ficheros por permiso) y G-L (no-dueño que lo pide), que es la cobertura que §6 A ya
+anunciaba como «la real».
+
+**Qué queda invalidado de la propia v5 y con qué evidencia.** La errata de la v4 **F-4**
+afirma que el negro delegado da `{guardar_campaña}`. No es reproducible: con el predicado
+literal da `∅` (tabla de arriba). Lo que sí da `{guardar_campaña}` es el **otro** negro —el
+mutador del dueño escribiendo directo, con un nombre que además hay que declarar—, y esa
+llamada la ve G-B1 por el nombre del escritor, no por la delegación. La decisión de F-4
+(retirar la extensión A) **se mantiene**, porque la sustenta §6 A y la sustenta el negro
+que sí reproduce; queda corregida su evidencia.
+
+**Qué no resuelve esta errata, y por qué se deja a la vista.** El negro delegado de §6 B es
+imposible por **dos causas independientes**, y la errata tiene que nombrar las dos porque la
+versión anterior de esta sección atribuía la imposibilidad al predicado y no es así:
+
+1. **No hay mutador que ver.** El mutador delegado tendría que residir en `GestorEstado`, y
+   §4 lo rechaza: «la superficie del mutador es **solo** `GestorTransiciones.guardar_campaña`»
+   (ADR-0008 D-6, §18 R-14). No puede haber negro de un mutador que el ticket decidió no
+   construir. Esta es la causa que ya estaba en la v5 (§18 R-14) y la que sostiene la
+   decisión de retirar la extensión A.
+2. **Y aunque lo hubiera, la delegación sería invisible al predicado.** `_alcanzables_desde`
+   resuelve el destino de la llamada **por nombre y sin resolver el receptor**, así que un
+   público del dueño que escriba solo a través del conmutador (`self.transiciones.<x>`) no
+   aparece en `G_B1` con ningún objetivo que respete §6 A —medido en las dos lecturas de la
+   tabla de arriba, y el negro ejecutado en
+   `test_gb1_un_mutador_que_escribe_solo_por_el_conmutador_deja_de_serlo` lo muestra con el
+   predicado ya entregado, que es el que sí tiene mutadores propios que contar—. Eso es el
+   hueco **R-8**, y **no** es un efecto de la enmienda: cambiar el objetivo no lo cierra.
+
+Lo que esta errata retira, por tanto, es solo la **promesa de la columna** («el negro
+delegado da `{guardar_campaña}`»), que era falsa en la v5 tanto con el predicado literal como
+con el entregado. **No retira la decisión** de retirar la extensión A, que no dependía de
+esa columna. Y no añade el requisito de que la guarda vea la delegación: para eso están G-E1
+y G-L, que es la cobertura que el propio §6 A anunciaba como la real.
+
+**Qué no se toca al reconciliar.** No se reescriben §6 A ni §6 B ni el registro de la v4:
+ambas cláusulas se leen como se escribieron, y esta sección se añade encima con la fecha y
+la evidencia de su ejecución. Tampoco se re-ancla `tests/_regreso/linea_base.jsonl` ni se
+modifican `pyproject.toml` ni `tests/conftest.py`.
+
+**Divergencias descubiertas al reconciliar.** La reconciliación tocó afirmaciones de la v5
+que el árbol entregado no sostiene. Ninguna es un requisito nuevo: son predicciones
+ejecutables que salieron falsas. En el `HEAD` final los pasos 5 a 9 están aplicados y el
+árbol está verde, así que nada de lo que se describe aquí como rojo lo está en el
+entregable: los rojos citados son **montajes medidos para esta errata**, sobre `f5e4911` o
+sobre el árbol transformado que resultaría de aplicar el predicado literal de §6 B.
+
+1. **El «verde sobre el árbol actual» del paso 4 de §14 no es cierto, y §19.10 necesita la
+   lectura que se declara abajo.** Un número sin montaje no es una medición, así que el
+   montaje se define antes de dar el número: se extrae **el árbol completo del commit del
+   ticket** y se le pone encima el **`src/` de BASE** (`git archive f5e4911 src` sobre la
+   copia, que es lo que hace el paso 4: dejar el producto como estaba). Con ese montaje el
+   número **depende del commit** de qué tests se copian, y es el que un lector tiene que poder
+   reproducir: árbol de `74824c4` → **9** rojos (de 50 recolectados), `1eb3929` → **12** (de
+   53), `60efb41` → **11** (de 53) y `HEAD` → **11** (de 54). La diferencia entre los cuatro es
+   cuántas comprobaciones estaban ya escritas en cada momento del ticket, no un desacuerdo
+   sobre el diagnóstico. Los cuatro comparten que **ninguno** de sus rojos es la violación que
+   el paso 4 predice: todos derivan símbolos que los pasos 5-9 crean —`escribir_meta_por_texto`,
+   `meta.json`, la fila `{'meta.json': {'escribir_meta_por_texto'}}` de `_ESCRITORES_SIN_EVENTO`,
+   `ruta_meta`, la constante `ESCRITOR_CAMPAÑA`— y el primero falla además con
+   `constante 'ESCRITOR_CAMPAÑA' no declarada a nivel de módulo`, es decir, ni siquiera llega a
+   evaluar la cláusula que pretende refute. La **secuencia** de §14 es correcta y no cambia; lo
+   que no es cierto es la promesa del paso 4 de que los pasos 1-4 dejarían el árbol verde.
+
+   **Y el «fallan 11» que decía esta errata tampoco era reproducible, que es peor.** No fijaba
+   el árbol, así que admitía montajes que no dan 11, y un lector que montara otra variante no
+   podía saber si su discrepancia era un error suyo o de la errata. Al fijar el montaje arriba,
+   la cifra pasa a ser refutable con un comando; el número anterior se retira en vez de
+   defenderse, porque lo que se sostiene aquí es el diagnóstico (ningún rojo es la violación
+   del paso 4), y ese sí se reproduce en los cuatro árboles.
+
+   **Lectura operativa de §19.10, y por qué no se reescribe el criterio.** §19.10 dice que seis
+   guardas están en verde «sobre el árbol **antes** de que exista `escribir_meta_por_texto`», y
+   se refiere a las seis letras de §6 (G-B, G-C, G-E, G-L, G-L2, G-X), todas las que el ticket
+   añade. Tal como está escrito sobre el árbol BASE es **falsable y falso**: el fichero de
+   auditoría ya contenía **23** funciones de comprobación, y las 19 nuevas del paso de guardas
+   derivan el símbolo que el paso 6 crea, así que la frase no puede significar "el árbol de
+   BASE estaba verde con las guardas puestas antes que el producto", porque no lo estaba. La
+   lectura con la que se implementó y con la que se verificó es que **cada guarda nueva se
+   escribió y se ejecutó antes del código que la satisface**, paso a paso dentro de §14, y que
+   las seis están verdes sobre el árbol final. Eso es una **relectura, no una relajación**: el
+   requisito de escribir la guarda antes que el código se cumplió —contado sobre el árbol:
+   **23** funciones de comprobación en `f5e4911`, **42** en `74824c4`, el commit que solo
+   escribe guardas y docs, **45** en `1eb3929` y **46** en el `HEAD` final—, y lo que no se
+   cumplió es la predicción de que los pasos 1-4 dejarían el árbol sin tocar. Esta errata **no**
+   reescribe §19.10 porque enmendar un criterio de aceptación es una decisión de alcance y las
+   decisiones de alcance no viven aquí; quien quiera el criterio literalmente cierto tiene que
+   enmendar §19, y eso es un ticket.
+
+2. **El «cambio legítimo completo» de §6 C es una vía de registro con cero eventos, y se
+   rechazó tras la revisión.** Ejecutado sobre el árbol que lo aplicaba:
+   `guardar_estado(cid, "meta", "meta.json", Campaña(...))` escribía un `meta.json` válido,
+   legible por `cargar_campaña`, con **cero** eventos y sin pendiente. Por eso
+   `ESCRITORES_ESTADO` de `transicion.py` no lleva el token del contenedor, que se llama
+   `ESCRITOR_CAMPAÑA` y atiende solo `GestorTransiciones.guardar_campaña`. La fila
+   `dm_agent.estado.transicion.GestorTransiciones` de §13 y el paso 7 de §14 describen la
+   formulación refutada —las dos piden «token `"meta"` en `ESCRITORES_ESTADO` … y en las dos
+   ramas»— y se citan aquí **por sección y por número de paso**, no por línea: la posición
+   numérica de una fila de tabla la mueve cualquier edición del documento, incluida esta
+   errata, y una cita que solo es cierta después de la edición que la escribe no es una cita.
+   y el entregable no la sigue. Los blancos de §6 C (`{estado_partida, fichas}`, `==`) sí se
+   cumplen, y G-C1/G-C2 están verdes con su negro ejecutado. Historia, tres intentos y
+   motivo: ADR-0008 D-5.
+
+3. **§5 lista `cavar` entre los lectores de `GestorEstado`, y no existe** (cero ocurrencias
+   en `src/`). Copiar esa lista como censo habría puesto roja la guarda por un nombre
+   inventado —el defecto que la propia G-X castiga en `ALLOWLIST_PRIMITIVOS`—. El censo del
+   árbol no se aserta: lo fija G-E1 con `==` contra la tabla humana. Los seis nombres
+   propios restantes de esa lista sí existen y son públicos de `GestorEstado`; `cavar` es el
+   único inventado.
+
+4. **§14 «Sin cambios» nombra `persistencia/**`, que no existe como ruta de primer nivel**
+   (§2 de la v5 ya lo reconoce para §19.14, que usa el pathspec real
+   `src/dm_agent/persistencia`). El C-14 verificado usa el pathspec real y da 0 líneas.
+
+5. **Los números de línea de §1, §6 C, §13 y el paso 7 dejaron de describir el árbol en dos
+   commits distintos.** §1 describe el árbol de BASE (`c717333`) —así lo declara—, y el
+   ticket desplazó posiciones en dos momentos:
+
+| símbolo que la spec cita | su línea en BASE (`f5e4911`) | en `74824c4` | en el `HEAD` final |
+|---|---|---|---|
+| `ESCRITORES_ESTADO` (auditor) `:50` | 50 | 52 | 52 |
+| `ALLOWLIST_PRIMITIVOS` `:68` | 68 | 74 | 74 |
+| `ESCRITORES_GENERICOS` `:58` | 58 | 60 | 60 |
+| `HOJAS_GESTOR_ESTADO` `:59` | 59 | 61 | 61 |
+| `ESCRITORES_CRUDOS` `:128` | 128 | 167 | 167 |
+| `_escalones_sin_log` `:400` | 400 | 552 | 554 |
+| `_ESCRITORES_SIN_EVENTO` `:402` | 402 | 554 | 556 |
+| `_ESCRITORES_FICHA` `:85` (producto) | 85 | 87 | 96 |
+| `_ESCRITORES_ESTADO` `:88` (producto) | 88 | 90 | 99 |
+| `ESCRITORES_ESTADO` `:107` (producto) | 107 | 124 | 150 |
+| `_ruta_del_escritor` `:324` | 324 | 351 | 390 |
+| `_escribir_por_texto` `:345` | 345 | 374 | 415 |
+
+Medido con `git show <sha>:<fichero>` sobre la primera línea de cada declaración, columna a
+columna y no de memoria. La primera columna es **el número que escribe la spec**; la segunda
+es **donde estaba eso que la spec describió** en el árbol de BASE —el árbol que §1 examina, y
+por eso coinciden—; la tercera y la cuarta son los dos árboles del ticket. Los corrimientos
+tienen causas distintas: `74824c4` mete las derivaciones y guardas nuevas de los pasos 1-4 en
+el fichero de auditoría y las constantes nuevas del contenedor en el diccionario de
+constantes de `transicion.py`; `60efb41` añade prosa en ambos ficheros y mueve lo de debajo.
+En la primera versión de esta tabla las dos últimas filas decían 364 y 389. Medido con
+`git show 74824c4:…`, esas líneas no son esas dos declaraciones: la 364 es un
+`if escritor == _ESCRITORES_FICHA` y la 389 un `if escritor == _ESCRITORES_META` —es decir,
+el error era **contar ramas de la función en vez de buscar la declaración**, en el árbol
+equivocado, y el 389 además citaba justo el token que el ticket acababa de retirar. Se
+corrigió volviendo a medir con `git show` en lugar de recordar; de ahí que la tabla declare
+su método de medición.
+
+Los **nombres** siguen siendo identificadores unívocos (`ESCRITORES_ESTADO` del auditor vive
+en el fichero de auditoría; `ESCRITORES_ESTADO` del producto vive en `transicion.py`), así
+que la desviación es de posición y no de referencia: ninguna de estas citas deja de señalar
+el símbolo que pretendía señalar. Los puntos 1, 3, 4 y 5 son de veracidad de la v5:
+afirmaciones sobre el árbol que salieron falsas. El punto 2 es divergencia entre dos
+formulaciones de **esta** spec, donde la v5 se contradice a sí misma y la implementación
+sigue la que no abre el agujero: el §6 C de la v5 fija el vocabulario del conmutador **sin**
+`meta` y el §13/paso 7 lo pedían **con** `meta`; el entregable se queda con el §6 C, que es
+el que expresa la intención (el token del contenedor no es un escritor del conmutador) y el
+que está asertado por G-C1/G-C2.
+
+**Untracked de la lista §19.12 y un cambio que §14 no lista.** El ticket mueve una línea
+de `tests/test_regresion_noqa.py`: localizar la directiva `# noqa: F401` por número
+(índice 52) dejó de ser cierto en cuanto el ticket añadió un `import` tres líneas encima, así
+que el negro fallaba por el desplazamiento y no por lo que comprueba, y el número era
+además un aserto sobre el tamaño de un fichero — el tipo de aserción que la errata R0-04-E1
+prohíbe. Se localiza por contenido, más un assert de que la directiva cazada es la del
+re-export. **No es una relajación**: sigue asertando `zona_b_justificada(...) is False`, y
+`scripts/check_linea_base.py` sale ✓ **sin re-anclar**. Los siete caminos de §19.12 siguen
+intactos y ninguno aparece en `git log --name-only` de los commits de implementación.
+
+**Qué se tocó en `tests/**` después del paso 9, y por qué no son requisitos nuevos.** Los
+commits de revisión mueven líneas de tests que **no** figuran en la lista de §14, y un lector
+de R1-02 tiene que poder distinguir "el ticket cambió el contrato" de "el ticket arregló una
+guarda que estaba verde por ceguera". Se consignan **cuatro** cambios, cada uno con el commit
+que lo hizo (`git log -S` sobre el fichero, no de memoria); **ninguno cambia qué se
+comprueba**. Tres son de la pasada de revisión y uno de esta reconciliación:
+
+| cambio | dónde | qué estaba mal | qué lo sostiene |
+|---|---|---|---|
+| `_constantes_contra_escritor` pasa su `raiz` a `_constante_de_módulo` —`60efb41`, pasada de revisión— | `tests/test_auditoria_rutas_mutacion.py` | el negro de G-C1 era verde sobre una copia en la que la rama inyectada **no se había visto**: la constante se resolvía contra el árbol instalado | es la regla de raíz que el propio §17 ya enuncia; el helper la incumplía |
+| `_renombrar_definiciones` documenta su contrato sobre la prosa —`dc07dae`+`d26ec1e`, esta reconciliación— | el mismo | el helper no declaraba qué pasa con la prosa: `ast.unparse` **conserva** los docstrings que el `#:` de los visitors no ve, así que el contrato ("renombra el código, no la explicación") estaba implícito | `dc07dae` declara el contrato y el camino que se probó y no existe (`visit_Str` emite `DeprecationWarning`, y `filterwarnings = ["error"]` lo vuelve error; la prosa además incluye el comentario de línea, que el AST no representa). `d26ec1e` añade el límite medido del que depende un lector: con los dos nombres que el helper renombra hoy en sus negros, el árbol de `src/` no los cita en prosa, así que un rojo de G-L llega por el `FunctionDef` y no por una frase. Ninguno de los dos cambia lo que el helper hace |
+| se retira la aserción `_MARCAS_ESCRITURA_SIN_LOG == f(ESCRITORES_ESTADO_DE_CAMPAÑA)` —`611e445`, pasada de revisión— | el mismo | comparaba una expresión **consigo misma**: la constante se define derivando de esa lista, así que no podía ser roja (§19.9) | la salida del escáner sobre el árbol ya está asertada |
+| `test_regresion_noqa.py` localiza la directiva por contenido —`74824c4`, pasada de entrega— | `tests/test_regresion_noqa.py` | el número de línea (que §14 tampoco lista) dejó de ser cierto en cuanto el ticket añadió un `import` encima | descrito arriba; `check_linea_base.py` sigue ✓ sin re-anclar |
+
+**Un añadido de la implementación que §6 C no pedía, consignado para que no se lea como
+contradicción.** §6 C enuncia G-C2 como la igualdad entre las constantes del par y «los
+valores de la tupla `ESCRITORES_ESTADO` del producto». El entregable aserta además, en el
+mismo test, `_constantes_de_la_lista("ESCRITORES_AUTORIZADOS") == {fichas, combates,
+entidades, estado_partida}`. No es un requisito nuevo ni una relajación de G-C2: es una
+comprobación **adicional** sobre la otra lista del conmutador, y existe porque el token del
+contenedor se quedó fuera de las dos, así que hace falta algo que fije que la lista de
+prefijos del pendiente no cambió de contenido por accidente. §6 C no la pide y no la
+prohíbe; queda declarada aquí para que un lector no la tome por la guarda de §6 C.
+
+Y el registro de lo que el árbol **no** sostiene de la v4 queda abierto a la vista: el
+negro delegado de §6 B y el "cambio legítimo completo" de §6 C son los dos puntos donde la
+implementación se separó de la letra de este documento, con su evidencia ejecutada y su
+motivo en ADR-0008 D-5.
+
+---

@@ -26,6 +26,7 @@ from typing import TYPE_CHECKING
 
 from pydantic import BaseModel, ValidationError
 
+from dm_agent.esquemas.campaña import Campaña
 from dm_agent.esquemas.estado import EstadoPartida
 from dm_agent.esquemas.ficha import Ficha
 from dm_agent.estado.io import _escribir_json_atomico
@@ -35,6 +36,7 @@ if TYPE_CHECKING:  # solo tipos: `estado.transicion` importa este módulo
 
 _SUBDIR_CAMPAÑAS = "campañas"
 _FICHERO_ESTADO = "estado_partida.json"
+_FICHERO_META = "meta.json"
 _SUBDIR_FICHAS = "fichas"
 _SUBDIR_SNAPSHOTS = "snapshots"
 
@@ -76,13 +78,57 @@ def _timestamp_archivo() -> str:
     return datetime.now(UTC).strftime("%Y%m%dT%H%M%S_%fZ")
 
 
+def texto_meta_persistido(campaña: Campaña) -> str:
+    """Texto exacto que se persiste en `campañas/<id>/meta.json`.
+
+    Definido junto al dueño del fichero y una sola vez, como `texto_combate_persistido`:
+    el pendiente huella un texto y `reparar` lo compara byte a byte contra el disco, así
+    que validar, huellar y escribir tienen que usar estos mismos bytes. Si cada ruta
+    serializara por su cuenta, la huella nunca coincidiría y `reparar` descartaría
+    transiciones sanas.
+
+    `indent=2` es el formato de todo el repo desde F3.2.
+    """
+    return campaña.model_dump_json(indent=2)
+
+
+def _texto_meta_validado(crudo: object, ruta: Path) -> Campaña:
+    """Convierte lo que hay en disco en `Campaña` traduciendo el fallo al error del gestor.
+
+    Reutiliza el gate del esquema y no añade una comprobación de versión propia: si el
+    gestor comparara `version_schema` por su cuenta habría dos políticas de versión para
+    el mismo fichero y la del modelo seguiría siendo la que nadie consulta. El `try` no
+    revalida nada: solo traduce el `ValidationError` al error de persistencia que espera
+    quien llama, igual que `_cargar_modelo`.
+    """
+    try:
+        return Campaña.model_validate(crudo)
+    except ValidationError as e:
+        raise ErrorEstadoInvalido(f"esquema inválido en {ruta}: {e}") from e
+
+
+def _leer_json(ruta: Path) -> object:
+    """Lo que hay en `ruta` como objeto JSON, traducido al error del gestor.
+
+    `UnicodeDecodeError` entra en el mismo error que `JSONDecodeError` y no es un detalle de
+    buenismo: `read_text` puede leer el fichero entero y no poder **decodificarlo** (un
+    `meta.json` con bytes sueltos, o un fichero escrito por una herramienta que no usó UTF-8), y
+    entonces el `except json.JSONDecodeError` no lo caza y el llamador recibe un `UnicodeDecodeError`
+    crudo en vez del `ErrorEstadoInvalido` que la API promete para "contenido ilegible". El error de
+    dominio es "no puedo leer esto"; el tipo de excepción de Python es un detalle.
+    """
+    try:
+        return json.loads(ruta.read_text(encoding="utf-8"))
+    except json.JSONDecodeError as e:
+        raise ErrorEstadoInvalido(f"JSON inválido en {ruta}: {e}") from e
+    except UnicodeDecodeError as e:
+        raise ErrorEstadoInvalido(f"contenido no decodificable como UTF-8 en {ruta}: {e}") from e
+
+
 def _cargar_modelo(ruta: Path, modelo: type[BaseModel]) -> BaseModel:
     if not ruta.is_file():
         raise ErrorEstadoNoEncontrado(f"no existe: {ruta}")
-    try:
-        crudo = json.loads(ruta.read_text(encoding="utf-8"))
-    except json.JSONDecodeError as e:
-        raise ErrorEstadoInvalido(f"JSON inválido en {ruta}: {e}") from e
+    crudo = _leer_json(ruta)
     try:
         return modelo.model_validate(crudo)
     except ValidationError as e:
@@ -113,6 +159,16 @@ class GestorEstado:
 
     def ruta_estado_partida(self, campaña_id: str) -> Path:
         return self._ruta_estado(campaña_id)
+
+    def ruta_meta(self, campaña_id: str) -> Path:
+        """Ruta de `meta.json`: la publica el dueño para el conmutador y para los tests.
+
+        El conmutador la necesita dos veces: para rechazar una segunda creación y para
+        resolver la `ruta_rel` del pendiente. Si cada una la recompusiera por su cuenta
+        habría dos rutas del mismo fichero y la reparación buscaría la huella en el sitio
+        equivocado.
+        """
+        return self.ruta_campaña(campaña_id) / _FICHERO_META
 
     # -- Rutas -----------------------------------------------------------------
 
@@ -170,6 +226,60 @@ class GestorEstado:
         self._snapshot_si_procede(campaña_id, destino, "estado_partida")
         _escribir_json_atomico(destino, texto)
         return destino
+
+    def escribir_meta_por_texto(self, campaña_id: str, texto: str) -> Path:
+        """Unico punto de escritura de `meta.json` (atomico, fsync, snapshot).
+
+        Espejo de `escribir_estado_partida_por_texto` y, por eso mismo, el "escalón sin
+        eventos": recibe texto y no modelo, así que no valida ni puede appendar nada. Es
+        lo que usa el conmutador en su paso de escritura y lo que usa un test para montar
+        escenario, igual que hoy monta una ficha con `escribir_ficha_por_texto`.
+
+        Que no valide no significa que se pueda escribir cualquier cosa: la validación va
+        **delante**, en `_validar` del conmutador, y este método solo admite el texto que
+        salió de ahí. La prueba de que no hay una vía lateral es estructural: cualquier
+        llamada a este escritor desde un módulo que no sea el dueño o el conmutador la
+        marca G-L en `tests/test_auditoria_rutas_mutacion.py`.
+
+        El snapshot se toma del fichero anterior, no del texto nuevo: un respaldo con el
+        valor nuevo no recupera nada.
+        """
+        destino = self.ruta_meta(campaña_id)
+        destino.parent.mkdir(parents=True, exist_ok=True)
+        self._snapshot_si_procede(campaña_id, destino, "meta")
+        _escribir_json_atomico(destino, texto)
+        return destino
+
+    # -- Campaña (contenedor) ---------------------------------------------------
+
+    def cargar_campaña(self, campaña_id: str) -> Campaña:
+        """Lee el contenedor con los cinco estados de error de la spec §8.
+
+        Es lectura, no transición: ni abre pendiente ni apenda, como `cargar_ficha`. Los
+        cinco estados son distintos a propósito porque piden acciones distintas:
+
+        * sin `meta.json` → `ErrorEstadoNoEncontrado` nombrando la migración: la campaña
+          existe (`existe_campaña` es `True`) pero está **sin registrar**, que es el
+          estado de las cuatro campañas reales de `storage/` y de todo lo que cree
+          `crear_campaña_si_no_existe` (I-5).
+        * JSON ilegible / esquema inválido / versión no entendida → `ErrorEstadoInvalido`.
+        * `id` ≠ nombre del directorio → `ErrorEstadoInvalido`: dos ficheros reivindicando
+          el mismo `id` no se desempatan leyendo uno de ellos.
+        """
+        ruta = self.ruta_meta(campaña_id)
+        if not ruta.is_file():
+            raise ErrorEstadoNoEncontrado(
+                f"la campaña {campaña_id!r} existe como directorio pero no tiene {ruta.name}: "
+                f"campaña no registrada ({ruta}); se requiere migración (R1-06) antes de "
+                "poder usarla"
+            )
+        campaña = _texto_meta_validado(_leer_json(ruta), ruta)
+        if campaña.id != campaña_id:
+            raise ErrorEstadoInvalido(
+                f"{ruta} declara el id {campaña.id!r} y está en el directorio "
+                f"{campaña_id!r}: campaña en el directorio equivocado"
+            )
+        return campaña
 
     # -- Ficha -----------------------------------------------------------------
 

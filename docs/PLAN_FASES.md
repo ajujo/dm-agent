@@ -154,6 +154,16 @@ cubierta.
 
 - **R1.1 [AUTO]** Esquema versionado `Campaña` (personaje, mundo, aventura activa,
   entidades, frentes y progreso).
+  - **Desviación declarada (R1-01, entregado 2026-09-12):** se entregan
+    **identidad + versionado** (`id`, `nombre`, `creado_en`, `version_schema`) y no
+    el resto de la lista. Cada dato omitido tiene ya dueño (`fichas/`,
+    `entidades/`, `combates/`, `estado_partida.json`, `narrativa/`) o no existe
+    todavía (`Aventura` es R1.2/R1.3, checkpoint es R1.5, selector es R1.4); un
+    campo sin escritor y sin lector sería la creación parcial que la fase combate
+    (`AGENTS.md §15`). El mutador es solo `GestorTransiciones.guardar_campaña`.
+    Justificación campo por campo en
+    [`esquemas/campaña.md`](esquemas/campaña.md); decisión en
+    [`decisiones/0008-campana-contenedor.md`](decisiones/0008-campana-contenedor.md).
 - **R1.2 [AUTO]** Metadatos/ciclo de vida de `Aventura`: borrador, generada,
   activa, pausada, completada, archivada.
 - **R1.3 [AUTO]** Biblioteca: crear, listar, seleccionar, pausar y archivar.

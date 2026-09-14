@@ -1,9 +1,9 @@
 """`GestorTransiciones`: vía única de mutación validada + evento coherente (R0-03).
 
 Todas las mutaciones de estado crítico (`Ficha`, `CombateNarrativo`, entidades
-narrativas) y todos los eventos de `eventos.jsonl` pasan por aquí. Nadie más en
-`src/dm_agent` escribe estado autoritativo ni apendea eventos: eso lo vigila la
-auditoría AST `tests/test_auditoria_rutas_mutacion.py` (I-1/I-7).
+narrativas, el contenedor `Campaña` de R1-01) y todos los eventos de `eventos.jsonl` pasan por
+aquí. Nadie más en `src/dm_agent` escribe estado autoritativo ni apendea eventos: eso lo
+vigila la auditoría AST `tests/test_auditoria_rutas_mutacion.py` (I-1/I-7).
 
 Protocolo de una transición (SPEC R0-03 §4):
 
@@ -48,6 +48,7 @@ from typing import Any, Literal
 
 from pydantic import BaseModel, ValidationError
 
+from dm_agent.esquemas.campaña import Campaña
 from dm_agent.esquemas.combate import CombateNarrativo
 from dm_agent.esquemas.entidades import EntidadBase
 from dm_agent.esquemas.evento import Evento  # noqa: F401  (re-export del esquema)
@@ -70,12 +71,22 @@ from dm_agent.estado.entidades import (
     texto_lista_de,
 )
 from dm_agent.estado.eventos import EventoDivergente, RegistroEventosEstado
-from dm_agent.estado.gestor import GestorEstado
+from dm_agent.estado.gestor import (
+    _FICHERO_META,
+    GestorEstado,
+    texto_meta_persistido,
+)
 from dm_agent.estado.io import _crear_exclusivo
 from dm_agent.memoria.entidades import GestorEntidadesNarrativas
 
 _SUBDIR_CAMPAÑAS = "campañas"
 _FICHERO_PENDIENTE = "transicion_pendiente.json"
+
+#: Nombre del fichero del contenedor, tal y como lo declara el **dueño** (`gestor.py`). El conmutador
+#: lo importa y no lo redeclara: la lexicografía del pendiente (`ruta_rel`) se escribe con el mismo
+#: nombre con el que el dueño resuelve la ruta, y dos literales que coinciden "por casualidad" son
+#: dos literales que pueden dejar de coincidir en un commit posterior.
+_NOMBRE_META = _FICHERO_META
 
 _ACCIONES_REFERENCIA = ("marcar", "limpiar")
 
@@ -86,6 +97,14 @@ _ESCRITORES_FICHA = "fichas"
 _ESCRITORES_COMBATE = "combates"
 _ESCRITORES_ENTIDAD = "entidades"
 _ESCRITORES_ESTADO = "estado_partida"
+#: Token del contenedor de campaña. Lo atiende `guardar_campaña` y **solo** `guardar_campaña`, y su
+#: nombre dice quién lo atiende para que no vuelva a leerse como un escritor del conmutador. No
+#: entra en `ESCRITORES_ESTADO`, que es lo que sabe resolver el par
+#: `_ruta_del_escritor`/`_escribir_por_texto`: una tabla de rutas capaz de resolver `meta.json` es
+#: una vía capaz de registrar una campaña con cero eventos, y eso es I-4. `guardar_campaña` resuelve
+#: el destino con `gestor.ruta_meta(...)` y escribe con `gestor.escribir_meta_por_texto(...)` (paso 5
+#: de §7 de R1-01), así que tampoco necesita entrar.
+ESCRITOR_CAMPAÑA = "meta"
 
 #: Escritores de estado autoritativo. Se declaran aquí, y no en `estado/entidades.py`,
 #: porque el prefijo de la ruta es **del conmutador**: es él quien resuelve el
@@ -95,6 +114,13 @@ _ESCRITORES_ESTADO = "estado_partida"
 #: al otro, así que no hay ciclo.
 #: `guardar_estado` solo admite los dos de `GestorEstado` (ver `_ruta_del_escritor`);
 #: `guardar_combate` y `guardar_entidad` usan los suyos propios.
+#: `meta` **no** entra aquí: `ESCRITORES_AUTORIZADOS` es la lista de prefijos que el
+#: conmutador admite, y el prefijo `meta` solo lo usa `guardar_campaña` (que exige ≥1
+#: evento) y la rama de cierre de `_ruta_del_pendiente`.
+#:
+#: R1-01 deja de ser prosa y pasa a estar asertado: G-C2 confronta los valores de
+#: `ESCRITORES_ESTADO` con las constantes que comparan las dos mitades del par, así que meter un
+#: cuarto token "por comodidad" sin mover las dos ramas es rojo.
 ESCRITORES_AUTORIZADOS = (
     _ESCRITORES_FICHA,
     _ESCRITORES_COMBATE,
@@ -102,8 +128,25 @@ ESCRITORES_AUTORIZADOS = (
     _ESCRITORES_ESTADO,
 )
 
-#: Los dos escritores que admite `guardar_estado` (el delegable de `GestorEstado`).
-#: Un error de cableado debe nombrar exactamente lo que esa llamada podía recibir.
+#: Los escritores que sabe resolver el par `escritor` (`_ruta_del_escritor` /
+#: `_escribir_por_texto`): los dos estados delegables de `GestorEstado`. Se declara **aquí y no
+#: derivada** porque es la tabla que G-C2 confronta con las dos ramas del par: si se derivara de
+#: ellas, la guarda se autojustificaría.
+#:
+#: El token del contenedor **no** está, y esa ausencia es el invariante: la tabla de rutas no sabe
+#: resolver `meta.json`, así que no hay ninguna vía —ni esta ni ninguna otra— que pueda escribir el
+#: contenedor sin abrir una transición con ≥1 evento. La versión anterior sí lo añadía y declaraba
+#: al lado una segunda tupla con lo que el escalón sin eventos admitía; el review ejecutó
+#: `guardar_estado(cid, "meta", _NOMBRE_META, Campaña(...))` sobre aquel árbol y escribió un
+#: `meta.json` válido, legible por `cargar_campaña`, con **cero** eventos y sin pendiente. La causa
+#: no era la tupla corta sino **dónde** estaba el corte: el rechazo vivía en un método propio, así
+#: que la tabla de rutas seguía resolviendo el token y cualquier camino que no pasara por aquel
+#: método lo escribía. Un permiso que se quita llamando a un guardián es un permiso que vuelve a
+#: existir en cuanto alguien no llama; un permiso que no está en la tabla no existe.
+#:
+#: G-C1 pulsa que las dos mitades del par comparan las mismas constantes, y G-C2 que esas
+#: constantes son exactamente los valores de esta tupla. Registrar una campaña es
+#: `guardar_campaña`, que resuelve su destino con `gestor.ruta_meta(...)` y no pasa por el par.
 ESCRITORES_ESTADO = (_ESCRITORES_FICHA, _ESCRITORES_ESTADO)
 
 #: Tipo de entidad narrativa que admite `guardar_entidad`. Pese al nombre, indexa
@@ -280,7 +323,8 @@ class GestorTransiciones:
         que diga `ficha.guardar` no esta diciendo que paso.
         """
         eventos_lista = self._preparar(campaña_id, eventos)
-        texto = self._validar(ficha, _texto_de(ficha))
+        texto = _texto_de(ficha)
+        self._validar(ficha, texto)
         ruta_rel = f"{_ESCRITORES_FICHA}/{ficha.id}.json"
         paso = self._abrir(
             campaña_id,
@@ -308,17 +352,39 @@ class GestorTransiciones:
         una transicion en curso anidaria dos y su paso 0 vernia a repararse a si
         misma, tomando su propio pendiente por el de una transicion anterior.
 
-        No es una via para saltarse I-2 (mutacion sin evento). I-2 rige la
-        **mutacion de estado por una herramienta** y la aplica el contrato de la
+        No es una vía para saltarse I-2 (mutación sin evento). I-2 rige la
+        **mutación de estado por una herramienta** y la aplica el contrato de la
         tool: toda herramienta que muta pasa por `guardar_ficha`, `guardar_combate`
         o `guardar_entidad`, que exigen ≥1 evento en `_preparar`. Lo que aqui se
         escribe es un fichero, no un hecho del juego: el montaje de un test o una
         reparacion no son hechos y no tienen nada que auditar. Por eso este metodo
         no admite ni el parametro `eventos`: no puede appender ni un evento, así
         que el evento de una mutacion real tampoco puede colarse por esta puerta.
+
+        Por eso mismo **no** atiende el token del contenedor, y no porque un guardián se lo
+        impida: el token no está en `ESCRITORES_ESTADO`, así que `_ruta_del_escritor` no sabe
+        resolver `meta.json` y `_escribir_por_texto` no sabe escribirlo. Registrar una campaña es
+        un hecho del juego (`campaña_creada`) y lo hace `guardar_campaña`, con su lote de eventos
+        obligatorio.
+
+        La primera versión de R1-01 sí resolvía el token en las dos mitades del par y lo rechazaba
+        desde un método propio llamado delante de todo. El review lo ejecutó y escribió un
+        `meta.json` válido, legible por `cargar_campaña`, con **cero** eventos y sin pendiente: el
+        par tenía permiso y el guardián era un añadido, así que cualquier camino que no pasara por
+        él escribía el contenedor. Por eso el corte está en la tabla y no en un guardián, y por eso
+        G-C2 compara las constantes de las dos mitades del par contra los valores declarados de
+        `ESCRITORES_ESTADO`.
         """
         self._ruta_del_escritor(escritor, campaña_id, nombre_archivo)
-        texto = self._validar(modelo, _texto_de(modelo))
+        # El texto se serializa **una vez** y se valida tal cual (I-3). La v1 hacía
+        # `_validar(modelo, _texto_de(modelo))` y luego `_escribir_por_texto(…, _texto_de(modelo))`,
+        # o sea dos llamadas a `model_dump_json` sobre el mismo modelo. No es ineficiencia: cuando
+        # un esquema sella un `default_factory` al construirse, las dos llamadas divergen y lo que
+        # se valida no son los bytes que se escriben. Con `Campaña` eso significaba que la huella del
+        # pendiente podía no corresponderse con el `meta.json` escrito, y `_validar` ya no devuelve
+        # el texto que supuestamente validó.
+        texto = _texto_de(modelo)
+        self._validar(modelo, texto)
         return self._escribir_por_texto(escritor, campaña_id, nombre_archivo, texto)
 
     def _ruta_del_escritor(self, escritor: str, campaña_id: str, nombre_archivo: str) -> Path:
@@ -338,6 +404,10 @@ class GestorTransiciones:
             return self.gestor._ruta_ficha(campaña_id, Path(nombre_archivo).stem)
         if escritor == _ESCRITORES_ESTADO:
             return self.gestor.ruta_estado_partida(campaña_id)
+        # Sin rama para `ESCRITOR_CAMPAÑA`, y es el punto del que depende I-4: este método valida el
+        # escalón sin eventos, así que un token que aquí no se resuelve no lo puede escribir ninguna
+        # vía que no abra transición. `guardar_campaña` no pasa por aquí —resuelve su destino con
+        # `self.gestor.ruta_meta(...)` antes de abrir el pendiente—, así que la ausencia no le afecta.
         raise TransicionInterrumpida(
             f"escritor no autorizado: {escritor!r}; los válidos son {ESCRITORES_ESTADO}"
         )
@@ -357,7 +427,9 @@ class GestorTransiciones:
             )
         if escritor == _ESCRITORES_ESTADO:
             return self.gestor.escribir_estado_partida_por_texto(campaña_id, texto)
-        raise TransicionInterrumpida(f"escritor no autorizado: {escritor!r}")
+        raise TransicionInterrumpida(
+            f"escritor no autorizado: {escritor!r}; los válidos son {ESCRITORES_ESTADO}"
+        )
 
     def guardar_combate(
         self,
@@ -455,6 +527,76 @@ class GestorTransiciones:
             return escritor_de(entidad)
         except EscritorEntidadNoConocido as e:
             raise TransicionInterrumpida(str(e)) from e
+
+    def guardar_campaña(
+        self,
+        campaña: Campaña,
+        eventos: Sequence[Evento],
+        *,
+        tool: str | None = None,
+    ) -> Campaña:
+        """Registra una campaña por **transición** (R1-01 §7): el escalón con ≥1 evento.
+
+        Toda escritura productiva del contenedor pasa por aquí. El primitivo
+        `GestorEstado.escribir_meta_por_texto` sigue existiendo y sigue siendo llamable en
+        directo —§7 lo autoriza para montar escenarios de test sin auditoría, igual que
+        `escribir_ficha_por_texto`—, así que lo que este escalón aporta no es ser el único camino
+        posible sino el único que valida, abre pendiente con huella, exige un hecho del juego y deja
+        el registro auditable. Lo que fija G-L es **quién** puede llamar al primitivo, no que este
+        escalón sea ineludible; la contención es una lista de módulos, no una imposibilidad
+        estructural. Ver la nota de honestidad del ADR-0008.
+
+        El protocolo es el de R0-03 y el orden es la garantía:
+
+        1. `_preparar` — ≥1 evento, `id` únicos y cero divergencia con el log, **antes**
+           de cualquier escritura: un lote vacío no deja campaña prometida ni pendiente.
+        2. Cero sobrescritura: si `meta.json` ya existe, `TransicionInterrumpida` con
+           cero escrituras, cero eventos y cero pendiente. Una campaña registrada es un
+           hecho pasado, y reescribirla cambiaría `creado_en` y el nombre sin que ningún
+           evento lo dijera.
+        3. `_validar` — round-trip del **texto**, así que el conmutador no puede escribir
+           una versión de esquema que no sabe leer (I-7).
+        4. `_abrir` el pendiente con `ruta_rel=_NOMBRE_META` y la huella de ese texto.
+        5. El paso de estado delega en el escritor del dueño: el mismo texto byte a byte
+           que se huelló, con su snapshot pre-sobrescritura.
+        6. `_commit` — append con dedupe por `id` y `unlink`.
+
+        `referencia` es `None`: registrar una campaña no apunta a ningún combate, y el
+        pendiente ya admite `referencia: null`; no se amplía nada para aceptarlo.
+
+        No hay parámetro `campaña_id` a propósito: el destino sale de `campaña.id`, así
+        que es imposible por construcción escribir un contenedor cuyo `id` sea el del
+        directorio donde no vive (I-1). La lectura lo contrasta igualmente en
+        `cargar_campaña`, porque un fichero también llega del disco.
+        """
+        eventos_lista = self._preparar(campaña.id, eventos)
+        destino = self.gestor.ruta_meta(campaña.id)
+        if destino.exists():
+            raise TransicionInterrumpida(
+                f"la campaña {campaña.id!r} ya está registrada en {destino}; una campaña "
+                "se registra una sola vez y sus metadatos no se reescriben por esta vía"
+            )
+        texto = self._validar(campaña, texto_meta_persistido(campaña))
+        paso = self._abrir(
+            campaña.id,
+            tool=tool or self._nombre_tool(eventos_lista, "campaña.guardar"),
+            # El pendiente declara la ruta relativa a la campaña; `_ruta_del_pendiente`
+            # la resuelve por su rama de cierre contra `ruta_campaña(id)`, que es
+            # exactamente el fichero que escribe el paso de estado de abajo.
+            ruta_rel=_NOMBRE_META,
+            huella=_huella(texto),
+            eventos=eventos_lista,
+        )
+        # Paso 5 de §7: el contenedor lo escribe el **escritor del dueño**, no una rama de la tabla
+        # de rutas del conmutador. No es una preferencia de estilo: la tabla de rutas es el par
+        # `_ruta_del_escritor`/`_escribir_por_texto`, G-C1 exige que las dos mitades admitan el mismo
+        # conjunto, y una vez que el token del contenedor entra ahí entra también en lo que admite
+        # `guardar_estado` —el escalón que no puede appender ni un evento—, que es la vía de registro
+        # con cero eventos que I-4 prohíbe. Escribir directo deja el token fuera de la tabla y el
+        # rechazo del escalón no depende de que nadie recuerde mantener una rama.
+        self.gestor.escribir_meta_por_texto(campaña.id, texto)
+        self._commit(paso, eventos_lista)
+        return self.gestor.cargar_campaña(campaña.id)
 
     def registrar_evento(self, campaña_id: str, evento: Evento) -> None:
         """Registra un evento **sin** mutar estado (descanso corto, ataque fallido).

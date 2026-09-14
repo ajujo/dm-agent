@@ -303,9 +303,15 @@ class TestZonaBJustificada:
         raiz = self._copiar_repo(tmp_path)
         t = raiz / "src" / "dm_agent" / "estado" / "transicion.py"
         lineas = t.read_text(encoding="utf-8").splitlines()
-        # La directiva F401 está en la línea 53 (índice 52).
-        assert "noqa: F401" in lineas[52]
-        del lineas[52]
+        # La directiva se localiza **por contenido** y no por número de línea. Estaba fijada a
+        # la línea 53 (índice 52), un número que solo era cierto en el árbol de R0-04: cualquier
+        # import añadido encima la desplaza, y el negro fallaba por el desplazamiento en vez de
+        # por lo que comprueba — que al quitar el re-export la directiva pierde su causa. El
+        # assert de "línea 53" era además un aserto sobre el tamaño de un fichero, que es justo
+        # el tipo de aserción que R0-04-E1 prohíbe fijar.
+        indice = next(i for i, linea in enumerate(lineas) if "noqa: F401" in linea)
+        assert "Evento" in lineas[indice], "la directiva F401 congelada es la del re-export"
+        del lineas[indice]
         t.write_text("\n".join(lineas) + "\n")
 
         assert zona_b_justificada(raiz, NOQA_ZONA_B) is False

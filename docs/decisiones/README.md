@@ -14,6 +14,7 @@ Las decisiones aún abiertas viven en [`../DECISIONES_ABIERTAS.md`](../DECISIONE
 | [ADR-0005](./0005-persistencia-inicial.md) | Persistencia inicial | Aceptada | F1.1 |
 | [ADR-0006](./0006-mutacion-validada-evento-coherente.md) | Mutación validada con evento coherente: `transicion_pendiente.json`, pendiente único con `O_EXCL`, auto-reparación en el arranque | Aceptada | R0.3 |
 | [ADR-0007](./0007-contrato-regresion-baseline.md) | Contrato de regresión del baseline: suite mono-tona, universos derivados, línea base append-only, verificador no-pytest | Aceptada | R0.4 |
+| [ADR-0008](./0008-campana-contenedor.md) | Campaña como contenedor versionado dentro del conmutador: 4 campos, gate de versión en el modelo, `"meta"` fuera del escalón sin eventos | Aceptada | R1.1 |
 | [ADR-0013](./0013-licencia.md) | Licencia del proyecto | Aceptada | F1.1 |
 | [ADR-0017](./0017-dnd55-narrativo-solitario.md) | D&D 5.5 narrativo en solitario / teatro de la mente | Aceptada históricamente; supersedida parcialmente por D-VISION-01/02 | F3.2 → R4–R8 |
 | [ADR-0018](./0018-combate-dnd-narrativo.md) | Combate D&D narrativo: iniciativa, turnos, ataques, ventaja/desventaja y reacciones propuestas sin grid | Aceptada históricamente; supersedida parcialmente por D-VISION-01/04 | F5 → R7 |

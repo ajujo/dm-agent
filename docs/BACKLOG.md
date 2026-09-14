@@ -154,6 +154,56 @@ R0-02; **no** cierra R0-03.
 - **Dep.:** R0-03. **Tipo:** AUTO. **P:** P0.
 - **Decisión:** [ADR-0007](decisiones/0007-contrato-regresion-baseline.md).
 
+### R1-01 — Esquema y gestor `Campaña` (contenedor versionado) ✅
+
+- **Aceptación:** `Campaña` versionado y persistido de forma atómica; ninguna vía
+  lateral puede escribir `meta.json`; cero cambio observable en las cuatro campañas
+  reales. **No** entra: ciclo de `Aventura` (R1-02), biblioteca (R1-03), selector
+  (R1-04), checkpoint (R1-05), migración de storage (R1-06).
+- **Hecho:** `esquemas/campaña.py` (4 campos, `extra="forbid"`, gate de
+  `version_schema` **en el modelo**: rechaza ≠ 1 en las dos direcciones con
+  "migración" en el mensaje). `estado/gestor.py` gana `texto_meta_persistido`
+  (serializador único, junto al dueño del fichero), `ruta_meta`,
+  `escribir_meta_por_texto` (escalón sin eventos, con snapshot **pre**-sobrescritura)
+  y `cargar_campaña` (5 estados de error). `estado/transicion.py` gana el token
+  `ESCRITOR_CAMPAÑA` (fuera de la tabla de rutas del conmutador, ver ADR-0008 D-5) y
+  `GestorTransiciones.guardar_campaña`, **única vía productiva**: ≥ 1
+  evento, orden pendiente → estado → append → unlink, no-sobrescritura.
+  Recuperado con `OSError` inyectado en el `append` y un **conmutador nuevo**:
+  exactamente 1 evento; `reparar` ×3 idempotente; huella alterada ⇒ `descartada`.
+- **Cierre (seis guardas nuevas, cada una con blanco sobre el árbol real y negro
+  por inyección):** G-B1 (vocabulario de mutadores por **diferencia**), G-B2
+  (anti-fantasma), G-C1/C2 (tabla de rutas del conmutador; el homónimo del producto,
+  con el import **dentro** del test), G-E1 (universo de escritores de
+  `GestorEstado` `==` tabla humana — la única salida es el diff visible), G-L
+  (llamada a escritor fuera de su dueño, con `AUTORIZADOS_A_ESCRIBIR` por **módulo**)
+  , G-L2 (los permitidores no pueden ser tools) y G-X (el allowlist no puede contener
+  rutas inexistentes; retiradas las dos entradas fantasma de `memoria/`). Cero
+  extensiones de vocabulario R1/R2 (`ESCRITORES_ESTADO`, `ESCRITORES_GENERICOS`,
+  `HOJAS_GESTOR_ESTADO`, `ESCRITORES_CRUDOS` sin tocar).
+- **Evidencia:** spec `doc/specs/2026-09-12-r1-01-campana-contenedor-versionado.md`
+  (v5), ADR-0008, `tests/test_campaña_{esquema,gestor,transicion}.py` y las guardas
+  en `tests/test_auditoria_rutas_mutacion.py`.
+- **Heredado por R1-04 (se **propone**, no está aceptado):** el selector itera solo
+  directorios **con** `meta.json`, y `existe_campaña` queda como puerta de
+  validación de escritura. **Heredado por R1-06:** las cuatro campañas reales de
+  `storage/` no tienen `meta.json` y hoy son ilegibles a propósito
+  (`cargar_campaña` nombra "migración"); registrarlas exige backup previo
+  (`AGENTS.md §16`).
+- **Hallazgo del review (consignado en ADR-0008 D-5):** las dos primeras formas de
+  cerrar `guardar_estado` para el contenedor quedaron **verdes** y registraban una
+  campaña con **cero** eventos: la primera delegaba el rechazo en `_ruta_del_escritor`
+  (que G-C1 obliga a mantener), la segunda lo ponía en un método propio y dejaba el
+  token en la tabla de rutas. La forma que resiste es la que está: el token no está en
+  la tabla, así que no hay permiso que revocar. Un permiso que se quita llamando a un
+  guardián vuelve a existir en cuanto alguien no llama.
+- **Límites declarados:** `self.transiciones.<cualquiercosa>` sigue invisible a R2
+  (su hoja no está en `HOJAS_GESTOR_ESTADO`) y `GestorEstado.guardar_campaña` no
+  existe; los dos huecos están enunciados con su negro ejecutado (§18 R-8, R-13,
+  R-14 de la spec), no tapados.
+- **Dep.:** R0. **Tipo:** AUTO+RIESGO. **P:** P0.
+- **Decisión:** [ADR-0008](decisiones/0008-campana-contenedor.md).
+
 ---
 
 # R1 — Campaña, aventura y checkpoints
