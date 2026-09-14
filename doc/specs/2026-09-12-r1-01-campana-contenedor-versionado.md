@@ -921,9 +921,51 @@ haya entonces).
    scanner/derivación sobre el árbol inyectado asertando **"difiere del blanco"** con el
    mismo tipo (no `!= []` sobre `dict`/`set` `[v3:F9]`), y `== blanco` sobre el árbol real.
    Cada guarda está definida en §6 con su **operador** escrito.
-10. G-B, G-C, G-E, G-L, G-L2 y G-X están en verde sobre el árbol **antes** de que exista
-    `escribir_meta_por_texto`; la fila `meta.json` de `_ESCRITORES_SIN_EVENTO` aparece en el
-    paso 6 de §14, no antes.
+10. **Orden de las guardas respecto al código que satisfacen.** Las seis guardas de §6 (G-B, G-C,
+    G-E, G-L, G-L2, G-X) se escriben y se ejecutan **antes** de escribir el código de `src/` que las
+    satisface, y quedan verdes sobre el árbol final. La condición verificable es el **resultado
+    del paso intermedio**, no el historial: el árbol que resulta de aplicar los pasos 1-4 de §14
+    sobre BASE (guardas escritas, producto aún el de BASE) **no** está verde —montado y ejecutado:
+    9 rojos—, y el punto 6 de §23 consigna el comando que los reproduce y el símbolo que cada uno
+    nombra. Un rojo por símbolo inexistente no es la violación que la guarda predice, y esa
+    diferencia es la que hay que poder leer. La fila `meta.json` de `_ESCRITORES_SIN_EVENTO`
+    aparece en el paso 6 de §14, no antes.
+
+    > **Enmienda E2 (microticket de deuda documental, abierto al cerrar R1-01).** La v5 decía
+    > «están en verde sobre el árbol **antes** de que exista `escribir_meta_por_texto`». El
+    > defecto no era que la cláusula fuera infalsable —**era falsable y falsa**, como ya decía
+    > §23 punto 1—: el árbol final la satisface (ejecutado sobre el entregable: `54 passed`), así
+    > que un árbol que la cumple como **estado** sí existe. Lo que no existe es un **orden de
+    > §14** que la produzca: `escribir_meta_por_texto` nace en el paso 6, y G-E (paso 1) y G-B1
+    > (paso 3) lo derivan del árbol, así que en el momento del plan en que el criterio pide verde
+    > todavía no puede estar verde. Era, por tanto, un criterio **cumplible solo desordenando el
+    > plan** (producto primero, guardas después), que es justo lo que §14 prohíbe. Satisfacer la
+    > cláusula como estado no es prueba de haberla cumplido como proceso, y esa es la diferencia
+    > que el punto 6 de §23 se niega a inferir.
+    >
+    > **Qué se consigna de verdad, para no prometer un rojo que no se ejecutó.** La cláusula
+    > anterior de esta enmienda decía que los rojos del paso intermedio «se consignan con el
+    > comando que los reproduce», y hay que ser exacto con qué se consignó. Ejecutado el árbol de
+    > los pasos 1-4 tal cual (las guardas nuevas, sus tres ficheros de tests y el `src/` de BASE),
+    > da **9 rojos y 1665 que pasan**: el paso intermedio sí estaba rojo, y ahí están sus rojos.
+    > Lo que **no** estaba rojo era la suite de cada commit del ticket con su propio `src/` —
+    > `60efb41` da `53 passed`—, porque en cuanto el producto existe las guardas se satisfacen. Lo
+    > que §23 punto 6 consigna no es ese árbol sino un montaje **contrafáctico** (las guardas de
+    > `74824c4` con el `src/` de BASE sustituido), que mide la dependencia de las guardas respecto
+    > al producto y no la sucesión en que se escribieron. Ningún criterio de esta spec, ni este,
+    > audita esa sucesión desde un árbol; lo que se puede auditar es que las guardas están vivas.
+    >
+    > **Lo que E2 conscientemente no cubre, para no vender falsable lo que no lo es.** El criterio
+    > nuevo sigue siendo un aserto sobre el **proceso**, y ningún criterio sobre el proceso se
+    > puede poner rojo desde el árbol entregado: si alguien se salta el orden, el árbol final se
+    > ve igual. Lo único falsable por observación, aquí y en la v5, es que las guardas estén
+    > vivas — y eso lo asertan sus negros, no este criterio. De los seis, **dos** inyectan en una
+    > copia y se ponen rojos al cegar el predicado; los otros **cuatro** son negros de tabla:
+    > solo demuestran que la comparación sabe ponerse roja. E2 **no** afirma que el diff de un
+    > commit muestre el orden, ni que los seis sean negros de inyección. La precedencia
+    > real de este ticket está en `74824c4` → `1eb3929` → `60efb41` → squash `e260830`; el
+    > histórico de `main` solo muestra el squash, y eso es una consecuencia del mecanismo de
+    > integración, no una propiedad que este criterio pueda auditar.
 11. Cero `skip`/`xfail`/`# noqa`/subproceso en los tests nuevos; cero cambios en
     `[tool.pytest.ini_options]` y en `tests/conftest.py`.
 12. **Untracked preexistentes intactos `[v5:misc-11]`** (infalsable como diff de `git diff`:
@@ -1072,6 +1114,22 @@ vocabulario R1.
 > sostienen y qué formulación es la que el entregable ejecuta. Por eso **no** reescribe
 > §19.10 ni el paso 4 de §14: los nombra y declara cuál es la lectura operativa. Cambiar un
 > criterio sería una decisión de alcance, y las decisiones de alcance no viven en una errata.
+>
+> **Qué pasó después con ese límite (trazabilidad de la enmienda E2).** Este párrafo sigue
+> siendo verdad **como errata**, y lo que se hizo con la consecuencia fue sacarla de aquí: el
+> criterio §19.10 quedó enmendado más tarde en un microticket de deuda documental propio, no en
+> esta sección. La enmienda vive **en el propio §19.10**, bajo la marca **E2**, y trae su
+> medición a un **punto 6** de esta sección; ni el título de §23 ni sus puntos anteriores se
+> reescriben para mencionarla, porque esta sección se dio a sí misma la regla de citar «por
+> sección y por nombre de paso, no por número de línea» y reescribir su título habría desplazado
+> §19 entero haciendo que ese «punto 6» apuntara a otra cosa. Quien busque la enmienda la
+> encuentra desde §19.10 y desde ADR-0008; quien lea esta sección encuentra que existe sin que
+> la sección se la atribuya. Lo que §23 no hace en ningún momento es reescribir §19: el punto 1
+> de abajo se conserva **sin tocar una línea**, incluida su negativa, porque borrarla sería que
+> la errata se diera a sí misma el poder que declara no tener. Lo que E2 sí deja desactualizada
+> es su última frase («quien quiera el criterio literalmente cierto tiene que enmendar §19, y eso
+> es un ticket»): la condición que planteaba ya se cumplió, y el microticket que enmienda §19.10
+> es esta misma enmienda marcada **E2**.
 
 **Qué hay que leer antes de usar los números de línea de este documento.** §1, §6, §13 y
 §14 citan posiciones en `src/dm_agent/estado/transicion.py` y en el fichero de auditoría
@@ -1337,5 +1395,63 @@ Y el registro de lo que el árbol **no** sostiene de la v4 queda abierto a la vi
 negro delegado de §6 B y el "cambio legítimo completo" de §6 C son los dos puntos donde la
 implementación se separó de la letra de este documento, con su evidencia ejecutada y su
 motivo en ADR-0008 D-5.
+
+**6. La enmienda E2 de §19.10: qué trae y qué NO trae.** El criterio §19.10 quedó enmendado
+después del cierre del ticket, en un microticket de deuda documental, y el texto del criterio
+lleva la marca **E2**. Esta sección **no** lo enmendó: el punto 1 de arriba dice «esta errata
+**no** reescribe §19.10», esa frase sigue ahí sin tocar, y sigue siendo verdad —la enmienda la
+firmó otro commit, con otra autoridad (la de quien decide el alcance del criterio, no la de
+quien consigna una contradicción).
+
+Este punto no es una séptima cláusula de la errata ni cambia su alcance: es la **medición** que
+la enmienda de §19.10 necesita, consignada aquí porque §23 es donde esta spec guarda sus
+mediciones. Si se prefiriera no renumerar nada, su contenido cabría en el punto 1 sin alterar la
+conclusión de ninguno de los cinco anteriores.
+
+Lo que E2 trae es la medición, reproducida contra el árbol que está en `main`:
+
+```
+$ git archive 74824c4 | tar -x -C copia && git archive f5e4911 src | tar -x -C copia
+$ cd copia && python -m pytest tests/test_auditoria_rutas_mutacion.py -q
+9 failed, 41 passed
+```
+
+**Qué es ese montaje, dicho con precisión —porque la primera versión de este punto la
+engañó.** No es «el árbol de los pasos 1-4»: `git show --stat 74824c4` son 16 ficheros y
+incluye el producto (`esquemas/campaña.py`, `gestor.py`, `transicion.py`) y los tres ficheros
+de tests nuevos. Es **el commit de las guardas con su `src/` sustituido por el de BASE**, que
+es el montaje que responde a la pregunta que importa: *¿qué pasa con las guardas si se les
+quita el código que satisfacen?* Nueve rojos, y no es una cifra decorativa: reproduce el
+diagnóstico del punto 1 con el árbol del ticket delante, en vez de con uno reconstruido a mano.
+
+**Qué NO puede afirmar esta medición, y se dice en vez de esconderse.**
+- Que demuestre «guarda antes que código»: no lo hace. El producto de `74824c4` ya estaba
+  escrito cuando se escribió el commit; el montaje lo borra después. Mide la **dependencia**
+  de las guardas respecto al producto, no el orden en que se escribieron.
+- Qué símbolo nombra cada rojo. Contado sobre la salida larga del montaje: **7** nombran
+  `escribir_meta_por_texto`, **1** nombra la fila `meta.json` de la tabla (y ese mismo rojo
+  nombra también el escritor), **1** nombra `ruta_meta`, y **1** falla contra el token `meta`
+  sin nombrar ningún símbolo del producto (`test_gc2_…`). Son **10** etiquetas sobre **8**
+  bloques: dos rojos nombran dos símbolos cada uno. Con `--tb=long` el total de bloques es
+  **8**, no 9, porque uno de los rojos es un `StopIteration` del helper de inyección (la rama
+  que pretendía borrar no existe en el `src/` de BASE) y no abre bloque de comparación; con
+  `--tb=line` son **9** líneas de localización. Quien monte `--tb=short`, cuente 9 y crea que
+  esta cifra no se sostiene está contando otra unidad. Un rojo de token, de tabla o de
+  excepción del montaje no es un rojo de símbolo ausente, y confundirlos es lo que hace que
+  una cifra así se lea como prueba de algo que no prueba.
+- Que la precedencia sea auditable desde `main`: **no lo es**, y ningún criterio la hace
+  auditable. `e260830` es un squash con un solo padre; los commits que cuentan el orden real
+  (`74824c4` → `1eb3929` → `60efb41`) no los alcanza ninguna ref. Y el diff de `74824c4` no
+  sirve como evidencia de orden: el orden de los bloques `+` dentro de un mismo fichero de
+  parche no dice en qué momento se escribió cada uno, y quien lo lea verá el producto antes
+  que las guardas. **La evidencia del orden es la cadena de commits, no el diff de uno solo.**
+
+Sobre los negros, una corrección a la primera versión de E2, que prometía «un negro por
+guarda» que inyecta en una copia y obtiene el rojo. Medido uno a uno: inyectan en una copia
+`test_gb1_refuta_…` y `test_gc1_refuta_…`; `test_ge1_refuta_…`, `test_gx_refuta_…`,
+`test_gl_refuta_…` y `test_gl2_refuta_…` confrontan una derivación contra una **lista humana**
+o una copia de lista, sin tocar ningún árbol. Cuatro de seis. No son negros de orden ni
+negros de inyección, son negros de tabla: demuestran que la comparación sabe ponerse roja,
+que es menos de lo que E2 decía y suficiente para lo único falsable de este criterio.
 
 ---

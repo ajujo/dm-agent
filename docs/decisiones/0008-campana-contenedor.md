@@ -158,3 +158,36 @@ Dos escrituras extra por registro de campaña (el pendiente y su `unlink`), del
 mismo orden que ADR-0006 ya paga por cada mutación. Irrelevable a escala de una
 sesión de mesa, y es el precio de que "existe la campaña" y "existe el hecho de
 que existe" dejen de poder divergir.
+
+## Nota de enmienda (E2) — el criterio §19.10 de la spec
+
+Trazabilidad, sin cambiar nada de esta decisión. El criterio §19.10 de
+`doc/specs/2026-09-12-r1-01-campana-contenedor-versionado.md` pedía que las seis guardas
+estuvieran «en verde sobre el árbol **antes** de que exista `escribir_meta_por_texto`».
+
+El árbol que la cláusula nombraba sí existe y sí la cumple: el entregado, que está verde. El
+defecto es de **orden**, no de satisfaciibilidad: `escribir_meta_por_texto` lo crea el paso 6 de
+§14, y las guardas de los pasos 1 y 3 lo derivan del árbol, así que en el instante del plan en
+que el criterio pide verde el símbolo todavía no puede existir. La cláusula era, por tanto,
+**cumplible solo desordenando el plan** —producto primero, guardas después—, que es exactamente
+lo que §14 prohíbe. No era infalsable; era un criterio cuyo único camino de cumplimiento
+contradice el proceso que pretende regular. (Estas dos frases son las que la primera versión de
+esta nota escribía al revés, y la spec las corregía en §23 punto 1 antes de que nadie las leyera
+aquí.)
+
+Se enmendó el criterio —marca **E2**, en la propia spec, en el microticket de deuda documental
+abierto al cerrar R1-01— por la lectura con la que el ticket se ejecutó y que §23 punto 1 ya había
+declarado: las guardas se escriben y ejecutan antes que el código que las satisface, y el
+resultado del paso intermedio se consigna con el comando que lo reproduce. La medición, con su
+montaje y sus límites, está en **§23 punto 6**, que dice también lo que esa medición **no**
+puede probar.
+
+Lo que esta nota **no** toca: ninguna de las decisiones D-1 a D-7, ninguno de sus motivos,
+ningún comportamiento. Lo que estaba mal escrito no era la decisión ni cómo se cumple: era cómo
+se iba a verificar que se cumplió. Y lo que esta nota **no** afirma: que el orden sea auditable
+desde `main`. La entrada es un squash; la cadena real es `74824c4` → `1eb3929` → `60efb41` →
+`e260830`. Esos tres primeros commits no los alcanza **ninguna ref ni el reflog** —la rama
+murió con su squash y el reflog del worktree se fue con ella—, así que son alcanzables solo por
+su SHA mientras el almacén no los pode. Lo único que survive al podado son las abreviaturas con
+las que esta nota y la spec los nombran; y esa es una razón más para que el criterio no dependa
+del historial.
