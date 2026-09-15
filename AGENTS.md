@@ -238,3 +238,48 @@ Refs: #F1-04
 - [ ] No se modifica estado crítico fuera de tools.
 - [ ] No se incluye contenido con copyright restringido.
 - [ ] No se introducen secretos.
+
+### 4.1 Verde por commit: la regla, y cuándo se rompe a conciencia
+
+`pytest` verde **en el HEAD de la rama** es obligatorio (§4). Si además se exige verde
+*en cada commit* se obtiene otra cosa: un histórico donde cada punto es bisectable. Las
+dos cosas no siempre son compatibles, y este repo ya decidió una vez — el histórico
+real de R1-01 es `74824c4` → `1eb3929` → `60efb41` → **squash `e260830`**, y su propia
+spec lo registra como «consecuencia del mecanismo de integración, no una propiedad que
+ese criterio pueda auditar» (`doc/specs/2026-09-12-r1-01-…:966-967`).
+
+Regla operativa, para que no dependa de la memoria de quien integra:
+
+- **Commit rojo permitido** solo cuando su mensaje dice en el cuerpo que es
+  intermediario y **qué commit lo pone verde** (`Refs:`/`Hasta:`). Un commit rojo sin
+  esa nota es una violación de §4, no un intermediario.
+- **Antes de fusionar**, o bien se hace *squash* del rango (precedente R1-01) o bien se
+  deja constancia escrita de que se conserva el histórico y se sacrifica bisectabilidad.
+  Prohibido fusionar en silencio: el rango rojo se ve con `git archive` + suite.
+- Comprobarlo es barato y no es prosa: por cada commit del rango,
+  `git archive <c> | (mkdir -p /tmp/c && tar x -C /tmp/c)` y
+  `PYTHONPATH=/tmp/c/src pytest -q` dentro de la copia. Fuera del repo, siempre (§13.2
+  de las specs: una sonda dentro del árbol produce rojos falsos de auditoría de rutas).
+
+> R1-02 es el caso que motivó esta sección, y hay que decirlo con exactitud porque
+> media verdad aquí es lo mismo que el defecto que se corrige. Medido commit a commit
+> con `git archive` + suite completa fuera del repo:
+>
+> | commit | suite | causa |
+> |---|---|---|
+> | `01228f0` | **1 failed**, 1724 passed | un test importaba `texto_aventura_persistido`, que no existe hasta `84ce1f6` |
+> | `84ce1f6` | 1756 passed | verde |
+> | `43f284e` | **41 failed**, 1790 passed | al grafo del ciclo le faltaba la arista `completada → archivada`; E-7 y la matriz T-5/T-6 solo casan desde `3f8ef5b` |
+> | `3f8ef5b` | 1834 passed | verde, y verde hasta el HEAD |
+>
+> Los dos mensajes decían `feat:` a secas, sin la nota de intermediario que la regla de
+> arriba pide. Y **la propia spec del ticket ya conocía esta clase de defecto y la
+> nombraba**: N-9 (`doc/specs/2026-09-14-r1-02-aventura-ciclo-vida.md:1515`) rechaza un
+> orden TDD «sin artefacto asignable → ningún commit verde posible entre los pasos 2 y
+> 6», y §9.1(b) escribe a continuación «`3 failed, 52 passed` — el rojo intermedio de
+> N-2: **NO** es un estado de commit válido**. Es decir: no es que la regla no estuviera
+> escrita; es que se escribió el criterio y no se aplicó al propio histórico del ticket,
+> que es exactamente el sesgo que C-16 y C-17 existen para impedir. Decisión de
+> integración tomada y registrada: **se conservan los ocho commits** del rango y se
+> sacrifica bisectabilidad en esos dos puntos, a sabiendas y por escrito. Si se prefiere
+> el precedente de R1-01, el *squash* del rango sigue siendo la alternativa.

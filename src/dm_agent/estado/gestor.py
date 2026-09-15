@@ -26,6 +26,7 @@ from typing import TYPE_CHECKING
 
 from pydantic import BaseModel, ValidationError
 
+from dm_agent.esquemas.aventura import Aventura
 from dm_agent.esquemas.campaña import Campaña
 from dm_agent.esquemas.estado import EstadoPartida
 from dm_agent.esquemas.ficha import Ficha
@@ -37,6 +38,7 @@ if TYPE_CHECKING:  # solo tipos: `estado.transicion` importa este módulo
 _SUBDIR_CAMPAÑAS = "campañas"
 _FICHERO_ESTADO = "estado_partida.json"
 _FICHERO_META = "meta.json"
+_SUBDIR_AVENTURAS = "aventuras"
 _SUBDIR_FICHAS = "fichas"
 _SUBDIR_SNAPSHOTS = "snapshots"
 
@@ -107,6 +109,36 @@ def _texto_meta_validado(crudo: object, ruta: Path) -> Campaña:
         raise ErrorEstadoInvalido(f"esquema inválido en {ruta}: {e}") from e
 
 
+def texto_aventura_persistido(aventura: Aventura) -> str:
+    """Texto exacto que se persiste en `aventuras/<id>/meta.json`.
+
+    Definido junto al dueño del fichero y **una sola vez**, como `texto_meta_persistido`: el
+    pendiente huella un texto y `reparar` lo compara byte a byte contra el disco, así que
+    validar, huellar y escribir tienen que usar estos mismos bytes. Si cada ruta serializara
+    por su cuenta, la huella nunca coincidiría y `reparar` descartaría transiciones sanas.
+
+    `indent=2` es el formato de todo el repo desde F3.2.
+    """
+    return aventura.model_dump_json(indent=2)
+
+
+def _texto_aventura_validado(crudo: object, ruta: Path) -> Aventura:
+    """Convierte lo que hay en disco en `Aventura` traduciendo el fallo al error del gestor.
+
+    Réplica de `_texto_meta_validado` y por el mismo motivo: reutiliza el gate del esquema y
+    **no añade una política de versión propia**. Si el gestor comparara `version_schema` por
+    su cuenta habría dos políticas de versión para el mismo fichero, y la del modelo seguiría
+    siendo la que nadie consulta. El `try` no revalida nada: solo **renombra** el
+    `ValidationError` al error de persistencia que espera quien llama, y por eso un
+    `version_schema` no entendido llega al llamador como `ErrorEstadoInvalido` **nombrando la
+    migración** (el mensaje lo escribe el propio esquema) en vez de como el error crudo.
+    """
+    try:
+        return Aventura.model_validate(crudo)
+    except ValidationError as e:
+        raise ErrorEstadoInvalido(f"esquema inválido en {ruta}: {e}") from e
+
+
 def _leer_json(ruta: Path) -> object:
     """Lo que hay en `ruta` como objeto JSON, traducido al error del gestor.
 
@@ -133,6 +165,30 @@ def _cargar_modelo(ruta: Path, modelo: type[BaseModel]) -> BaseModel:
         return modelo.model_validate(crudo)
     except ValidationError as e:
         raise ErrorEstadoInvalido(f"esquema inválido en {ruta}: {e}") from e
+
+
+def _nombre_simple_segmento(campo: str, valor: str) -> str:
+    """Rechaza un segmento de ruta que no es un **nombre simple**.
+
+    El criterio vive en el esquema (`esquemas/aventura.py`) y el esquema no puede importar
+    `estado/` (es la capa de abajo: sería un ciclo), así que la ruta lo vuelve a aplicar en el
+    punto donde el valor **se convierte en camino**. Es el mismo criterio que aplica el
+    conmutador al otro segmento que se convierte en ruta (`nombre_archivo` en
+    `_ruta_del_escritor`) y por la misma razón que R1-01 fijó para el contenedor: un `id` con
+    separadores escribe **fuera** de `aventuras/<id>/`. Aquí el error nombra el **campo
+    culpable** en vez del camino resultante, que es lo que hace el rojo accionable.
+
+    Se aplica en el escritor y no en `ruta_meta_aventura`: un *getter* que lanza convierte una
+    pregunta en un fallo, y `aventuras_ilegibles` necesita obtener la ruta de una meta
+    ilegible para poder denunciarla.
+    """
+    partes = Path(valor).parts
+    if len(partes) != 1 or partes[0] != valor or partes[0] in {".", ".."}:
+        raise ErrorEstadoInvalido(
+            f"`{campo}` debe ser un nombre simple (sin separadores de ruta y distinto de '.' "
+            f"y '..') y viene {valor!r}: el {campo} es el nombre de un directorio"
+        )
+    return valor
 
 
 class GestorEstado:
@@ -169,6 +225,24 @@ class GestorEstado:
         equivocado.
         """
         return self.ruta_campaña(campaña_id) / _FICHERO_META
+
+    def ruta_meta_aventura(self, campaña_id: str, aventura_id: str) -> Path:
+        """Ruta de `aventuras/<aventura_id>/meta.json`: la publica el **dueño** del fichero.
+
+        Igual que `ruta_meta`, el conmutador la necesita dos veces (rechazar una segunda
+        creación y resolver la `ruta_rel` del pendiente) y los tests una tercera, y por eso
+        sale de un único sitio: dos rutas recompuestas del mismo fichero son dos rutas que
+        pueden dejar de coincidir, y entonces la reparación buscaría la huella donde el paso
+        de escritura nunca escribió.
+
+        Los dos segmentos entran **tal cual**: la ruta es una proyección pura de
+        `ruta_campaña`, y el criterio de nombre simple se aplica en el punto de escritura
+        (`escribir_meta_aventura_por_texto`), no aquí. Responder a un `id` malformado con una
+        excepción dentro de un *getter* convertiría una pregunta en un fallo, y
+        `aventuras_ilegibles` necesita **obtener** la ruta de una meta ilegible para poder
+        denunciarla.
+        """
+        return self.ruta_campaña(campaña_id) / _SUBDIR_AVENTURAS / aventura_id / _FICHERO_META
 
     # -- Rutas -----------------------------------------------------------------
 
@@ -249,6 +323,156 @@ class GestorEstado:
         self._snapshot_si_procede(campaña_id, destino, "meta")
         _escribir_json_atomico(destino, texto)
         return destino
+
+    def escribir_meta_aventura_por_texto(
+        self, campaña_id: str, aventura_id: str, texto: str
+    ) -> Path:
+        """Unico punto de escritura de `aventuras/<id>/meta.json` (atomico, fsync).
+
+        Espejo de `escribir_meta_por_texto` y, como él, un **escalón sin eventos**: recibe
+        texto y no modelo, así que no valida ni puede appendar nada. Es lo que usa el
+        conmutador en su paso de escritura y lo que usa un test para montar escenario.
+
+        Termina en el primitivo atómico **a propósito**: es lo que lo mete en el universo que
+        deriva G-E1 (`_escritores_sin_evento_por_escritor` busca `ast.Name` de
+        `PRIMITIVOS_ATOMICOS` dentro de los nombres de `_ESCRITORES_SIN_EVENTO`), y un
+        escritor que no terminara ahí sería **invisible** a la guarda.
+
+        Diferencia respecto al del contenedor: no hay snapshot. El snapshot de `meta.json`
+        existe porque reescribir el contenedor es un caso real; el ciclo de aventura no
+        reescribe metadatos (A-3), así que un respaldo sería infraestructura sin caso.
+
+        Que no valide no significa que se pueda escribir cualquier cosa: la validación va
+        **delante**, en `_validar` del conmutador. Lo que contiene la vía lateral es que este
+        nombre esté en el vocabulario que audita G-L, y que quien lo llame desde un módulo que
+        no sea el dueño o el conmutador quede marcado (`test_gl_refuta_una_tool_que_escribe_
+        meta_aventura` lo ejecuta).
+        """
+        destino = self.ruta_meta_aventura(
+            _nombre_simple_segmento("campaña_id", campaña_id),
+            _nombre_simple_segmento("aventura_id", aventura_id),
+        )
+        destino.parent.mkdir(parents=True, exist_ok=True)
+        _escribir_json_atomico(destino, texto)
+        return destino
+
+    # -- Aventura (episodio) --------------------------------------------------
+
+    def cargar_aventura(self, campaña_id: str, aventura_id: str) -> Aventura | None:
+        """Lee la meta de una aventura con **dos salidas**, como el resto del repo.
+
+        `None` == sin fichero (aventura no registrada); `ErrorEstadoInvalido` == no lo
+        entiendo. No hay un tipo de tres salidas a propósito (§6.4): los tres lectores
+        tolerantes del repo (`cargar_activo`, `entidad_en_disk`, `cargar_campaña`) tienen dos
+        salidas y su predicado universal es `x is None ⇒ sin dato`, así que un registro con
+        `legible`+`causa`+`aventura` habría sido la única excepción a esa forma y un llamador
+        futuro habría leído «no hay activa» donde había «no lo sé».
+
+        Que la **ausencia** sea silenciosa aquí y sea un error en `cargar_campaña` no es una
+        asimetría arbitraria: la existencia de la campaña es una puerta productiva cuya
+        semántica congeló R1-01 (I-5), mientras que una aventura puede legítimamente no existir.
+
+        Es lectura, no transición: ni abre pendiente ni apenda, como los lectores de campaña y
+        de ficha.
+        """
+        ruta = self.ruta_meta_aventura(campaña_id, aventura_id)
+        if not ruta.is_file():
+            return None
+        aventura = _texto_aventura_validado(_leer_json(ruta), ruta)
+        if aventura.id != aventura_id:
+            raise ErrorEstadoInvalido(
+                f"{ruta} declara el id {aventura.id!r} y está en el directorio "
+                f"{aventura_id!r}: aventura en el directorio equivocado"
+            )
+        if aventura.campaña_id != campaña_id:
+            raise ErrorEstadoInvalido(
+                f"{ruta} declara la campaña {aventura.campaña_id!r} y está bajo la campaña "
+                f"{campaña_id!r}: meta de aventura fuera de su campaña"
+            )
+        return aventura
+
+    def listar_aventuras(self, campaña_id: str) -> list[Aventura]:
+        """Universo de aventuras: **glob ordenado**, descartando las ilegibles.
+
+        El universo es el sistema de ficheros (A-7): no existe `aventuras/indice.json` ni
+        ningún otro inventario humano, porque un índice se queda obsoleto en silencio —la
+        lección que G-B1/G-E1 existen para cazar.
+
+        Descartar las ilegibles es la política tolerante del repo, y **por eso** existe
+        `aventuras_ilegibles`: un glob tolerante necesita un canal de denuncia aparte, o la
+        tolerancia se convierte en un «no hay» silencioso. Una campaña inexistente devuelve la
+        lista vacía: es una pregunta, no una puerta productiva.
+        """
+        aventuras: list[Aventura] = []
+        for ruta in self._rutas_meta_aventura(campaña_id):
+            try:
+                cargada = self.cargar_aventura(campaña_id, ruta.parent.name)
+            except ErrorEstadoInvalido:
+                continue
+            if cargada is not None:
+                aventuras.append(cargada)
+        return aventuras
+
+    def aventuras_ilegibles(self, campaña_id: str) -> list[Path]:
+        """Rutas de `aventuras/*/meta.json` que existen y **no se entienden**.
+
+        Devuelve `Path`, no `str`: el paso 2b del conmutador compara esas rutas contra
+        `ruta_meta_aventura` (un `Path`) y las pasa a `estado_en_crudo_aventura` (que hace
+        `read_text()`). Con `str`, la primera comparación sería `str != Path` —**siempre
+        True**— y el exclusor de la propia aventura sería un no-op silencioso, y la segunda
+        lanzaría `AttributeError`. Los dos errores están medidos en la trayectoria de la spec
+        (F2-1 / F3-8).
+
+        Es la denuncia que la tolerancia del listado necesita, y **no cachea nada**: cada
+        llamada vuelve a mirar el disco (A-6, R-10).
+        """
+        ilegibles: list[Path] = []
+        for ruta in self._rutas_meta_aventura(campaña_id):
+            try:
+                self.cargar_aventura(campaña_id, ruta.parent.name)
+            except ErrorEstadoInvalido:
+                ilegibles.append(ruta)
+        return ilegibles
+
+    def estado_en_crudo_aventura(self, ruta: Path) -> str | None:
+        """`estado` **pre-esquema** del MISMO fichero, o `None` si no alcanza a decirlo.
+
+        Existe porque la pregunta del paso 2b («¿puede esta aventura volver a estar activa?»)
+        tiene que decidirse con lo que el sistema realmente tiene, y las otras tres lecturas no
+        lo dan: `cargar_aventura` lanza sin exponer `estado`, `listar_aventuras` descarta la
+        ilegible y `aventuras_ilegibles` devuelve solo la **ruta**.
+
+        **No es una segunda fuente de verdad** (A-6), y la comprobación de que no lo es es que
+        no escribe ni cachea nada: lee el mismo `meta.json` que le pasó `aventuras_ilegibles`,
+        **antes** del esquema, y devuelve lo que el fichero alcanza a decir. Un índice o un
+        `aventuras/activo.json` serían una segunda fuente porque *escriben* la respuesta.
+
+        Deliberadamente tolerante **por debajo** del esquema: `None` ante `JSONDecodeError`,
+        `UnicodeDecodeError`, `OSError`, documento que no es `dict`, o campo ausente/no-cadena.
+        Su verde no afirma que la meta sea válida, solo que el fichero alcanza a decir qué
+        estado pretendía. Por eso el default del bloqueo es `None ⇒ sospechosa`.
+        """
+        try:
+            crudo = json.loads(ruta.read_text(encoding="utf-8"))
+        except (json.JSONDecodeError, UnicodeDecodeError, OSError):
+            return None
+        if not isinstance(crudo, dict):
+            return None
+        valor = crudo.get("estado")
+        return valor if isinstance(valor, str) else None
+
+    def _rutas_meta_aventura(self, campaña_id: str) -> list[Path]:
+        """El glob ordenado de metas de aventura: **único** sitio que recorre el universo.
+
+        `listar_aventuras` y `aventuras_ilegibles` lo consumen los dos, así que son dos
+        preguntas sobre el mismo glob y no dos fuentes de verdad (R-10). Un directorio
+        `aventuras/<aid>/` vacío no aparece aquí —no hay fichero que entender— y por eso
+        aparece como ausente y no como ilegible (R-6).
+        """
+        directorio = self.ruta_campaña(campaña_id) / _SUBDIR_AVENTURAS
+        if not directorio.is_dir():
+            return []
+        return sorted(directorio.glob(f"*/{_FICHERO_META}"))
 
     # -- Campaña (contenedor) ---------------------------------------------------
 

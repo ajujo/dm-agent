@@ -211,7 +211,7 @@ R0-02; **no** cierra R0-03.
 | ID | Tarea | Aceptación | Dep. | Tipo | P |
 |---|---|---|---|---|---|
 | R1-01 | Esquema/gestor `Campaña` | Versionado, persistencia atómica, migración y backup | R0 | AUTO+RIESGO | P0 |
-| R1-02 | Metadatos/ciclo de `Aventura` | Estados borrador→archivada validados | R1-01 | AUTO | P0 |
+| R1-02 ✅ | Metadatos/ciclo de `Aventura` | Estados borrador→archivada validados (hecho: esquema versionado + ciclo cerrado de 11 aristas, ADR-0009; **no** entra: tools/biblioteca, R1-03) | R1-01 | AUTO | P0 |
 | R1-03 | Biblioteca de aventuras | Crear/listar/seleccionar/pausar/archivar | R1-02 | AUTO | P0 |
 | R1-04 | Selector de campaña | `campaña_activa` deja de ser mecanismo principal | R1-01 | AUTO | P0 |
 | R1-05 | Checkpoint/autosave coherente | Turno+escena+mecánica+capítulo+sesión recuperables | R1-02 | AUTO+RIESGO | P0 |

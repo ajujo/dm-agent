@@ -164,8 +164,12 @@ cubierta.
     Justificación campo por campo en
     [`esquemas/campaña.md`](esquemas/campaña.md); decisión en
     [`decisiones/0008-campana-contenedor.md`](decisiones/0008-campana-contenedor.md).
-- **R1.2 [AUTO]** Metadatos/ciclo de vida de `Aventura`: borrador, generada,
-  activa, pausada, completada, archivada.
+- **R1.2 [AUTO] ✅** Metadatos/ciclo de vida de `Aventura` (R1-02): esquema
+  versionado de 6 campos con el gate en el modelo, ciclo cerrado de 11 aristas
+  legales de 36 pares (`archivada` terminal), persistencia en
+  `aventuras/<aid>/meta.json` con un solo escritor y lectura con dos salidas
+  (ADR-0009). **No** entra: la biblioteca/tools `aventura.*` (R1.3), el selector
+  (R1.4), checkpoint (R1.5) ni migración de storage (R1.6).
 - **R1.3 [AUTO]** Biblioteca: crear, listar, seleccionar, pausar y archivar.
 - **R1.4 [AUTO]** Selector persistente de campaña; retirar `campaña_activa`
   hardcodeada como mecanismo principal.

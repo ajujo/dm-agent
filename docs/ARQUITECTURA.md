@@ -63,7 +63,7 @@ CLI / REPL
 
 | Área | Estado actual |
 |---|---|
-| Campaña/aventura | `Campaña` existe desde R1-01 como contenedor versionado (`meta.json`, identidad + `version_schema`, mutación solo por `GestorTransiciones.guardar_campaña`); sigue sin ciclo de `Aventura` (R1-02/R1-03) y sin selector persistente (R1-04); `campaña_activa` en config |
+| Campaña/aventura | `Campaña` existe desde R1-01 como contenedor versionado (`meta.json`, identidad + `version_schema`, mutación solo por `GestorTransiciones.guardar_campaña`); `Aventura` existe desde R1-02 con su ciclo cerrado de 6 estados (11 aristas, `archivada` terminal) persistido en `aventuras/<aid>/meta.json` (ADR-0009); sigue sin biblioteca/tools (R1-03) y sin selector persistente (R1-04); `campaña_activa` en config |
 | Autosave | Sesión y mutaciones se escriben al ocurrir; sin checkpoint coherente global |
 | Escena | `EstadoPartida.escena_actual` es texto; ocho escenas están en código |
 | Personaje | Ficha mínima; sin generador |
@@ -325,7 +325,7 @@ organiza por dominio:
 | `escena` | Ocho fixtures | Estado/script autoritativo |
 | `entidad` | Básico | Facciones/relaciones/frentes |
 | `narrativa`, `resumen`, `sesion` | Implementado | Memoria dual y cierre aventura |
-| `campaña`, `aventura` | Ausente | Ciclo, biblioteca y checkpoints |
+| `campaña`, `aventura` | Implementado (R1-01/R1-02) | Biblioteca (tools) y checkpoints |
 | `personaje` | Ausente | Creación/subida |
 | `reglas`, `equipo`, `conjuros` | Ausente | Núcleo simplificado determinista |
 

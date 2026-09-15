@@ -134,9 +134,9 @@ R1-06 con backup previo (`AGENTS.md §16`).
 
 ## Limitaciones
 
-- Solo persiste `Ficha`, `EstadoPartida` y `Campaña`. No hay inventario complejo,
-  mundo, misiones, RAG ni memoria narrativa; el ciclo de `Aventura` es R1-02 y su
-  biblioteca R1-03.
+- Solo persiste `Ficha`, `EstadoPartida`, `Campaña` y `Aventura`. No hay inventario
+  complejo, mundo, misiones, RAG ni memoria narrativa; la **biblioteca** de aventuras
+  (tools) es R1-03.
 - No hay todavía tools que el LLM pueda invocar para leer/escribir estado (F3.3+).
 - No hay bloqueo de concurrencia (un único proceso de juego por campaña).
 - El `Evento` auditable y su log JSONL llegan en F3.5.

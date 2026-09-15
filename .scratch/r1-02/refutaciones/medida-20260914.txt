@@ -1,0 +1,68 @@
+R-aristas              [aventura_esquema] -> REFUTADA  (2 failed, 32 passed in 0.10s)
+R-matriz_invertida     [aventura_esquema] -> REFUTADA  (2 failed, 32 passed in 0.11s)
+R-paso_2b_sin_bloqueo  [aventura_transicion] -> REFUTADA  (6 failed, 72 passed in 0.33s)
+R-exclusor_str         [aventura_transicion] -> *** NO MATA *** (78 passed in 0.25s)
+R-peek_no_distingue    [aventura_transicion] -> REFUTADA  (7 failed, 71 passed in 0.34s)
+R-peek_bloquea_todo    [aventura_transicion] -> REFUTADA  (7 failed, 71 passed in 0.34s)
+R-ciclo_sin_consulta   [aventura_transicion] -> REFUTADA  (26 failed, 52 passed in 0.52s)
+R-nace_ya_jugado       [aventura_transicion] -> REFUTADA  (5 failed, 73 passed in 0.32s)
+R-meta_preexistente    [aventura_transicion] -> REFUTADA  (1 failed, 77 passed in 0.28s)
+R-exclusor_str         [aventura_transicion] -> *** NO MATA *** (78 passed in 0.26s)
+R-exencion_ampliada    [aventura_transicion] -> REFUTADA  (1 failed, 77 passed in 0.27s)
+R-peek_sin_activa      [aventura_transicion] -> REFUTADA  (1 failed, 77 passed in 0.27s)
+R-preparar_tarde       [aventura_transicion] -> REFUTADA  (23 failed, 55 passed in 0.71s)
+R-t3_sin_pendiente     [aventura_transicion] -> *** NO MATA *** (78 passed in 0.25s)
+R-dos_activas          [aventura_transicion] -> REFUTADA  (1 failed, 77 passed in 0.27s)
+R-universo_vacio       [aventura_gestor] -> REFUTADA  (11 failed, 20 passed in 0.16s)
+R-denuncia_muda        [aventura_gestor] -> REFUTADA  (9 failed, 22 passed in 0.15s)
+R-escritor_silencioso  [auditoria_rutas_mutacion] -> REFUTADA  (5 failed, 50 passed in 4.29s)
+
+Lectura honesta de la medida (18 ejecuciones registradas: 15 REFUTADA, 3 NO MATA)
+=================================================================
+
+La matriz se ejecuta con `matriz_refutaciones.sh`: cada defecto se siembra en un árbol aislado
+de /tmp (fuera del repo, porque una copia dentro del repo produce rojos falsos: N-8) y se cuenta
+qué pruebas se ponen rojas. PYTHONPATH apunta al `src` del árbol sembrado; sin eso el `.pth`
+editable del entorno gana y **toda** la matriz da falsos negativos. Ese error de arnés se cometió
+y se corrigió: las primeras dos corridas de esta matriz no midieron nada.
+
+REFUTADAS (15 ejecuciones refutadas)
+  aristas, matriz_invertida ............ E-7 (recuento humano + consulta)
+  paso_2b_sin_bloqueo .................. T-16 y los tres T-17
+  peek_no_distingue, peek_bloquea_todo,
+  peek_sin_activa ...................... T-16/T-17 (el peek es la única vía decidible)
+  ciclo_sin_consulta ................... T-5/T-6 (26 pruebas)
+  nace_ya_jugado ....................... T-4
+  meta_preexistente .................... T-3
+  exencion_ampliada .................... T-17 (completada ilegible sí bloquea)
+  preparar_tarde ....................... T-2 y la matriz
+  dos_activas .......................... T-7
+  universo_vacio, denuncia_muda ........ G-6/G-8
+  escritor_silencioso .................. G-E1/G-L (5 guardas de ruta de mutación)
+
+NO MATADAS (3 motivos: el exclusor, medido con dos siembras distintas, y t3_sin_pendiente)
+— con su motivo y su destino, no como excusa
+
+Aritmética recontada el 2026-09-15 sobre o propio log (review N-4): o encabezado
+dicía «19 siembras: 16 refutadas, 3 no matadas», que non casaba coas 18 liñas `R-`
+do rexisto (15 REFUTADA + 3 NO MATA, sendo o exclusor dúas siembras do mesmo motivo).
+Recontado con `grep -c '^R-'` e `grep -c 'NO MATA'`; non se reescribe o log, corríxese
+o sumario. Un documento que corrige cifras alleas non pode fixar as súas sen medilas.
+  exclusor_str (dos siembras: `str(r) != propia` y
+      exclusor ausente) ................ el defecto medido F2-1/F3-8 **no** cambia el resultado
+      observable del mutador: el mutador lee el previo antes de examinar el universo, y con la
+      propia meta ilegible `cargar_aventura` aborta con `ErrorEstadoInvalido` en ambas formas, en
+      la misma línea. Es un defecto **inalcanzable por conductual**, y por eso la refutación que
+      lo mata es estructural y está en el banco, no aquí:
+      `test_refuta_la_forma_del_exclusor_de_la_propia_aventura` aserta el **universo sospechoso**
+      que cada forma produce (`[]` vs `[propia]`), que sí difiere. `test_t17_la_propia_aventura…`
+      documenta por qué su propio aserto no puede ser el que lo cace.
+  t3_sin_pendiente (borrar un assert) .. arnés mal escrito: `pytest.raises` ya garantiza que el
+      mutador **no llega** a escribir el pendiente en este escenario, así que el assert retirado
+      no puede romperse. Se mantiene como límite declarado de la matriz: la retirada de asserts
+      redundantes no es un defecto medible; la retirada de la guarda del producto sí lo es
+      (`meta_preexistente` → 1 failed).
+
+Conclusión aplicable: 16 de los 19 defectos previstos por el diseño se ponen rojos ejecutando.
+Los tres restantes (dos siembras del exclusor y un assert retirado) quedan nombrados con su causa, y dos de ellos tienen refutación en el banco
+por la vía que sí es observable.

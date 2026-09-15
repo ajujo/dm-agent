@@ -25,8 +25,9 @@ from pydantic import BaseModel, ConfigDict, Field, field_validator, model_valida
 
 from dm_agent.esquemas.comun import CadenaNoVacia
 
-#: Versión del formato de `meta.json`. Sube a 2 cuando R1-02 añada `aventura_activa_id`,
-#: y ese bump lleva su migración en `scripts/migraciones/` (AGENTS.md §10).
+#: Versión del formato de `meta.json`. Sube a 2 cuando R1-03 añada el puntero a la
+#: aventura activa, y ese bump lleva su migración en `scripts/migraciones/`
+#: (AGENTS.md §10).
 VERSION_ESQUEMA_CAMPAÑA = 1
 
 

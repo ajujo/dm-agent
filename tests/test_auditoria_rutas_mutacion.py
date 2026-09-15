@@ -447,6 +447,7 @@ ESCRITORES_ESTADO_DE_CAMPAÑA = {
     "escribir_ficha_por_texto",
     "escribir_estado_partida_por_texto",
     "escribir_meta_por_texto",
+    "escribir_meta_aventura_por_texto",
     "guardar_por_texto",
     "escribir_lista_en",
 }
@@ -560,6 +561,10 @@ _ESCRITORES_SIN_EVENTO = {
     # y la tabla es la única que dice qué fichero puede escribirse sin evento. No es decorativa
     # y no es un `⊆`: con `⊆` olvidar la fila sería invisible, que es el agujero que G-E repara.
     "escribir_meta_por_texto": "meta.json",
+    # R1-02 paso 5. Mismo motivo: `escribir_meta_aventura_por_texto` está en el árbol y es el
+    # único punto que escribe `aventuras/<aid>/meta.json`. Su ausencia sería roja por G-E1
+    # (rojo medido: N-1) y por el blanco de abajo (rojo medido: N-5).
+    "escribir_meta_aventura_por_texto": "aventuras/<aventura_id>/meta.json",
 }
 
 
@@ -1137,11 +1142,18 @@ def test_los_escalones_sin_log_no_decan_a_un_escritor_por_duplicado() -> None:
     `fichas/*.json`, así que no hay un camino lateral que escribir sin evento y sin
     que nadie lo nombre. Un segundo escritor del mismo fichero seria un permiso que
     la auditoria no ve.
+
+    El invariante completo (SPEC R1-02 §9.0): cada patron (fichero) de
+    `_ESCRITORES_SIN_EVENTO` tiene **exactamente UN** escritor en el arbol, y el conjunto de
+    pares `patron -> {escritor}` que el arbol deriva es **igual** a la tabla humana: ni un
+    patron con dos escritores (eso seria un permiso lateral que la auditoria no ve), ni un
+    patron sin escritor (eso seria una fila que miente).
     """
     assert _escritores_sin_evento_por_escritor() == {
         "fichas/*.json": {"escribir_ficha_por_texto"},
         "estado_partida.json": {"escribir_estado_partida_por_texto"},
         "meta.json": {"escribir_meta_por_texto"},
+        "aventuras/<aventura_id>/meta.json": {"escribir_meta_aventura_por_texto"},
     }
 
 
@@ -2645,11 +2657,17 @@ def test_ge1_refuta_un_escritor_sin_fila_en_la_tabla() -> None:
 
     # El mismo árbol, visto por la guarda antigua: verde. No se cuenta como victoria del negro,
     # es la ceguera que G-E1 repara, y se reproduce aquí en vez de citarla de la pasada 4.
-    assert _escritores_sin_evento_por_escritor() == {
-        "fichas/*.json": {"escribir_ficha_por_texto"},
-        "estado_partida.json": {"escribir_estado_partida_por_texto"},
-        "meta.json": {"escribir_meta_por_texto"},
-    }
+    #
+    # **Derivado, no escrito a mano** (SPEC R1-02 §9.1). La fórmula de la v2 —`dict(...)` menos
+    # la fila que el negro está retirando— es incorrecta y deja el test **permanentemente**
+    # rojo: el filtro de `_escritores_sin_evento_por_escritor` usa la **variable de módulo**
+    # `_ESCRITORES_SIN_EVENTO`, no la local `con_escritor_sin_tabla`, así que lo que mide sigue
+    # siendo el árbol con la tabla completa (refutado: N-7). Lo correcto es derivar del global
+    # completo, y el aserto de cordura de no-vacuidad es lo que impide que la derivación se
+    # vuelva un `assert True` si alguien vacía la tabla.
+    esperado = {patrón: {nombre} for nombre, patrón in _ESCRITORES_SIN_EVENTO.items()}
+    assert len(esperado) >= 3  # aserto de cordura: la derivación no es vacía
+    assert _escritores_sin_evento_por_escritor() == esperado
 
 
 def test_gx_el_allowlist_no_puede_contener_rutas_inexistentes() -> None:
@@ -2720,7 +2738,7 @@ def test_gl_el_vocabulario_humano_casa_con_lo_que_el_arbol_derivada() -> None:
     """
     assert _definiciones_de_escritores() == ESCRITORES_ESTADO_DE_CAMPAÑA
     # Sana: el universal no es ∅ ni de un árbol vacío ni de una forma que no casa con nada.
-    assert len(ESCRITORES_ESTADO_DE_CAMPAÑA) == 5
+    assert len(ESCRITORES_ESTADO_DE_CAMPAÑA) == 6
 
 
 def _renombrar_por_derivación(raiz: Path = SRC) -> set[str]:
@@ -2831,6 +2849,39 @@ def test_gl_refuta_una_tool_que_escribe_meta_json(tmp_path: Path) -> None:
 
     assert {_pareja_de_marca(v) for v in _auditar_copia(copia, {"GL"})} == {
         ("herramientas/_negro_meta.py", "escribir_meta_por_texto")
+    }
+    assert _auditar_arbol({"GL"}) == []
+
+
+def test_gl_refuta_una_tool_que_escribe_meta_aventura(tmp_path: Path) -> None:
+    """Negro R1-02: una tool escribe `aventuras/<aid>/meta.json` sin evento → 1 marca.
+
+    Es el negro que justifica que R1-02 añada un **escritor nombrado** en vez de dejar que
+    una tool future escriba la meta de aventura por su cuenta. §2.3 lo ejecutó: escribir
+    `aventuras/<aid>/meta.json` a mano desde `herramientas/` produce **cero** marcas en las
+    nueve reglas, así que lo que contiene la escritura lateral es que el escritor exista con
+    un nombre del vocabulario de G-L y la guarda esté encima.
+
+    El **primer** assert es el aserto de montaje que exige C-16. Sin él, un montaje roto
+    colapsa con `ValueError: nadie define el escritor … permiso huérfano (ver GB2)`
+    (`_dueno_del_escritor`), que es un negro colapsado y no una refutación: artefacto N-3.
+    Con él, el mismo montaje roto es un `AssertionError` **sobre el montaje**.
+
+    Se aserta el conjunto de marcas con `{(_modulo(v), _marca(v)) …}` —el helper que fija
+    §9/§11.4, no `_pareja_de_marca`, que recorta el prefijo `gestor.`— y se aserta aparte
+    que el árbol real sigue limpio, para que el negro no pueda darse por bueno con el
+    escáner apagado.
+    """
+    copia = _montar_copia(tmp_path)
+    assert "escribir_meta_aventura_por_texto" in _definiciones_de_escritores(copia)
+    (copia / "herramientas/_negro_aventura.py").write_text(
+        "def escribir(gestor, campaña_id, aventura_id, texto):\n"
+        "    return gestor.escribir_meta_aventura_por_texto(campaña_id, aventura_id, texto)\n",
+        encoding="utf-8",
+    )
+
+    assert {(_modulo(v), _marca(v)) for v in _auditar_copia(copia, {"GL"})} == {
+        ("herramientas/_negro_aventura.py", "gestor.escribir_meta_aventura_por_texto")
     }
     assert _auditar_arbol({"GL"}) == []
 

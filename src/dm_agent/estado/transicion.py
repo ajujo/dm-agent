@@ -48,6 +48,7 @@ from typing import Any, Literal
 
 from pydantic import BaseModel, ValidationError
 
+from dm_agent.esquemas.aventura import Aventura, AventuraEstado, es_transicion_legal
 from dm_agent.esquemas.campaña import Campaña
 from dm_agent.esquemas.combate import CombateNarrativo
 from dm_agent.esquemas.entidades import EntidadBase
@@ -74,6 +75,7 @@ from dm_agent.estado.eventos import EventoDivergente, RegistroEventosEstado
 from dm_agent.estado.gestor import (
     _FICHERO_META,
     GestorEstado,
+    texto_aventura_persistido,
     texto_meta_persistido,
 )
 from dm_agent.estado.io import _crear_exclusivo
@@ -128,6 +130,21 @@ ESCRITORES_AUTORIZADOS = (
     _ESCRITORES_ESTADO,
 )
 
+#: Token del ciclo de aventura. Es **informativo** y vive **fuera** de las dos tablas del
+#: conmutador (`ESCRITORES_ESTADO` y `ESCRITORES_AUTORIZADOS`), por el mismo motivo exacto por el
+#: que `ESCRITOR_CAMPAÑA` está fuera: una tabla de rutas capaz de resolver
+#: `aventuras/<aid>/meta.json` es una vía capaz de crear una aventura o de cambiarle el estado
+#: con **cero** eventos, y eso es I-4. `guardar_aventura` y `cambiar_estado_aventura` resuelven
+#: su destino con `gestor.ruta_meta_aventura(...)` y escriben con
+#: `gestor.escribir_meta_aventura_por_texto(...)`, así que tampoco necesitan entrar.
+#:
+#: Se declara **a pesar de ser informativo** (A-9) porque el valor ya existe como literal en el
+#: pendiente (`ruta_rel`) y en el dueño del fichero; nombrarlo es lo que hace visible en el diff
+#: que el token NO entró en la tabla. `test_escribir_aventura_es_informativo_y_no_entra_en_las_
+#: dos_tablas` aserta las dos ausencias, y `test_guardar_estado_no_puede_escribir_la_meta_...`
+#: lo pulsa conductualmente.
+ESCRITOR_AVENTURA = "aventuras"
+
 #: Los escritores que sabe resolver el par `escritor` (`_ruta_del_escritor` /
 #: `_escribir_por_texto`): los dos estados delegables de `GestorEstado`. Se declara **aquí y no
 #: derivada** porque es la tabla que G-C2 confronta con las dos ramas del par: si se derivara de
@@ -176,6 +193,20 @@ METODO_DE_ENTIDAD: dict[GuardarEntidad, NombreMetodo] = dict(METODO_DE_ESCRITOR)
 _RUTA_REL_ENTIDAD: dict[GuardarEntidad, str] = {
     entidad: f"{_ESCRITORES_ENTIDAD}/{FICHEROS_ENTIDAD[entidad]}" for entidad in METODO_DE_ESCRITOR
 }
+
+
+def _ruta_rel_aventura(aventura_id: str) -> str:
+    """La `ruta_rel` que el pendiente declara para una meta de aventura.
+
+    Función y no constante: a diferencia de las entidades (un fichero por tipo, por eso
+    `_RUTA_REL_ENTIDAD` es un `dict`), las aventuras son **un fichero por instancia**, así que
+    la ruta depende del `id`. Compone el token informativo del conmutador con el nombre de
+    fichero que declara el **dueño** (`_FICHERO_META` importado de `gestor.py`) y no un literal
+    recomposto: dos literales que coinciden "por casualidad" son dos literales que pueden dejar
+    de coincidir, y entonces `_ruta_del_pendiente` buscaría la huella donde el paso de escritura
+    nunca escribió (T-13).
+    """
+    return f"{ESCRITOR_AVENTURA}/{aventura_id}/{_NOMBRE_META}"
 
 
 class EscritorNoCableado(RuntimeError):
@@ -597,6 +628,217 @@ class GestorTransiciones:
         self.gestor.escribir_meta_por_texto(campaña.id, texto)
         self._commit(paso, eventos_lista)
         return self.gestor.cargar_campaña(campaña.id)
+
+    def guardar_aventura(
+        self,
+        aventura: Aventura,
+        eventos: Sequence[Evento],
+        *,
+        tool: str | None = None,
+    ) -> Aventura:
+        """Crea una aventura por **transición** (§7.1): el escalón con ≥1 evento.
+
+        Espejo de `guardar_campaña` y con su misma nota de honestidad: el primitivo
+        `GestorEstado.escribir_meta_aventura_por_texto` sigue existiendo y sigue siendo llamable
+        en directo (está autorizado para montar escenarios de test), así que lo que este escalón
+        aporta no es ser el único camino posible sino el único que valida, abre pendiente con
+        huella, exige un hecho del juego y deja el registro auditable. La contención es una lista
+        de módulos (`PERMITIDOS_GL`), no una imposibilidad estructural (R-3).
+
+        El orden **es** la garantía:
+
+        1. `_preparar` — ≥1 evento, `id` únicos y cero divergencia con el log, **antes** de
+           cualquier escritura: un lote vacío no deja aventura prometida ni pendiente.
+        2. Cero sobrescritura: si la meta ya existe, `TransicionInterrumpida` con cero
+           escrituras. Crear es un hecho único.
+        3. Cero nacimiento jugado: `estado != BORRADOR` se rechaza. Nadie nace `completada`.
+        4. `_validar` — round-trip del **texto**, así que el conmutador no puede escribir una
+           versión de esquema que no sabe leer (I-7).
+        5. `_abrir` con `ruta_rel=aventuras/<id>/meta.json` y la huella de ese texto.
+        6. El paso de estado delega en el escritor del dueño.
+        7. `_commit`.
+
+        No hay parámetro `aventura_id` a propósito: el destino sale de `aventura.id`, igual que
+        en el contenedor, así que es imposible escribir por construcción una meta cuyo `id` sea
+        el de otro directorio. La lectura lo contrasta igualmente (`cargar_aventura`).
+
+        `referencia` es `None`: una aventura no apunta a ningún combate.
+        """
+        eventos_lista = self._preparar(aventura.campaña_id, eventos)
+        destino = self.gestor.ruta_meta_aventura(aventura.campaña_id, aventura.id)
+        if destino.exists():
+            raise TransicionInterrumpida(
+                f"la aventura {aventura.id!r} ya existe en {destino}; crear es un hecho único "
+                "y sus metadatos no se reescriben por esta vía"
+            )
+        if aventura.estado is not AventuraEstado.BORRADOR:
+            raise TransicionInterrumpida(
+                f"no se nace ya jugado: la aventura {aventura.id!r} declara "
+                f"{aventura.estado.value!r} y toda aventura empieza en "
+                f"{AventuraEstado.BORRADOR.value!r}"
+            )
+        texto = self._validar(aventura, texto_aventura_persistido(aventura))
+        paso = self._abrir(
+            aventura.campaña_id,
+            tool=tool or self._nombre_tool(eventos_lista, "aventura.crear"),
+            # La `ruta_rel` del pendiente se compone con el mismo `id` con el que el dueño
+            # resolvió `destino` arriba: dos literales que coinciden "por casualidad" son dos
+            # literales que pueden dejar de coincidir, y entonces la reparación buscaría la
+            # huella en otro sitio y descartaría una transición sana (§7.5, T-13).
+            ruta_rel=_ruta_rel_aventura(aventura.id),
+            huella=_huella(texto),
+            eventos=eventos_lista,
+        )
+        # El paso de estado escribe en el **escritor del dueño**, no en una rama de la tabla de
+        # rutas del conmutador: el token `aventuras` está fuera de `ESCRITORES_ESTADO` a
+        # propósito, y una rama aquí sería la vía de creación con cero eventos que I-4 prohíbe.
+        self.gestor.escribir_meta_aventura_por_texto(aventura.campaña_id, aventura.id, texto)
+        self._commit(paso, eventos_lista)
+        escrita = self.gestor.cargar_aventura(aventura.campaña_id, aventura.id)
+        if escrita is None:
+            raise TransicionInterrumpida(
+                f"la aventura {aventura.id!r} no aparece en {destino} tras comitar la "
+                "transición: el fichero no contiene lo que se escribió"
+            )
+        return escrita
+
+    def cambiar_estado_aventura(
+        self,
+        campaña_id: str,
+        aventura_id: str,
+        estado_nuevo: AventuraEstado,
+        eventos: Sequence[Evento],
+        *,
+        tool: str | None = None,
+    ) -> Aventura:
+        """Conmuta el `estado` de una aventura por el ciclo (A-3) con ≥1 evento.
+
+        Único mutador del `estado`, y su firma es la garantía de que no hay un camino lateral:
+        **no admite un `Aventura` del llamador**, solo `(campaña_id, aventura_id, estado_nuevo,
+        eventos)`. Así no hay forma de llegar a un estado escribiendo un modelo entero, ni un
+        parámetro «estado nuevo» que llegue de un `dict` (A-3).
+
+        El orden de §7.2, y la validación va **toda delante**:
+
+        1. `cargar_aventura` del previo: ilegible → `ErrorEstadoInvalido` **se propaga** (no es
+           ausencia); `None` → «aventura no registrada».
+        2. Si el destino es `ACTIVA`, unicidad derivada del sistema de ficheros (A-6/A-7), con
+           **dos hechos** y cero escrituras: primero el canal de ilegibles filtrado por `peek`
+           (paso 2b, abajo), después las `activa` legibles excluida la propia.
+        3. `_preparar` — ≥1 evento antes de cualquier escritura. El lote lo construye **quien
+           llama**: el mutador no inventa eventos, igual que `guardar_ficha` y
+           `guardar_campaña`. El tipo `aventura_estado_cambiado` y su `datos` (`desde`/`hacia`)
+           son convención del llamador y están documentados en §8 y fijados por tests;
+           inventarlos aquí sería una segunda fábrica de hechos en el conmutador y un evento que
+           el llamador no pidió.
+        4. Guarda de ciclo con `es_transicion_legal`: el par de estados se nombra en el error.
+        5. El candidato sale de `model_copy`, que **no revalida** (§6.1).
+        6. `_validar` del **candidato** — es la única red que queda tras `model_copy`, y va
+           antes de abrir el pendiente.
+        7. `_abrir`, 8. escribir, 9. `_commit`.
+
+        **El paso 2b es proporcional, y eso es el punto.** Bloquear por *toda* meta ilegible
+        congela el ciclo para siempre con una sola meta podrida — no hay primitiva de reparación
+        en este ticket (R-9) — y no bloquear por ninguna permite activar una segunda aventura
+        mientras otra afirma `activa` escondida tras un fichero ilegible. El criterio decidible
+        es el `peek` pre-esquema **del mismo fichero**: `archivada` no bloquea porque es terminal
+        (esa aventura ya no puede volver a afirmar `activa`); cualquier otro valor, y el valor
+        vacío, sí bloquean porque «no sé si hay una activa» no puede responder «no hay ninguna».
+
+        El bloqueo es por **tests y lectura antes de escritura** (R-4, R-9, R-10): no hay
+        bloqueo de concurrencia, ni índice, ni `aventuras/activo.json`, ni caché del `peek`. Eso
+        sería reabrir R0-03 con otro ticket.
+        """
+        previo = self.gestor.cargar_aventura(campaña_id, aventura_id)
+        if previo is None:
+            raise TransicionInterrumpida(
+                f"la aventura {aventura_id!r} no registrada en "
+                f"{self.gestor.ruta_meta_aventura(campaña_id, aventura_id)}: no hay estado que "
+                "cambiar"
+            )
+
+        # El argumento entra **por una frontera JSON** (`str` de un `/chat/completions`), y en
+        # Python `StrEnum` hace que una cadena sea `==` a su miembro pero **no** `is` (verificado:
+        # `'activa' == AventuraEstado.ACTIVA` es True y `'activa' is AventuraEstado.ACTIVA` es
+        # False). Las tres decisiones del método se toman por `is`: la guarda de unicidad del
+        # paso 2b, la arista del ciclo y la comparación de `listar_aventuras`. Con la cadena, el
+        # paso 2b no corre, `es_transicion_legal` casa por `==`, `model_copy` **no revalida**
+        # (§6.1) y `_validar` serializa la cadena tal cual, así que el disco llega a tener
+        # **dos** metas `activa`: exactamente lo que C-4/A-6 prohíben (defecto reproducido con el
+        # probe del ticket: `aventuras activas en disco: ['av-1', 'av-2']`). Normalizar aquí es
+        # lo que hace que la comparación por `is` sea una decisión y no una suerte. Un valor que
+        # no es un estado es `TransicionInterrumpida` con **cero escrituras**, como las demás
+        # guardas del método; no se silencia ni se coacciona a un estado por defecto.
+        try:
+            estado_nuevo = AventuraEstado(estado_nuevo)
+        except ValueError as e:
+            raise TransicionInterrumpida(
+                f"{estado_nuevo!r} no es un estado de aventura; los estados son "
+                f"{[m.value for m in AventuraEstado]} (cero escrituras)"
+            ) from e
+
+        if estado_nuevo is AventuraEstado.ACTIVA:
+            # Paso 2b: solo las metas ilegibles que **aún pueden** afirmar `activa`. La propia
+            # aventura se excluye comparando `Path` contra `Path` (`aventuras_ilegibles`
+            # devuelve `Path` a propósito: con `str` la comparación sería siempre True y el
+            # exclusor un no-op silencioso, defecto medido F2-1/F3-8).
+            propia = self.gestor.ruta_meta_aventura(campaña_id, aventura_id)
+            ilegibles = [r for r in self.gestor.aventuras_ilegibles(campaña_id) if r != propia]
+            sospechosas = [
+                r
+                for r in ilegibles
+                if self.gestor.estado_en_crudo_aventura(r) != AventuraEstado.ARCHIVADA.value
+            ]
+            if sospechosas:
+                raise TransicionInterrumpida(
+                    f"no se puede activar {aventura_id!r}: hay metas de aventura ilegibles que "
+                    "aún pueden afirmar el estado activo y por tanto no pueden descartarse "
+                    f"(cero escrituras): {', '.join(str(r) for r in sospechosas)}"
+                )
+            activas = [
+                a
+                for a in self.gestor.listar_aventuras(campaña_id)
+                if a.estado is AventuraEstado.ACTIVA and a.id != aventura_id
+            ]
+            if activas:
+                raise TransicionInterrumpida(
+                    f"no se puede activar {aventura_id!r}: la aventura {activas[0].id!r} ya está "
+                    "activa y solo puede haber una (cero escrituras)"
+                )
+
+        eventos_lista = self._preparar(campaña_id, eventos)
+
+        if not es_transicion_legal(previo.estado, estado_nuevo):
+            raise TransicionInterrumpida(
+                f"la transición de {previo.estado.value!r} a {estado_nuevo.value!r} no es una "
+                f"arista del ciclo de aventura para {aventura_id!r} (cero escrituras)"
+            )
+
+        # `model_copy(update=…)` **no revalida** (§6.1, verificado sobre el restativo real del
+        # repo): ni `field_validator` ni `model_validator` corren y no hay coerción de tipos. Por
+        # eso el candidato se deriva del modelo **leído de disco** (así el ciclo no rearma
+        # `creado_en` ni el nombre, T-8) y la única red es el paso de validación de abajo, que sí
+        # corre los validadores al revalidar el texto y va antes de abrir el pendiente.
+        candidato = previo.model_copy(update={"estado": estado_nuevo})
+        # El texto es del **candidato**, no del previo: si fuera el previo, la huella del pendiente
+        # nunca coincidiría con el disco y toda transición sana se descartaría.
+        texto = self._validar(candidato, texto_aventura_persistido(candidato))
+        paso = self._abrir(
+            campaña_id,
+            tool=tool or self._nombre_tool(eventos_lista, "aventura.estado"),
+            ruta_rel=_ruta_rel_aventura(aventura_id),
+            huella=_huella(texto),
+            eventos=eventos_lista,
+        )
+        self.gestor.escribir_meta_aventura_por_texto(campaña_id, aventura_id, texto)
+        self._commit(paso, eventos_lista)
+        escrita = self.gestor.cargar_aventura(campaña_id, aventura_id)
+        if escrita is None:
+            raise TransicionInterrumpida(
+                f"la aventura {aventura_id!r} no aparece en disco tras comitar la transición: "
+                "el fichero no contiene lo que se escribió"
+            )
+        return escrita
 
     def registrar_evento(self, campaña_id: str, evento: Evento) -> None:
         """Registra un evento **sin** mutar estado (descanso corto, ataque fallido).
