@@ -283,3 +283,17 @@ Regla operativa, para que no dependa de la memoria de quien integra:
 > integración tomada y registrada: **se conservan los ocho commits** del rango y se
 > sacrifica bisectabilidad en esos dos puntos, a sabiendas y por escrito. Si se prefiere
 > el precedente de R1-01, el *squash* del rango sigue siendo la alternativa.
+
+## Política de delegación de implementación
+
+Para tickets divididos en waves de implementación:
+
+- El agente parent actúa como orquestador.
+- Cada wave que modifique código de producto debe despacharse explícitamente al subagente `implementer`.
+- El parent no debe implementar directamente una wave salvo:
+  1. fallo o bloqueo explícito del `implementer`; o
+  2. una corrección mínima posterior a un finding reproducido empíricamente.
+- `worker` se usa para investigación, sondas y tareas auxiliares que no sean la implementación principal de una wave.
+- `reviewer`, `code-reviewer` y `conformance-reviewer` deben ejecutarse como subagentes reales; el análisis del parent no sustituye esas revisiones cuando el workflow las exige.
+- El routing de modelos pertenece a la configuración central. Los prompts deben seleccionar roles, no nombres de modelos ni aliases ad hoc.
+- Tras cada dispatch, el parent debe validar el resultado del subagente antes de aceptarlo, corregirlo o incorporarlo.
