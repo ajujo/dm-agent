@@ -1,0 +1,53 @@
+$ PYTHONPATH=/tmp/sonda-f2-r2/src python -m pytest /tmp/sonda-f2-r2/tests/test_aventura_mutador.py -q
+# Sonda bajo /tmp: copia de src/ y tests/ con la firma de aventura() cambiada a
+# (campaña_id, aventura: Aventura, estado_nuevo, eventos, *, tool) — el negro del SPEC §11.
+..F.                                                                     [100%]
+=================================== FAILURES ===================================
+_______________ test_ta_3_aventura_no_admite_modelo_del_llamador _______________
+
+tmp_path = PosixPath('/tmp/pytest-of-ajujo/pytest-1523/test_ta_3_aventura_no_admite_m0')
+
+    def test_ta_3_aventura_no_admite_modelo_del_llamador(tmp_path: Path):
+        """T-A-3: espejo de `cambiar_estado_aventura` / ADR-0009 D-1.
+    
+        El conductual es `TransicionInterrumpida` y no `TypeError`: `Aventura` es
+        `BaseModel`, su coerción al enum lanza `ValueError` y el conmutador la traduce a
+        `TransicionInterrumpida` (contrato espejo ya pinado en
+        `tests/test_aventura_transicion.py:1682`). El negro de SPEC §11 sigue cubierto:
+        en él el `Aventura` entra como cuarto posicional, así que el aserto estructural
+        de aridad falla antes de llegar al conductual.
+        """
+        MutadorAventura, _ = _nombres_aun_ausentes()
+    
+        # Montaje: la clase base ya existe y tiene los tres `_directo_*` de las otras
+        # familias; si esto falla, el aserto estructural abajo mira una clase vacía.
+        assert issubclass(MutadorAventura, AdaptadorTransicion)
+        for nombre_directo in ("_directo_ficha", "_directo_combate", "_directo_entidad"):
+            assert hasattr(AdaptadorTransicion, nombre_directo), (
+                f"montaje roto: AdaptadorTransicion no tiene {nombre_directo}"
+            )
+    
+        # Estructural: la firma resuelve los parámetros que SPEC §5.1 fija y ningún
+        # hint de PARÁMETRO es `Aventura`. Las anotaciones de `mutaciones.py` son cadenas
+        # (`from __future__ import annotations`), así que se resuelven con
+        # `typing.get_type_hints` antes de asertar: comparar la cadena "Aventura" con
+        # la clase sería un aserto sin dientes.
+        sig = inspect.signature(MutadorAventura.aventura)
+>       assert list(sig.parameters) == [
+            "self",
+            "campaña_id",
+            "aventura_id",
+            "estado_nuevo",
+            "eventos",
+            "tool",
+        ], f"firma de aventura() inesperada: {list(sig.parameters)}"
+E       AssertionError: firma de aventura() inesperada: ['self', 'campaña_id', 'aventura', 'estado_nuevo', 'eventos', 'tool']
+E       assert ['self', 'cam...ntos', 'tool'] == ['self', 'cam...ntos', 'tool']
+E         
+E         At index 2 diff: 'aventura' != 'aventura_id'
+E         Use -v to get more diff
+
+/tmp/sonda-f2-r2/tests/test_aventura_mutador.py:238: AssertionError
+=========================== short test summary info ============================
+FAILED ../../../../../tmp/sonda-f2-r2/tests/test_aventura_mutador.py::test_ta_3_aventura_no_admite_modelo_del_llamador
+1 failed, 3 passed in 0.23s

@@ -1,0 +1,35 @@
+$ python -m pytest "tests/test_aventura_mutador.py::test_ta_4_no_hay_directo_aventura_en_adaptador" -q
+F                                                                        [100%]
+=================================== FAILURES ===================================
+________________ test_ta_4_no_hay_directo_aventura_en_adaptador ________________
+
+    def test_ta_4_no_hay_directo_aventura_en_adaptador():
+        """T-A-4: no se añade `_directo_aventura` a `AdaptadorTransicion`.
+    
+        Implementarlo obligaría a llamar al escritor sin evento desde `nucleo/`,
+        que no está en `AUTORIZADOS_A_ESCRIBIR`.
+        """
+        # T-A-4 es estructural: comprueba una ausencia en la clase base.
+        # No necesita importar MutadorAventura, pero lo hace para que el rojo
+        # sea consistente con los otros tres casos (mismo import fallido).
+>       _nombres_aun_ausentes()
+
+tests/test_aventura_mutador.py:255: 
+_ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ 
+
+    def _nombres_aun_ausentes():
+        """Resuelve `MutadorAventura` y `SinConmutadorDeTransicion`, aún sin implementar.
+    
+        El import vive aquí (no a nivel de módulo) **para que el rojo sea asignable a
+        un caso**: cada test falla por su propio `ImportError`, no por un fallo de
+        colección del fichero entero. **No** es un `importorskip` ni un `skip`: no
+        silencia nada; si los nombres ya existen, el import pasa y el test corre y
+        aserta normalmente.
+        """
+>       from dm_agent.nucleo.mutaciones import MutadorAventura, SinConmutadorDeTransicion
+E       ImportError: cannot import name 'MutadorAventura' from 'dm_agent.nucleo.mutaciones' (/home/ajujo/Lab/Workspace/dm-agent/src/dm_agent/nucleo/mutaciones.py)
+
+tests/test_aventura_mutador.py:84: ImportError
+=========================== short test summary info ============================
+FAILED tests/test_aventura_mutador.py::test_ta_4_no_hay_directo_aventura_en_adaptador
+1 failed in 0.16s

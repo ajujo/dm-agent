@@ -49,6 +49,7 @@ from __future__ import annotations
 from collections.abc import Sequence
 from typing import Any, cast
 
+from dm_agent.esquemas.aventura import Aventura, AventuraEstado
 from dm_agent.esquemas.combate import CombateNarrativo
 from dm_agent.esquemas.entidades import EntidadBase
 from dm_agent.esquemas.evento import Evento
@@ -68,9 +69,11 @@ from dm_agent.memoria.entidades import GestorEntidadesNarrativas
 
 __all__ = [
     "AdaptadorTransicion",
+    "MutadorAventura",
     "MutadorCombate",
     "MutadorEntidad",
     "MutadorFicha",
+    "SinConmutadorDeTransicion",
     "SinRegistroDeEventos",
     "guardar_ficha_sin_conmutador",
     "transiciones_de_bucle",
@@ -102,6 +105,21 @@ class SinRegistroDeEventos(TransicionInterrumpida):
     lectura: "sin conmutador" es una condicion normal del adaptador, "sin log" es una
     configuracion incompleta, y confundir las dos es lo que permitio escribir fichas
     sin auditar.
+    """
+
+
+class SinConmutadorDeTransicion(TransicionInterrumpida):
+    """La familia de aventura no tiene camino directo: sin conmutador no hay escritura.
+
+    Hermana exacta de `SinRegistroDeEventos` (mismo modulo, mismo padre): ambas son
+    subtipos de `TransicionInterrumpida` y ambas las lanza el adaptador antes de tocar
+    disco, como tool-error (`ok=False`) con cero escrituras. La diferencia es la cosa que
+    falta: ahi no hay donde registrar el hecho; aqui no existe ningun camino por el que la
+    aventura pueda escribirse sin pendiente, porque el unico escritor de
+    `aventuras/<aid>/meta.json` esta fuera de `AUTORIZADOS_A_ESCRIBIR` para `nucleo/`
+    y `herramientas/`. El gate que la lanza (`MutadorAventura._gate_conmutador`) es
+    adicional al heredado: una tool puede tener registro de eventos y no tener conmutador,
+    y en ese hueco `_directo_ficha` tiene camino mientras la aventura no lo tiene.
     """
 
 
@@ -582,6 +600,94 @@ class MutadorEntidad(AdaptadorTransicion):
         tool: str | None = None,
     ) -> EntidadBase:
         return self.guardar_entidad(campaña_id, tipo_entidad, entidad, eventos, tool=tool)
+
+
+class MutadorAventura(AdaptadorTransicion):
+    """Adaptador de las tools que crean o conmutan una `Aventura`.
+
+    A diferencia de las otras tres familias, este adaptador NO tiene camino directo:
+    el unico escritor de `aventuras/<aid>/meta.json` es
+    `GestorEstado.escribir_meta_aventura_por_texto`, y llamarlo desde `nucleo/` no esta
+    en `AUTORIZADOS_A_ESCRIBIR`. Sin conmutador no hay escritura posible, y eso se
+    comprueba aqui, en el unico sitio que todas las rutas de la familia atraviesan:
+    el gate corre antes de delegar, nunca dentro de una via de escritura.
+
+    No redefine `__init__`: la base ya acepta `gestor`, `registro_eventos` y
+    `transiciones` (keyword-only), y fabricar un conmutador en silencio esta prohibido
+    por la property `transiciones`. La firma de `aventura()` no admite un `Aventura` del
+    llamador (espejo de `cambiar_estado_aventura`, ADR-0009 D-1): asi es imposible llegar
+    a un estado escribiendo un modelo entero. Tanto esta clase como
+    `SinConmutadorDeTransicion` entran en `__all__`: son la superficie publica que
+    `herramientas/aventura.py` consume desde el paso siguiente.
+    """
+
+    def _gate_conmutador(self, sustantivo: str, objeto_id: str, campaña_id: str) -> None:
+        """Sin conmutador no hay mutacion de aventura: cero escrituras.
+
+        Adicional al `_gate_log` heredado (que mira `registro_eventos`) y no lo
+        sustituye: el gate de la base deja pasar una fixture con log pero sin cablear, que es
+        exactamente el caso donde la aventura no tiene camino directo. Un solo `raise` para
+        las tres vias del adaptador, como el de la base.
+        """
+        if self.transiciones is not None:
+            return
+        raise SinConmutadorDeTransicion(
+            f"no se puede mutar {sustantivo} {objeto_id!r} de la campana {campaña_id!r}: "
+            "no hay conmutador de transiciones cableado, y la aventura no tiene camino "
+            "directo (su escritor crudo no es alcanzable desde nucleo/ ni herramientas/). "
+            "Cero escrituras; cablea `GestorTransiciones` en el bucle."
+        )
+
+    def aventura(
+        self,
+        campaña_id: str,
+        aventura_id: str,
+        estado_nuevo: AventuraEstado,
+        eventos: Sequence[Evento],
+        *,
+        tool: str | None = None,
+    ) -> Aventura:
+        """Conmuta el `estado` de una aventura; delega íntegra en el conmutador.
+
+        No construye un `Aventura`, no hace `model_copy` y no toca `GestorEstado`: la
+        unicidad, la guarda de arista y el ≥1 evento los decide
+        `GestorTransiciones.cambiar_estado_aventura`, que es la unica autoridad del ciclo.
+        Devuelve la aventura releida por el conmutador (mismo tipo que
+        `cambiar_estado_aventura`), así que la anotacion de retorno es la firma
+        canónica del SPEC §5.1; lo que queda fuera de esta firma es un `Aventura`
+        inyectado por el llamador, y eso lo pinan los parámetros, no el retorno.
+        """
+        self._gate_conmutador("la aventura", aventura_id, campaña_id)
+        # El gate ya acoto a `transiciones is not None`; en la familia de aventura
+        # ese es el unico camino (no hay `_directo_aventura`), así que tras el gate
+        # el local no puede ser `None`: se estrecha con `cast`, el mismo idiom que
+        # usa `_directo_ficha` para el gestor.
+        transicion = cast(GestorTransiciones, self.transiciones)
+        return transicion.cambiar_estado_aventura(
+            campaña_id, aventura_id, estado_nuevo, eventos, tool=tool
+        )
+
+    def crear(
+        self,
+        aventura: Aventura,
+        eventos: Sequence[Evento],
+        *,
+        tool: str | None = None,
+    ) -> Aventura:
+        """Crea una aventura por transición; delega íntegra en el conmutador."""
+        self._gate_conmutador("la aventura", aventura.id, aventura.campaña_id)
+        # Mismo estrechamiento que `aventura`: tras el gate no hay otro camino.
+        transicion = cast(GestorTransiciones, self.transiciones)
+        return transicion.guardar_aventura(aventura, eventos, tool=tool)
+
+    def registrar(self, campaña_id: str, evento: Evento) -> None:
+        """La vía del evento sin mutación, espejo de `MutadorFicha.registrar`.
+
+        Un evento suelto no muta la aventura, asi que el gate de conmutador no lo
+        corta: sigue yendo por el conmutador cuando lo hay (deja pendiente y es recuperable
+        por `id`) y se apenda directo si no, con el mismo dedupe que la base.
+        """
+        self.registrar_evento(campaña_id, evento)
 
 
 def transiciones_de_bucle(

@@ -1,0 +1,35 @@
+$ python -m pytest "tests/test_aventura_mutador.py::test_ta_3_aventura_no_admite_modelo_del_llamador" -q
+F                                                                        [100%]
+=================================== FAILURES ===================================
+_______________ test_ta_3_aventura_no_admite_modelo_del_llamador _______________
+
+tmp_path = PosixPath('/tmp/pytest-of-ajujo/pytest-1475/test_ta_3_aventura_no_admite_m0')
+
+    def test_ta_3_aventura_no_admite_modelo_del_llamador(tmp_path: Path):
+        """T-A-3: espejo de `cambiar_estado_aventura` / ADR-0009 D-1.
+    
+        La firma de `aventura()` no tiene un parámetro que acepte un `Aventura`.
+        Comprobación estructural (inspect) + TypeError al pasar uno.
+        """
+>       MutadorAventura, _ = _nombres_aun_ausentes()
+                             ^^^^^^^^^^^^^^^^^^^^^^^
+
+tests/test_aventura_mutador.py:195: 
+_ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ 
+
+    def _nombres_aun_ausentes():
+        """Resuelve `MutadorAventura` y `SinConmutadorDeTransicion`, aún sin implementar.
+    
+        El import vive aquí (no a nivel de módulo) **para que el rojo sea asignable a
+        un caso**: cada test falla por su propio `ImportError`, no por un fallo de
+        colección del fichero entero. **No** es un `importorskip` ni un `skip`: no
+        silencia nada; si los nombres ya existen, el import pasa y el test corre y
+        aserta normalmente.
+        """
+>       from dm_agent.nucleo.mutaciones import MutadorAventura, SinConmutadorDeTransicion
+E       ImportError: cannot import name 'MutadorAventura' from 'dm_agent.nucleo.mutaciones' (/home/ajujo/Lab/Workspace/dm-agent/src/dm_agent/nucleo/mutaciones.py)
+
+tests/test_aventura_mutador.py:84: ImportError
+=========================== short test summary info ============================
+FAILED tests/test_aventura_mutador.py::test_ta_3_aventura_no_admite_modelo_del_llamador
+1 failed in 0.16s

@@ -1,0 +1,4 @@
+$ python -m pytest "tests/test_aventura_mutador.py::test_ta_1b_sin_conmutador_lanza_y_no_toca_disco" -q
+.                                                                        [100%]
+1 passed in 0.11s
+

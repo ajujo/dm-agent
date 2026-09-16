@@ -1,0 +1,9 @@
+SONDA F5 (negro ensanchamiento de hint, copia /tmp/sonda-f5-w2)
+comando: PYTHONPATH=/tmp/sonda-f5-w2/src python -m pytest tests/test_aventura_mutador.py::test_ta_3_aventura_no_admite_modelo_del_llamador -q
+--- negro F5 (estado_nuevo: AventuraEstado | Aventura, 6 nombres intactos) ---
+E               Failed: El parámetro 'estado_nuevo' de aventura() alcanza un Aventura: la firma no debe aceptar un modelo del llamador (ADR-0009 D-1)
+
+tests/test_aventura_mutador.py:259: Failed
+=========================== short test summary info ============================
+FAILED tests/test_aventura_mutador.py::test_ta_3_aventura_no_admite_modelo_del_llamador
+1 failed in 0.17s
