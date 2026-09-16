@@ -1,0 +1,20 @@
+$ python -m pytest tests/test_aventura_tools.py::test_t_a_14_cableado_real_en_el_bucle -q (tras el cableado W4)
+
+Resultado: 1 FAILED — NO es un aserto de producto ni un fallo de coleccion,
+sino el MISMO AttributeError del helper _capas_w4_w5_aun_ausentes() (tests/test_aventura_tools.py:173):
+  AttributeError: module 'dm_agent.nucleo.seleccion_tools' has no attribute 'TOOLS_AVENTURA'
+
+Diagnostico: T-A-14 llama a _capas_w4_w5_aun_ausentes(), que construye un dict evaluando
+TRES nombres: bucle._crear_registro (W4, YA existe tras esta wave), seleccion_tools.TOOLS_AVENTURA
+(W5, AUN NO existe) y seleccion_tools._PATRON_AVENTURA (W5, AUN NO existe). El AttributeError salta
+al evaluar TOOLS_AVENTURA, ANTES de que el test pueda usar _crear_registro. Por tanto, NINGUN
+cableado en bucle.py puede verdear T-A-14 dentro de W4: el caso queda bloqueado por la capa W5
+(seleccion_tools.py), que esta wave no puede tocar (fuera del alcance autorizado).
+
+El cableado SI es funcional: verificacion directa (sonda, sin tocar tests):
+  aventura.crear: registrada, tool._mutar.transiciones is T -> True
+  aventura.listar: registrada, tool._mutar.transiciones is T -> True
+  aventura.seleccionar: registrada, tool._mutar.transiciones is T -> True
+  aventura.pausar: registrada, tool._mutar.transiciones is T -> True
+  aventura.archivar: registrada, tool._mutar.transiciones is T -> True
+Sonda: las cinco tools quedan registradas con el MISMO objeto transiciones (is T).

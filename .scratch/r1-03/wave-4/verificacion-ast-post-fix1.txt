@@ -1,0 +1,66 @@
+# Verificacion AST de asertos — orquestador, W4 fix round 1
+
+Referencia: /tmp/sonda-w3-47k7wgaw/test_aventura_tools.py (banco pre-reparacion de montaje, W3)
+vs tests/test_aventura_tools.py (post W4 fix1). Metodo: ast.dump de cada Assert hijo
+directo del cuerpo del test.
+
+**Cero asertos de producto tocados en esta ronda.** Los cuatro DIF de la tabla son
+exactamente los del fix round 2 de W3, ya justificados linea por linea en
+.scratch/r1-03/wave-3/fix2-verificacion-ast-asertos.txt (son los asertos de montaje que
+montaban el escenario con la tool bajo prueba).
+
+orig 15 | actual 15 | mismos nombres: True
+
+IDENTICO  test_t_a_10_seleccion_aditiva_con_memoria (3)
+IDENTICO  test_t_a_12_unicidad_de_la_activa_por_capa_tool (9)
+IDENTICO  test_t_a_13_disponible_verdadero_y_esquemas_expuestos (2)
+IDENTICO  test_t_a_14_cableado_real_en_el_bucle (1)
+IDENTICO  test_t_a_15_sin_puntero_de_activa_en_el_arbol (4)
+DIF       test_t_a_16_listar_denuncia_ilegibles_en_avisos orig=13 actual=12
+   - res_crear.ok is True
+IDENTICO  test_t_a_17_crear_construye_el_lote_exacto_y_persiste_version (12)
+IDENTICO  test_t_a_18_archivar_sobre_ilegible_falla_sin_escrituras (7)
+DIF       test_t_a_19_pausar_sobre_pausada_falla_sin_escrituras orig=9 actual=6
+   - res_crear.ok is True
+   - por_nombre['aventura.seleccionar'].ejecutar(None, campaña_id=CAMP, aventura_id=AV).ok
+   - por_nombre['aventura.pausar'].ejecutar(None, campaña_id=CAMP, aventura_id=AV).ok
+IDENTICO  test_t_a_1a_sin_conmutador_construir_funciona_y_mutar_falla (5)
+DIF       test_t_a_5_seleccionar_sobre_borrador_falla_sin_escrituras orig=10 actual=9
+   - res_crear.ok is True
+DIF       test_t_a_6_seleccionar_sobre_ya_activa_falla_sin_escrituras orig=9 actual=8
+   - por_nombre['aventura.seleccionar'].ejecutar(None, campaña_id=CAMP, aventura_id=AV).ok
+IDENTICO  test_t_a_7_crear_con_campana_inexistente_no_crea_campana (5)
+IDENTICO  test_t_a_8_alcanzabilidad_por_el_router (3)
+IDENTICO  test_t_a_9_vocabulario_normalizado_y_seleccion_con_acentos (2)
+
+ORIG sentencias del cuerpo: 12
+   stmts: ['Expr', 'ImportFrom', 'Assign', 'Assign', 'Assign', 'Assign', 'Assign', 'Assert', 'Assign', 'For', 'FunctionDef', 'For']
+ACTUAL sentencias del cuerpo: 13
+   stmts: ['Expr', 'ImportFrom', 'Assign', 'Assign', 'Assign', 'Assign', 'Assign', 'Expr', 'Assert', 'Assign', 'For', 'FunctionDef', 'For']
+
+
+## Sentencias de T-A-14 (el unico cuerpo que cambia en esta ronda)
+
+  ORIG    12 sentencias: Expr ImportFrom Assign Assign Assign Assign Assign Assert Assign For FunctionDef For
+  ACTUAL  13 sentencias: Expr ImportFrom Assign Assign Assign Assign Assign **Expr** Assert Assign For FunctionDef For
+
+El unico cambio es un `Expr` (la llamada `gestor.cablear(T)`) **antes** del aserto de montaje.
+El aserto `assert gestor.transiciones is T` sigue presente e **IDENTICO** en el AST, por eso la
+fila de T-A-14 dice IDENTICO (1). Eso es exactamente lo que pedia el Step 2b del PLAN: anadir
+montaje sin tocar asertos.
+
+## Estado del rojo de T-A-14 tras la edicion
+
+`AttributeError: module 'dm_agent.nucleo.seleccion_tools' has no attribute 'TOOLS_AVENTURA'`
+(tests/test_aventura_tools.py:173), o sea el rojo de **capa W5**, no el aserto de montaje. El
+aserto de producto subyacente se verifico por sonda fuera del repo: **1 passed**.
+
+## Gates medidos por el orquestador en el arbol de trabajo
+
+  pytest -q                          4 failed, 1857 passed   (T-A-8/9/10/14 = capa W5)
+  ruff check .                       All checks passed!
+  ruff format --check .              154 files already formatted
+  mypy src/dm_agent                  Success: no issues found in 62 source files
+  check_linea_base.py                rc=0
+  sha256(storage)                    b0fcfec2f7f3fa081337560450b7d115ac82dae149890300728849240d0a74ee
+  sha256(fix2-c8-storage.txt)        b0fcfec2f7f3fa08...   -> C-8 intacto

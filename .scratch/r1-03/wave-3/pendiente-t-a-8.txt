@@ -1,0 +1,30 @@
+$ /home/ajujo/miniconda3/envs/rpg/bin/python -m pytest "tests/test_aventura_tools.py::test_t_a_8_alcanzabilidad_por_el_router" -q
+ERROR: found no collectors for /home/ajujo/Lab/Workspace/dm-agent/tests/test_aventura_tools.py::test_t_a_8_alcanzabilidad_por_el_router
+
+
+==================================== ERRORS ====================================
+________________ ERROR collecting tests/test_aventura_tools.py _________________
+ImportError while importing test module '/home/ajujo/Lab/Workspace/dm-agent/tests/test_aventura_tools.py'.
+Hint: make sure your test modules/packages have valid Python names.
+Traceback:
+../../../miniconda3/envs/rpg/lib/python3.11/importlib/__init__.py:126: in import_module
+    return _bootstrap._gcd_import(name[level:], package, level)
+           ^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^
+tests/test_aventura_tools.py:56: in <module>
+    from dm_agent.herramientas.aventura import crear_tools_aventura
+E   ModuleNotFoundError: No module named 'dm_agent.herramientas.aventura'
+=========================== short test summary info ============================
+ERROR tests/test_aventura_tools.py
+1 error in 0.08s
+
+-- Capa de la que depende el caso --
+T-A-8 (alcanzabilidad por el router) depende de `TOOLS_AVENTURA` / `_PATRON_AVENTURA` en
+`nucleo/seleccion_tools.py`, capa que entra en **W5** (Step 7 del PLAN: «T-A-8, T-A-9,
+T-A-10, T-A-14 siguen rojos y eso es correcto a estas alturas de la wave»).
+
+-- Prueba documental de que el caso existía antes de su capa --
+El caso vive en `tests/test_aventura_tools.py:372`:
+    372:def test_t_a_8_alcanzabilidad_por_el_router(tmp_path: Path):
+`wc -l tests/test_aventura_tools.py` → 781. El banco aún no está commiteado, así que no
+hay `git log`/`stat` con hash que citar; la prueba documental es el `wc -l` + la línea
+del `def` de arriba, y el commit de W3 (Step 10 del PLAN) lo fija.

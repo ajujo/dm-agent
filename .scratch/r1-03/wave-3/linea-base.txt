@@ -1,0 +1,3 @@
+✓ contrato de regresión válido en /home/ajujo/Lab/Workspace/dm-agent
+rc=0
+ M src/dm_agent/herramientas/__init__.py

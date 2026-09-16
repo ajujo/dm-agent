@@ -1,0 +1,4 @@
+$ ruff format tests/test_aventura_tools.py
+1 file left unchanged
+$ ruff check tests/test_aventura_tools.py
+All checks passed!

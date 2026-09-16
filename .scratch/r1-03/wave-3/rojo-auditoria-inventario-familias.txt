@@ -1,0 +1,18 @@
+$ python scripts/check_linea_base.py
+✓ contrato de regresión válido en /home/ajujo/Lab/Workspace/dm-agent
+rc=0
+ M src/dm_agent/herramientas/__init__.py
+
+$ python -m pytest tests/test_auditoria_rutas_mutacion.py::test_todas_las_factories_de_tools_mutantes_exigen_registro_de_eventos -q
+____ test_todas_las_factories_de_tools_mutantes_exigen_registro_de_eventos _____
+tests/test_auditoria_rutas_mutacion.py:1068: in test_todas_las_factories_de_tools_mutantes_exigen_registro_de_eventos
+    assert set(encontradas) == FAMILIAS_MUTANTES, (
+E   AssertionError: familias mutantes descubiertas {'crear_tools_condiciones', 'crear_tools_inventario', 'crear_tools_hp_xp', 'crear_tools_combate', 'crear_tools_entidades', 'crear_tools_aventura', 'crear_tools_ficha'} != {'crear_tools_condiciones', 'crear_tools_inventario', 'crear_tools_hp_xp', 'crear_tools_combate', 'crear_tools_entidades', 'crear_tools_ficha'}
+E   assert {'crear_tools...s_hp_xp', ...} == {'crear_tools...s_inventario'}
+E     
+E     Extra items in the left set:
+E     'crear_tools_aventura'
+E     Use -v to get more diff
+=========================== short test summary info ============================
+FAILED tests/test_auditoria_rutas_mutacion.py::test_todas_las_factories_de_tools_mutantes_exigen_registro_de_eventos
+1 failed in 0.16s

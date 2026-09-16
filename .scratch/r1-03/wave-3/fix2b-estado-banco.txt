@@ -1,0 +1,25 @@
+# Estado del banco tras fix round 2 — orquestador
+
+```
+$ python -m pytest tests/test_aventura_tools.py -q -p no:randomly
+=========================== short test summary info ============================
+FAILED tests/test_aventura_tools.py::test_t_a_8_alcanzabilidad_por_el_router
+FAILED tests/test_aventura_tools.py::test_t_a_9_vocabulario_normalizado_y_seleccion_con_acentos
+FAILED tests/test_aventura_tools.py::test_t_a_10_seleccion_aditiva_con_memoria
+FAILED tests/test_aventura_tools.py::test_t_a_14_cableado_real_en_el_bucle - ...
+4 failed, 11 passed in 0.23s
+
+$ python -m pytest -q          (completa, sin seleccion)
+4 failed, 1857 passed in 67.83s (0:01:07)
+
+$ python -m pytest <los 6 casos de montaje reescrito> -q
+......                                                                   [100%]
+6 passed, 9 deselected in 0.14s
+
+# Rojo de los cuatro legitimos de W4/W5 (causa unica y asignable)
+E   AttributeError: module 'dm_agent.nucleo.seleccion_tools' has no attribute 'TOOLS_AVENTURA'. Did you mean: 'TOOLS_INVENTARIO'?
+```
+
+Los cuatro no son montaje: son el rojo esperado de Wave 4/5
+(`TOOLS_AVENTURA` y el cableado de `_crear_registro` no existen todavia). Su
+predico es el de SPEC S11 y su rojo esta archivado en pendiente-*.txt.

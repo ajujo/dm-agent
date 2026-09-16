@@ -1,0 +1,66 @@
+# Verificacion de asertos por AST — orquestador, fix round 2
+
+Base: /tmp/sonda-w3-47k7wgaw/test_aventura_tools.py (pre-reescritura, 16:25, misma sesion)
+vs   tests/test_aventura_tools.py (actual).
+Metodo: ast.dump de cada Assert **hijo directo del cuerpo** del test. Los asertos de
+funciones anidadas no cuentan como bloque de prueba (en T-A-14 el unico aserto del
+cuerpo es el de identidad de conmutador, y esta intacto).
+
+15 tests originales / 15 actuales / mismos nombres: True
+cero tests anadidos, cero renombrados, cero borrados
+
+IDENTICO  test_t_a_10_seleccion_aditiva_con_memoria (3)
+IDENTICO  test_t_a_12_unicidad_de_la_activa_por_capa_tool (9)
+IDENTICO  test_t_a_13_disponible_verdadero_y_esquemas_expuestos (2)
+IDENTICO  test_t_a_14_cableado_real_en_el_bucle (1)
+IDENTICO  test_t_a_15_sin_puntero_de_activa_en_el_arbol (4)
+DIF       test_t_a_16_listar_denuncia_ilegibles_en_avisos orig=13 actual=12
+   - res_crear.ok is True
+IDENTICO  test_t_a_17_crear_construye_el_lote_exacto_y_persiste_version (12)
+IDENTICO  test_t_a_18_archivar_sobre_ilegible_falla_sin_escrituras (7)
+DIF       test_t_a_19_pausar_sobre_pausada_falla_sin_escrituras orig=9 actual=6
+   - res_crear.ok is True
+   - por_nombre['aventura.seleccionar'].ejecutar(None, campaña_id=CAMP, aventura_id=AV).ok
+   - por_nombre['aventura.pausar'].ejecutar(None, campaña_id=CAMP, aventura_id=AV).ok
+IDENTICO  test_t_a_1a_sin_conmutador_construir_funciona_y_mutar_falla (5)
+DIF       test_t_a_5_seleccionar_sobre_borrador_falla_sin_escrituras orig=10 actual=9
+   - res_crear.ok is True
+DIF       test_t_a_6_seleccionar_sobre_ya_activa_falla_sin_escrituras orig=9 actual=8
+   - por_nombre['aventura.seleccionar'].ejecutar(None, campaña_id=CAMP, aventura_id=AV).ok
+IDENTICO  test_t_a_7_crear_con_campana_inexistente_no_crea_campana (5)
+IDENTICO  test_t_a_8_alcanzabilidad_por_el_router (3)
+IDENTICO  test_t_a_9_vocabulario_normalizado_y_seleccion_con_acentos (2)
+
+
+## Lectura de los cuatro DIF
+
+Los unicos asertos que desaparecen son de **montaje**, y son exactamente los que el
+dispatch prohibia conservar:
+
+  res_crear.ok is True                          <- montar la aventura con la TOOL bajo prueba (M-1)
+  por_nombre['aventura.seleccionar']...ok       <- montar `activa` con la TOOL bajo prueba (M-2)
+  por_nombre['aventura.pausar']...ok            <- montar `pausada` con la TOOL bajo prueba (M-2)
+
+Cero asertos del bloque de prueba modificados; cero asertos anadidos. En los tres
+casos cuyo blanco fija la SPEC el AST es **IDENTICO**:
+
+  test_t_a_5   ...  (9 asertos de prueba, incluido el de arista y el de cero escrituras)
+  test_t_a_12  ...  (9 asertos: unicidad de la activa derivada + segunda seleccion ok=False)
+  test_t_a_17  ...  (12 asertos: lote exacto de un aventura_creada + version_schema)
+
+## Nota sobre los ids de evento (comprobado, no es un defecto)
+
+`crear_evento` (`esquemas/evento.py:43-45`) genera `id` con `uuid.uuid4().hex` si no se
+pasa. El montaje construye su `evento_aventura_creada(...)` sin `id`, igual que hace el
+banco de R1-02 y el propio mutador en produccion. T-A-17 aserta `len(eventos) == 1`,
+tipo, `datos`, `actor`, `tool`, `objetivo` y `version_schema` -- **no** aserta `ev.id`,
+asi que el uuid aleatorio no puede enmascarar el lote ni hacerlo no determinista.
+Medido: `ev.id` no aparece en el cuerpo de T-A-17.
+
+## Nota sobre el conmutador por test (y precedente en el repo)
+
+`_montado` construye `GestorTransiciones(gestor, registro)` por test, en lugar de
+`transiciones_de_bucle`. No es invencion de esta ronda: `test_campaña_transicion.py:75-83`
+y `test_aventura_transicion.py:288-295` montan el conmutador exactamente asi, con la misma
+nota de por que sin `combate_gestor`. `transiciones_de_bucle` queda reservado para el
+cableado real de `bucle.py`, como dice su docstring ("una vez por sesion").

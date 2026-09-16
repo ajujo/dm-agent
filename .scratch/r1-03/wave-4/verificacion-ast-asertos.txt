@@ -1,0 +1,58 @@
+# Verificacion de asertos por AST — W4 fix round 1 (una linea de montaje en T-A-14)
+
+Base: /tmp/sonda-w3-47k7wgaw/test_aventura_tools.py (copia pre-edicion, no regenerada)
+vs   tests/test_aventura_tools.py (tras anadir `gestor.cablear(T)` al montaje de T-A-14).
+Metodo: ast.dump de cada Assert **hijo directo del cuerpo** del test. Los asertos de
+funciones anidadas no cuentan como bloque de prueba.
+
+NOTA CLAVE: la linea `gestor.cablear(T)` es una **sentencia de montaje**, no un Assert;
+por eso T-A-14 sale IDENTICO (1 aserto) y no aparece ningun `+` en su fila. La tabla
+de abajo compara UNICAMENTE asertos, tal como exige el formato del fix2 de W3.
+
+15 tests originales / 15 actuales / mismos nombres: True
+cero tests anadidos, cero renombrados, cero borrados
+
+IDENTICO  test_t_a_10_seleccion_aditiva_con_memoria (3)
+IDENTICO  test_t_a_12_unicidad_de_la_activa_por_capa_tool (9)
+IDENTICO  test_t_a_13_disponible_verdadero_y_esquemas_expuestos (2)
+IDENTICO  test_t_a_14_cableado_real_en_el_bucle (1)
+IDENTICO  test_t_a_15_sin_puntero_de_activa_en_el_arbol (4)
+DIF       test_t_a_16_listar_denuncia_ilegibles_en_avisos orig=13 actual=12
+   - Assert(test=Compare(left=Attribute(value=Name(id='res_crear', ctx=Load()), attr='ok', ctx=Load()), ops=[Is()], comparators=[Constant(value=True)]))
+IDENTICO  test_t_a_17_crear_construye_el_lote_exacto_y_persiste_version (12)
+IDENTICO  test_t_a_18_archivar_sobre_ilegible_falla_sin_escrituras (7)
+DIF       test_t_a_19_pausar_sobre_pausada_falla_sin_escrituras orig=9 actual=6
+   - Assert(test=Compare(left=Attribute(value=Name(id='res_crear', ctx=Load()), attr='ok', ctx=Load()), ops=[Is()], comparators=[Constant(value=True)]))
+   - Assert(test=Attribute(value=Call(func=Attribute(value=Subscript(value=Name(id='por_nombre', ctx=Load()), slice=Constant(value='aventura.seleccionar'), ctx=Load()), attr='ejecutar', ctx=Load()), args=[Constant(value=None)], keywords=[keyword(arg='campaña_id', value=Name(id='CAMP', ctx=Load())), keyword(arg='aventura_id', value=Name(id='AV', ctx=Load()))]), attr='ok', ctx=Load()))
+   - Assert(test=Attribute(value=Call(func=Attribute(value=Subscript(value=Name(id='por_nombre', ctx=Load()), slice=Constant(value='aventura.pausar'), ctx=Load()), attr='ejecutar', ctx=Load()), args=[Constant(value=None)], keywords=[keyword(arg='campaña_id', value=Name(id='CAMP', ctx=Load())), keyword(arg='aventura_id', value=Name(id='AV', ctx=Load()))]), attr='ok', ctx=Load()))
+IDENTICO  test_t_a_1a_sin_conmutador_construir_funciona_y_mutar_falla (5)
+DIF       test_t_a_5_seleccionar_sobre_borrador_falla_sin_escrituras orig=10 actual=9
+   - Assert(test=Compare(left=Attribute(value=Name(id='res_crear', ctx=Load()), attr='ok', ctx=Load()), ops=[Is()], comparators=[Constant(value=True)]))
+DIF       test_t_a_6_seleccionar_sobre_ya_activa_falla_sin_escrituras orig=9 actual=8
+   - Assert(test=Attribute(value=Call(func=Attribute(value=Subscript(value=Name(id='por_nombre', ctx=Load()), slice=Constant(value='aventura.seleccionar'), ctx=Load()), attr='ejecutar', ctx=Load()), args=[Constant(value=None)], keywords=[keyword(arg='campaña_id', value=Name(id='CAMP', ctx=Load())), keyword(arg='aventura_id', value=Name(id='AV', ctx=Load()))]), attr='ok', ctx=Load()))
+IDENTICO  test_t_a_7_crear_con_campana_inexistente_no_crea_campana (5)
+IDENTICO  test_t_a_8_alcanzabilidad_por_el_router (3)
+IDENTICO  test_t_a_9_vocabulario_normalizado_y_seleccion_con_acentos (2)
+
+aserto montaje T-A-14 (dump) en original: True
+presente e identico (dump completo) en actual: True
+
+## Verificacion explicita del aserto de montaje (comprobado por AST, no por lectura)
+
+Dump completo del unico Assert hijo directo del cuerpo de T-A-14, en ambos ficheros:
+
+  Assert(test=Compare(left=Attribute(value=Name(id='gestor', ctx=Load()),
+    attr='transiciones', ctx=Load()), ops=[Is()], comparators=[Name(id='T', ctx=Load())]))
+
+aserto montaje T-A-14 (dump) en original: True
+presente e identico (dump completo) en actual: True
+
+## Veredicto
+
+El aserto `assert gestor.transiciones is T` sigue **presente e identico** (dump AST
+completo igual antes y despues). El unico cambio introducido por esta edicion es la
+sentencia de montaje `gestor.cablear(T)` + comentario, que NO es un Assert y por tanto
+no aparece en la tabla. Cero asertos anadidos, cero asertos borrados, cero asertos
+modificados en los quince casos. Los DIF restantes (T-A-16/19/5/6) son heredados del
+fix2 de W3 (asertos de montaje eliminados alli), no de esta edicion: la tabla pre y
+post es byte a byte identica en esas filas.

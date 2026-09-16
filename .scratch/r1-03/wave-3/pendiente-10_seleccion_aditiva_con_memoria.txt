@@ -1,0 +1,48 @@
+Comando: python -m pytest tests/test_aventura_tools.py::test_t_a_10_seleccion_aditiva_con_memoria -q
+
+F                                                                        [100%]
+=================================== FAILURES ===================================
+__________________ test_t_a_10_seleccion_aditiva_con_memoria ___________________
+
+tmp_path = PosixPath('/tmp/pytest-of-ajujo/pytest-1593/test_t_a_10_seleccion_aditiva_0')
+
+    def test_t_a_10_seleccion_aditiva_con_memoria(tmp_path: Path):
+        """`continuar la aventura` → `TOOLS_AVENTURA ⊆ selección` **y** la selección sigue
+        conteniendo al menos una de `TOOLS_MEMORIA` (un `elif` pondría esto rojo)."""
+>       capas = _capas_w4_w5_aun_ausentes()
+                ^^^^^^^^^^^^^^^^^^^^^^^^^^^
+
+tests/test_aventura_tools.py:435: 
+_ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ 
+
+    def _capas_w4_w5_aun_ausentes():
+        """Resuelve los nombres que entran en W4/W5, aún sin implementar.
+    
+        El import vive aquí (no a nivel de módulo) porque `TOOLS_AVENTURA` y
+        `_PATRON_AVENTURA` (`nucleo/seleccion_tools.py`, W5) y el cableado de
+        `_crear_registro` (W4) son capas que **sí existen como módulos** pero aún no
+        exponen esos nombres: un import a nivel de módulo rompería la colección de
+        los quince casos enteros, y el rojo tiene que ser asignable por caso. No es
+        un `importorskip` ni un `skip`: si los nombres ya existen, el import pasa y
+        el test corre y aserta normalmente. Prohibido envolverlo en try/except
+        (eso sería una supresion).
+        """
+        from dm_agent.nucleo import bucle, seleccion_tools
+    
+        return {
+            "_crear_registro": bucle._crear_registro,
+>           "TOOLS_AVENTURA": seleccion_tools.TOOLS_AVENTURA,
+                              ^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^
+            "_PATRON_AVENTURA": seleccion_tools._PATRON_AVENTURA,
+        }
+E       AttributeError: module 'dm_agent.nucleo.seleccion_tools' has no attribute 'TOOLS_AVENTURA'. Did you mean: 'TOOLS_INVENTARIO'?
+
+tests/test_aventura_tools.py:168: AttributeError
+=========================== short test summary info ============================
+FAILED tests/test_aventura_tools.py::test_t_a_10_seleccion_aditiva_con_memoria
+1 failed in 0.16s
+
+---
+Depende de: dm_agent.nucleo.seleccion_tools.TOOLS_AVENTURA (W5)
+El caso existía antes de su capa: el helper _capas_w4_w5_aun_ausentes() resuelve
+los nombres ausentes y el test corre y falla por AttributeError del nombre.
