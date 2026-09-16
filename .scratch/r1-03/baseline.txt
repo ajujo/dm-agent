@@ -1,0 +1,26 @@
+# Línea base medida antes de la Wave 1 — R1-03
+
+Branch: feat/r1-03-biblioteca-aventura-tools
+HEAD: 07fa214 (docs: aprobar spec y plan R1-03 biblioteca de aventuras)
+
+$ git log --oneline -1
+07fa214 docs: aprobar spec y plan R1-03 biblioteca de aventuras
+
+$ git status --porcelain --untracked-files=no
+(vacío — tracked tree limpio)
+
+$ pytest -q
+1840 passed in 84.27s (0:01:24)
+
+$ python scripts/check_linea_base.py
+✓ contrato de regresión válido en /home/ajujo/Lab/Workspace/dm-agent
+rc=0
+
+Observaciones del punto de partida:
+- El repo tiene remoto `origin` (https://github.com/ajujo/dm-agent.git) pero `main` no
+  tiene upstream configurado. El plan fija el punto de integración como `<base>..HEAD`
+  (commits locales), no un PR, así que la ausencia de upstream no bloquea nada.
+- Criterio C-8 se aplica sobre `storage/campañas` (el plan lo dice explícitamente).
+  El árbol `storage/` también contiene `storage/sesiones/` y `storage/_backups/`; la
+  huella completa de `storage/` se archiva aparte por si acaso, pero el observador del
+  plan es `find storage/campañas -type f -exec sha256sum {} \;`.
