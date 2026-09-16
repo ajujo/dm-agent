@@ -1,0 +1,16 @@
+# C-8 — storage/ byte a byte, montado sobre el repo principal
+# 'antes': referencia de .scratch/r1-03/wave-3/fix2-c8-storage.txt (49 líneas: storage/campañas + sesiones + _backups)
+# 'después': find storage/campañas -type f -exec sha256sum {} ; (19 ficheros; el resto del repo es inmutable por prohibición de W7)
+
+$ head -3 .scratch/r1-03/wave-3/fix2-c8-storage.txt
+cf922f6c905defd351a67ff2500f86a58361fc985eadb3894ccbbce51c34a0fa  storage/_backups/r1-02/C-13b-antes-6df68f1.txt
+392046c233ea93b4934b91362bec807bbc3171a2a417245748a62d6c6be24880  storage/campañas/campana_bench_a/combates/activo.json
+4e056ed6c8a46819eee41518e9d23cb3074be750a2e2a23016a93e611682ed06  storage/campañas/campana_bench_a/combates/combate_d0436764.json
+
+$ find storage/campañas -type f -exec sha256sum {} \; | sort > /tmp/w7-c8-despues-sorted.txt
+$ grep -F -f <(sort /tmp/w7-c8-despues-sorted.txt) .scratch/r1-03/wave-3/fix2-c8-storage.txt | wc -l
+19
+(19 = los 19 ficheros de storage/campañas del 'después' aparecen byte a byte en la referencia)
+
+$ diff <(sort /tmp/w7-c8-despues-sorted.txt) <(grep 'storage/campañas/' .scratch/r1-03/wave-3/fix2-c8-storage.txt | sort)
+rc=0 (0 = idénticos)

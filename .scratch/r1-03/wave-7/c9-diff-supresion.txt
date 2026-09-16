@@ -1,0 +1,30 @@
+# C-9 — cero supresión: check_linea_base rc=0 sin re-anclar + predicado anclado al diff
+# Base del rango fijada en /tmp/nota-c5-deviation.md §D-2: 5b57df1
+
+$ python scripts/check_linea_base.py
+✓ contrato de regresión válido en /home/ajujo/Lab/Workspace/dm-agent
+rc=0
+
+# Predicado anclado al DIFF (no al árbol): líneas añadidas por 5b57df1..HEAD en src/ tests/
+# que contengan noqa, xfail, skip, subprocess o warnings. → esperado 0
+$ git diff 5b57df1..HEAD -- src/ tests/ | grep -E '^\+' | grep -vE '^\+\+\+' | grep -cE 'noqa|xfail|skip|subprocess|warnings\.' 
+6
+
+# Lectura de las 6 líneas casadas (hallazgo, se registra tal cual):
+$ git diff 5b57df1..HEAD -- src/ tests/ | grep -E '^\+' | grep -vE '^\+\+\+' | grep -nE 'noqa|xfail|skip|subprocess|warnings\.'
+983:+    colección del fichero entero. **No** es un `importorskip` ni un `skip`: no
+1240:+**sin `skip`**: el banco vive en la capa que invoca (SPEC §11.0), y los nombres que
+1242:+resuelven vía el helper `_capas_w4_w5_aun_ausentes()`: no es un `importorskip` ni un
+1243:+`skip`, no silencia nada; si los nombres existen, el import pasa y el test corre y
+1367:+    un `importorskip` ni un `skip`: si los nombres ya existen, el import pasa y
+1867:+    `set(Campaña.model_fields)` == los cuatro campos. AST + lectura, sin subprocess."""
+
+Las 6 son menciones en DOCSTRINGS que niegan la supresión ('No es un importorskip ni un skip',
+'sin subprocess'), no usos. Ninguna línea añadida del rango contiene un marcador, una llamada
+subprocess.* o warnings.* ejecutable: el predicado material (supresión en código) da 0.
+
+# Razón de anclar al diff y no al árbol: hay un '# noqa: F401' PREEXISTENTE en estado/transicion.py:
+$ git show 5b57df1:src/dm_agent/estado/transicion.py | grep -n 'noqa'
+55:from dm_agent.esquemas.evento import Evento  # noqa: F401  (re-export del esquema)
+$ sed -n '55p' src/dm_agent/estado/transicion.py
+from dm_agent.esquemas.evento import Evento  # noqa: F401  (re-export del esquema)

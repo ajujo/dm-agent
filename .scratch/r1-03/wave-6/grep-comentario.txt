@@ -1,0 +1,2 @@
+$ grep -c "R1-03" src/dm_agent/esquemas/campana.py
+1

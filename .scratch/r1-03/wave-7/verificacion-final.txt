@@ -1,0 +1,15 @@
+# Verificación final post-edición de docs — R1-03 W7
+
+$ python -m pytest -q
+1863 passed in 80.89s (0:01:20)
+rc=0
+
+$ git status --porcelain (ficheros modificados, sin staged)
+ M doc/plans/2026-09-15-r1-03-biblioteca-aventura-tools.md
+ M docs/ARQUITECTURA.md
+ M docs/BACKLOG.md
+ M docs/PLAN_FASES.md
+ M docs/decisiones/0009-aventura-ciclo-vida.md
+ M docs/decisiones/README.md
+ M docs/esquemas/aventura.md
+ M docs/estado/gestor_estado.md

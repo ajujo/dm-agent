@@ -1,0 +1,46 @@
+# Gates completos del repo — R1-03 Wave 7 (cierre)
+# Rama: feat/r1-03-biblioteca-aventura-tools · HEAD: 817e959
+
+$ python -m pytest -q
+1863 passed in 81.01s (0:01:21)
+rc=0
+
+$ python -m ruff check .
+All checks passed!
+rc=0
+
+$ python -m ruff format --check .
+155 files already formatted
+rc=0
+
+$ python -m mypy src/dm_agent
+Success: no issues found in 62 source files
+rc=0
+
+$ python scripts/check_perfil.py
+✓ configuración válida en /home/ajujo/Lab/Workspace/dm-agent/config
+rc=0
+
+$ python scripts/check_linea_base.py
+✓ contrato de regresión válido en /home/ajujo/Lab/Workspace/dm-agent
+rc=0
+
+$ make check   (targets: lint test check-config check-regresion)
+ruff check .
+All checks passed!
+======================= 1863 passed in 80.36s (0:01:20) ========================
+✓ configuración válida en /home/ajujo/Lab/Workspace/dm-agent/config
+✓ contrato de regresión válido en /home/ajujo/Lab/Workspace/dm-agent
+rc=0
+
+# Verificación pyproject.toml — por qué un DeprecationWarning nuevo es fallo de suite:
+$ sed -n '48,56p' pyproject.toml
+
+[tool.pytest.ini_options]
+testpaths = ["tests"]
+pythonpath = ["."]
+addopts = "-ra --strict-markers"
+filterwarnings = ["error"]
+
+[tool.ruff]
+line-length = 100

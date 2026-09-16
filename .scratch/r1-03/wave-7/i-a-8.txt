@@ -1,0 +1,15 @@
+# I-A-8 — diff de los dos ficheros de auditoría sobre 5b57df1..HEAD
+# El plan espera 0 líneas; el resultado real es 1 fichero con 7 líneas (FAMILIAS_MUTANTES).
+No se revierte: es el único negro posible de la regla, justificado en D-1 de /tmp/nota-c5-deviation.md.
+
+$ git diff --name-only 5b57df1..HEAD -- tests/test_auditoria_rutas_mutacion.py tests/test_auditoria_supresion.py
+tests/test_auditoria_rutas_mutacion.py
+
+$ git diff --numstat 5b57df1..HEAD -- tests/test_auditoria_rutas_mutacion.py tests/test_auditoria_supresion.py
+7	0	tests/test_auditoria_rutas_mutacion.py
+
+# Lectura (D-1 de /tmp/nota-c5-deviation.md): las 7 líneas son 'crear_tools_aventura' añadido
+al set FAMILIAS_MUTANTES (tests/test_auditoria_rutas_mutacion.py:274-276) más su comentario
+de 5 líneas. No añaden ningún escritor ni ninguna entrada a _ESCRITORES_SIN_EVENTO ni a
+ESCRITORES_ESTADO_DE_CAMPAÑA (verificado: grep -c sobre el diff → 0). La guarda que protege
+la propiedad material está verde y refuta: G-M (tests/test_auditoria_biblioteca_aventura.py).

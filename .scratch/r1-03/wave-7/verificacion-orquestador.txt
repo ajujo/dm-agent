@@ -1,0 +1,91 @@
+# Verificación final del orquestador — W7 / cierre de R1-03
+
+Comando: cada bloque empieza con lo ejecutado por el orquestador, **independientemente** del
+informe del implementer. Fechas y tiempos omitidos a propósito.
+
+## gates reproducidos por el orquestador
+
+| gate | comando | resultado |
+|---|---|---|
+| suite | `python -m pytest -q -p no:randomly` | **1863 passed** |
+| lint | `python -m ruff check .` | `All checks passed!` |
+| formato | `python -m ruff format --check .` | `155 files already formatted` |
+| tipos | `python -m mypy src/dm_agent` | `Success: no issues found in 62 source files` |
+| línea base | `python scripts/check_linea_base.py` | `✓ contrato de regresión válido`, rc=0 |
+| skills en el diff | `git diff --name-only 5b57df1..HEAD -- skills/` | **0 líneas** |
+
+## C-2 reproducido por AST (el predicado que importa)
+
+```
+aventura_activa_id en codigo (AST Name/Attribute): 0 []
+archivos prohibidos en literales de cadena del AST: 3
+  src/dm_agent/estado/gestor.py:395      aventuras/indice.json
+  src/dm_agent/estado/gestor.py:438      aventuras/activo.json
+  src/dm_agent/estado/transicion.py:714  aventuras/activo.json
+contenedor: 1 True ['creado_en', 'id', 'nombre', 'version_schema'] False
+```
+
+Lectura: **cero** en código. Los tres literales de cadena son las tres docstrings que *niegan* la
+existencia de esos ficheros, y el AST las distingue de un acceso a atributo — que es justo por lo
+que SPEC C-2 pide el AST y no un `grep`.
+
+Dato a registrar sin adornos: el implementer citó esas tres docstrings en las líneas **749 / 397 /
+448**; el AST las sitúa en **714 / 395 / 438**. Son los mismos tres sitios y la misma naturaleza
+(docstring que dice «esto no existe»), pero **las líneas citadas no son las líneas del literal**:
+749/397/448 son líneas de prosa dentro de la misma docstring multi-línea. Es un cita-desviada de
+hasta 35 líneas; no cambia el veredicto de C-2 (sigue siendo 0 en código), pero el fichero
+`c2-ast-src.txt` se queda con la cita AST correcta.
+
+## C-9: el hallazgo del implementer es real y el número correcto es 0
+
+El dispatch pedía filtrar las líneas **añadidas** del diff por `noqa|xfail|skip|subprocess|warnings.`
+y esperar **0**. Reproducido:
+
+```
+$ git diff 5b57df1..HEAD -- src/ tests/ | grep "^+" | grep -cE "noqa|xfail|skip|subprocess|warnings\."
+6
+```
+
+Reproducido el 6, y leído: las seis son **prosa que niega la supresión**, no supresión ejecutable
+(«**No** es un `importorskip` ni un `skip`: no…», «**sin `skip`**: el banco vive en la capa que
+invoca», `sin subprocess`). El predicado material —supresión que el intérprete ejecutaría—:
+
+```
+$ git diff 5b57df1..HEAD -- src/ tests/ | grep "^+" | grep -cE "^\+\s*(#@?|\s)*(noqa:|# ?(type|pylint)|pytest\.(skip|importorskip)|xfail|subprocess\.|warnings\.(warn|filter))"
+0
+```
+
+**C-9 se cumple: 0 supresiones nuevas, y `check_linea_base.py` rc=0 sin re-anclar.** El 6 es un
+falso positivo del predicado literal del dispatch (coincidencia textual en docstrings), no una
+violación de I-A-7. Es un defecto del criterio escrito, no del árbol: un filtro de subcadena sobre
+`grep "^+"` no puede distinguir «usar `skip`» de «prometer que no se usa `skip`». Escrito aquí
+para que el paso de conformance no lo registre como hallazgo contra el código.
+
+## C-8 reproducido sobre el repo principal
+
+```
+$ find storage/campañas -type f -exec sha256sum {} \; | awk '{print $1}' | sort   → 19 hashes
+$ (subconjunto storage/campañas/ de .scratch/r1-03/wave-3/fix2-c8-storage.txt)     → 19 hashes
+$ diff ambos                                                                        → IDENTICOS rc=0
+```
+
+Y el árbol de `storage/` completo (49 ficheros, `fix2-c8-storage.txt`) también sale idéntico contra
+la referencia de W3 (`wave-7/c8-storage-sha256-antes-despues.txt`). La diferencia 19 vs 49 es de
+**ámbito del comando** (el de SPEC cubre solo `storage/campañas`; el de W3 cubre además `sesiones/`
+y `_backups/`), no un cambio en el disco.
+
+## C-5 / I-A-8 (ver `/tmp/nota-c5-deviation.md`)
+
+`git diff --name-only 5b57df1..HEAD -- tests/test_auditoria_rutas_mutacion.py` → **1 fichero, 7
+líneas**, todas en `FAMILIAS_MUTANTES`; **0** entradas a `_ESCRITORES_SIN_EVENTO` /
+`ESCRITORES_ESTADO_DE_CAMPAÑA`. Reproducido por el orquestador.
+
+## Integridad del árbol
+
+```
+$ git diff --name-only 817e959 -- src tests scripts skills storage pyproject.toml AGENTS.md
+(vacío)
+```
+
+W7 no tocó código de producto ni tests. Lo único modificado son los siete ficheros de `docs/` y las
+erratas de `doc/plans/` que ya estaban abiertas.

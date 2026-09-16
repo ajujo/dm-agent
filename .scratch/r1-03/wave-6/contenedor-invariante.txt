@@ -1,0 +1,2 @@
+$ python -c "from dm_agent.esquemas.campaña import Campaña, VERSION_ESQUEMA_CAMPAÑA as V; print(V, sorted(Campaña.model_fields), chr(39)+chr(97)+... in Campaña.model_fields)"
+1 ['creado_en', 'id', 'nombre', 'version_schema'] False

@@ -1,0 +1,24 @@
+# C-2 (continuación) — VERSION_ESQUEMA_CAMPAÑA, campos de Campaña, y ausencia en la campaña del banco
+
+$ grep -n 'VERSION_ESQUEMA_CAMPAÑA = ' src/dm_agent/esquemas/campaña.py
+33:VERSION_ESQUEMA_CAMPAÑA = 1
+
+$ python - <<'EOF'
+from dm_agent.esquemas.campaña import VERSION_ESQUEMA_CAMPAÑA, Campaña
+print('VERSION_ESQUEMA_CAMPAÑA ==', VERSION_ESQUEMA_CAMPAÑA)
+campos = [f for f in Campaña.model_fields if not f.startswith('_')]
+print('Campos de Campaña:', campos)
+assert VERSION_ESQUEMA_CAMPAÑA == 1
+assert set(campos) == {'id', 'nombre', 'creado_en', 'version_schema'}, campos
+print('OK: versión 1 y exactamente los cuatro campos declarados')
+EOF
+VERSION_ESQUEMA_CAMPAÑA == 1
+Campos de Campaña: ['id', 'nombre', 'creado_en', 'version_schema']
+OK: versión 1 y exactamente los cuatro campos declarados
+
+$ find storage/campañas -name 'activo.json' -path '*aventuras*'
+(sin salida = cero ficheros aventuras/activo.json; los único activo.json del repo son de combates/)
+$ find storage/campañas -name 'indice.json' | wc -l
+0
+$ ls storage/campañas/*/aventuras 2>&1
+ls: no se puede acceder a 'storage/campañas/*/aventuras': No existe el fichero o el directorio

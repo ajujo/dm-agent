@@ -1,0 +1,5 @@
+$ ruff format --check .
+155 files already formatted
+
+$ ruff check .
+All checks passed!

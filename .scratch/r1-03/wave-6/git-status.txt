@@ -1,0 +1,5 @@
+$ git status --porcelain --untracked-files=no
+ M doc/plans/2026-09-15-r1-03-biblioteca-aventura-tools.md
+ M "src/dm_agent/esquemas/campa\303\261a.py"
+
+$ git diff --cached --name-only (debe estar vacio)
