@@ -170,7 +170,17 @@ cubierta.
   `aventuras/<aid>/meta.json` con un solo escritor y lectura con dos salidas
   (ADR-0009). **No** entra: la biblioteca/tools `aventura.*` (R1.3), el selector
   (R1.4), checkpoint (R1.5) ni migración de storage (R1.6).
-- **R1.3 [AUTO]** Biblioteca: crear, listar, seleccionar, pausar y archivar.
+- **R1.3 [AUTO] ✅** Biblioteca: crear, listar, seleccionar, pausar y archivar
+  (R1-03, entregado 2026-09-15): cinco tools `aventura.*` en
+  `herramientas/aventura.py`, cableadas por turno vía `TOOLS_AVENTURA`, conmutador
+  sin camino directo (T-A-3/T-A-4), guarda G-M y convención del evento cerrada en
+  dos tipos con `datos` exacto (ADR-0009 D-9).
+  - **Desviación declarada (R1-03, entregado 2026-09-15):** la operación de
+    reparación/retiro de una meta ilegible (R-9) **no** entra: R1-03 añade
+    consumidores, no productores (I-A-8), y salir del bloqueo por meta ilegible
+    sigue siendo `rm` manual con backup previo (`AGENTS.md §16`) hasta el
+    checkpoint de R1.5. Cerrado en ADR-0009 D-5; lectura verificada en
+    `.scratch/r1-03/wave-7/c5-c13-diff.txt`.
 - **R1.4 [AUTO]** Selector persistente de campaña; retirar `campaña_activa`
   hardcodeada como mecanismo principal.
 - **R1.5 [AUTO][RIESGO]** Checkpoint coherente de turno, escena, mecánica,

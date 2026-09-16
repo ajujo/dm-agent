@@ -67,10 +67,19 @@ disco (listing real de `storage/campañas/`: ninguna de las cuatro campañas tie
   prohibición de reescribir `meta.json` (`transicion.py:574-578`)— con su guarda y su
   negro propios, y crear la primera migración sin nada que migrar. Tres tests de R1-01
   ya fixan que el campo no existe (añadirlo → 3 rojos), así que la decisión no es una
-  preferencia: es lo que la suite ya afirma. El bump de `VERSION_ESQUEMA_CAMPAÑA` pasa
-  a apuntar a **R1-03** (el ticket del selector, cuyo escritor sería
-  `aventura.seleccionar`); el valor sigue en 1 y el comentario no menciona el nombre
-  del campo para que el grep de C-8 siga significando algo.
+  preferencia: es lo que la suite ya afirma.
+
+  - **Cerrado en R1-03 — el bump de `VERSION_ESQUEMA_CAMPAÑA` no era de R1-03.** El texto
+    original apuntaba el bump a «R1-03 (el ticket del selector, cuyo escritor sería
+    `aventura.seleccionar`)». Esa frase se reescribe como decisión cerrada, no se borra:
+    **no hay puntero, así que no hay campo que justifique un bump.** R1-03 es la
+    biblioteca de tools, no el selector (ese es R1-04), y sus cinco tools —incluida
+    `aventura.seleccionar`— solo conmutan `Aventura.estado` por el ciclo; el escritor de
+    la aventura activa **es** `cambiar_estado_aventura` sobre `aventuras/<aid>/meta.json`,
+    que no toca `Campaña`. El valor sigue en 1 y el comentario de
+    `esquemas/campaña.py:27-31` quedó corregido para decirlo (W6). Su efecto **se
+    conserva**: la unicidad de `activa` sigue garantizada por D-4 (paso 2b proporcional),
+    que es la guarda material que el puntero habría duplicado.
 
 - **D-4 — El bloqueo por meta ilegible es proporcional, con exención única:
   `archivada`.** Al activar una aventura, el paso 2b examina las metas ilegibles de la
@@ -115,6 +124,16 @@ disco (listing real de `storage/campañas/`: ninguna de las cuatro campañas tie
   bloqueo a los casos en los que realmente puede haber una `activa` escondida, pero no
   lo elimina.
 
+  - **Cerrado en R1-03 — la disyuntiva se resuelve a favor de R1-05.** Motivo: R1-03
+    añade **consumidores**, no productores (I-A-8): las cinco tools `aventura.*` envuelven
+    primitivas existentes y no añaden ningún escritor, así que una operación de
+    reparación/retiro de meta ilegible no encaja en el alcance declarado del ticket sin
+    ampliarlo (regla 7 del plan: cero primitivas de reparación/limpieza). Consecuencia
+    observable: salir de una meta ilegible sigue siendo **`rm` manual con backup previo**
+    (`AGENTS.md §16`) hasta que R1-05 entregue el checkpoint; la exención única de D-4
+    (`archivada`) es lo que reduce el bloqueo a los casos en los que realmente puede
+    haber una `activa` escondida.
+
 - **D-6 — Un solo escritor nombrado, y su universo se deriva.**
   `GestorEstado.escribir_meta_aventura_por_texto` es el único punto de escritura de
   `aventuras/<aid>/meta.json` (atómico + fsync, sin evento, sin validación: la
@@ -149,6 +168,17 @@ disco (listing real de `storage/campañas/`: ninguna de las cuatro campañas tie
   tendría rojo posible y por C-17 no puede declararse. El hueco queda como límite, con
   el mismo tratamiento que R-8.
 
+- **D-9 — «Seleccionar» no es un estado: es la arista `→ ACTIVA` (cerrado en R1-03).**
+  La biblioteca expone `aventura.seleccionar`, pero «seleccionada» **no** existe como
+  campo, puntero ni caché: seleccionar es exactamente la arista del ciclo
+  `→ ACTIVA`, y las tres tools de transición (`seleccionar`/`pausar`/`archivar`) son la
+  misma delegación a `cambiar_estado_aventura` con un estado destino distinto
+  (`herramientas/aventura.py:244-344`). La unicidad por FS, el paso 2b proporcional y la
+  guarda de arista los decide el conmutador (D-2/D-4), no la tool; la pregunta «¿cuál
+  está activa?» se deriva en el momento filtrando `estado is ACTIVA` sobre el glob
+  (`herramientas/aventura.py:226-230`). Consecuencia de D-3 mantenida: nada nuevo que
+  persistir, y por tanto nada que versionar en `Campaña`.
+
 ## Consecuencias
 
 - `aventuras/<aid>/meta.json` tiene un solo escritor y un solo serializador: lo que se
@@ -168,6 +198,19 @@ disco (listing real de `storage/campañas/`: ninguna de las cuatro campañas tie
 - **Ninguna tool `aventura.*` existe en este ticket** (C-15). Las primitivas
   (`guardar_aventura`, `listar_aventuras`, `cambiar_estado_aventura`) son materia para
   las cinco tools de R1-03, que deben auditar y envolverlas, no duplicarlas.
+
+**Cerrado en R1-03 (2026-09-15):** las cinco tools `aventura.*` quedan entregadas en
+`src/dm_agent/herramientas/aventura.py`, cableadas por turno vía `TOOLS_AVENTURA`
+(`nucleo/seleccion_tools.py:189-197`) y con el conmutador sin camino directo (D-9).
+Dónde se comprueba:
+
+- **G-M** (`tests/test_auditoria_biblioteca_aventura.py`): ninguna tool de
+  `herramientas/**` llama al escritor crudo de la meta de aventura; su negro sembrado en
+  `herramientas/_sonda_aventura.py` da 1 marca. Es la guarda que refuta, no solo asiste.
+- **T-A-3/T-A-4** (`tests/test_aventura_mutador.py:208, 296`): la firma de
+  `MutadorAventura.aventura()` no admite un `Aventura` del llamador (espejo de D-1), y
+  `AdaptadorTransicion` no define `_directo_aventura` —la ausencia estructural que hace
+  posible «sin conmutador, cero escrituras».
 
 ## Lo que el ticket encontró al implementarlo
 

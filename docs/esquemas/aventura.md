@@ -146,18 +146,96 @@ sería la vía de creación con cero eventos que R1-01 prohíbe. El escalón sin
 es lo que usa el conmutador en su paso de escritura y lo que un test usa para montar
 escenario, espejo de `escribir_meta_por_texto`.
 
+## La capa tool: la familia `aventura.*` (R1-03)
+
+La biblioteca de aventuras es el toolset `aventura.*` de
+`src/dm_agent/herramientas/aventura.py`: cinco tools, una por verbo, que envuelven las
+primitivas de R1-02 **sin duplicar lógica** (I-A-2: cada tool parsea argumentos, monta su
+lote de eventos con los constructores puros de `esquemas/aventura.py` y delega en
+`MutadorAventura`).
+
+| tool | `modifica` | destino | primitiva subyacente |
+|---|---|---|---|
+| `aventura.crear` (`:132`) | `["aventura"]` | — (creación) | `GestorTransiciones.guardar_aventura` vía `MutadorAventura.crear` |
+| `aventura.listar` (`:206`) | *(vacía, lectura)* | — | `GestorEstado.listar_aventuras` + `aventuras_ilegibles` |
+| `aventura.seleccionar` (`:320`) | `["aventura"]` | `ACTIVA` | `cambiar_estado_aventura` vía `MutadorAventura.aventura` |
+| `aventura.pausar` (`:330`) | `["aventura"]` | `PAUSADA` | idem |
+| `aventura.archivar` (`:339`) | `["aventura"]` | `ARCHIVADA` | idem |
+
+Las tres de transición son **la misma clase** `_ToolAventuraTransicion` (`:244`) con un
+atributo `_estado` distinto (`:326`, `:335`, `:344`): misma delegación, mismo lote,
+mismo resultado. Si hubiera tres cuerpos distintos, estarían reimplementando el ciclo.
+La familia se expone por turno vía `crear_tools_aventura` (`:347`) y el router la alcanza
+por `TOOLS_AVENTURA` (`nucleo/seleccion_tools.py:189-197`).
+
+### La vía única de mutación: el conmutador, sin camino directo
+
+La aventura es la única familia del repo **sin camino directo**. Las otras tres familias
+(`ficha`, combate, entidad) caen en un `_directo_*` cuando no hay conmutador
+(`nucleo/mutaciones.py:402, 414, …`); `AdaptadorTransicion` **no** define
+`_directo_aventura` (lo aserta T-A-4). El motivo está en la clase:
+`MutadorAventura` (`nucleo/mutaciones.py:605`) dice que el único escritor de
+`aventuras/<aid>/meta.json` es `GestorEstado.escribir_meta_aventura_por_texto`, y llamarlo
+desde `nucleo/` no está en `AUTORIZADOS_A_ESCRIBIR`. Así que sin conmutador cableado,
+cualquier mutación de aventura lanza `SinConmutadorDeTransicion`
+(`nucleo/mutaciones.py:111, 634`) **antes** de tocar disco, y la capa tool lo traduce a
+`ok=False` con el mismo mensaje (`herramientas/aventura.py:50-66`). La comprobación es
+explícita en las cuatro tools de escritura — `self._mutar.transiciones is None`
+(`:167` en `aventura.crear`, `:286` en las tres de transición) — **antes** de cualquier
+lectura o escritura (T-A-1a): una `cargar_aventura`
+delante devolvería `None` y respondería «aventura no registrada», tapando el gate.
+
+Construir las tools sin conmutador funciona; mutar falla. El conmutador lo cablea
+`nucleo/bucle.py` vía `transiciones_de_bucle` (`nucleo/mutaciones.py:693`), que devuelve el
+**mismo objeto** que resuelven los cinco adaptadores (uno por tool, construido en
+`_ToolAventuraBase.__init__`, `herramientas/aventura.py:111`).
+
+### «Seleccionar» no es un estado: es la arista `→ ACTIVA`
+
+No existe un campo, puntero ni caché de «seleccionada» (ADR-0009 D-3, A-6/A-7). Seleccionar
+es **exactamente** la arista del ciclo `→ ACTIVA` y nada más: unicidad por FS, paso 2b
+proporcional, guarda de arista, ≥1 evento y candidato por `model_copy` los decide
+`GestorTransiciones.cambiar_estado_aventura` (`estado/transicion.py:705`), no la tool. La pregunta «¿cuál está activa?» se deriva en el
+momento: `aventura.listar` filtra por `a.estado is AventuraEstado.ACTIVA`
+(`herramientas/aventura.py:226-230`) sobre el glob de `listar_aventuras`. Con una activa es
+su id; sin activas, `None`; con varias (anomalía) la primera, sin inventar más.
+
+### La convención del evento
+
+El vocabulario es **cerrado** en dos tipos (`esquemas/aventura.py:131-132`), y los dos
+constructores puros son los únicos sitios del repo que construyen un evento de aventura:
+
+| tipo | `datos` (exacto) | quién lo emite |
+|---|---|---|
+| `aventura_creada` (`:141`) | `{"nombre", "estado"}` — valores `str`, nunca enum | `aventura.crear` vía `evento_aventura_creada` (`herramientas/aventura.py:181-186`) |
+| `aventura_estado_cambiado` (`:176`) | `{"desde", "hacia"}` — las aristas son datos, no tipos nuevos | las tres de transición vía `evento_aventura_estado_cambiado` (`herramientas/aventura.py:299-304`) |
+
+`datos` está **cerrado**: el constructor no añade claves (p. ej. `aventura_id`), porque los
+eventos que R1-02 ya escribió en `eventos.jsonl` tienen esa forma y los nuevos casan byte a
+byte; el id de la aventura vive solo en `objetivo`. `actor="dm"` es fijo y no
+parametrizable. Cada mutación exige ≥ 1 evento (I-2), así que ninguna tool escribe estado
+de juego sin dejar registro auditable. Las líneas citadas son las del árbol actual
+(`817e959`); la convención vive en los docstrings de `esquemas/aventura.py:141-174`, que
+son los que T-A-11 aserta por derivación.
+
+Las **metas ilegibles** no van a `datos`: se denuncian en el campo **`avisos`** de la
+`ResultadoHerramienta` (`herramientas/base.py:25`). `aventura.listar` las recorre con
+`gestor.aventuras_ilegibles(campaña_id)` y añade una línea por ruta —
+`"meta ilegible no lista: <ruta>"` (`herramientas/aventura.py:231-234`) — mientras que
+datos guarda solo el listado limpio y la activa derivada. `datos` es el resultado de la
+operación; `avisos` es la denuncia de lo que la tolerancia del glob tuvo que descartar.
+
 ## Qué NO cubre todavía
 
-- **R1-03 — Biblioteca.** No hay toolset `aventura.*` invocable por el LLM: las cinco
-  operaciones (crear, listar, seleccionar, pausar, archivar) existen como **primitivas**
-  (`guardar_aventura`, `listar_aventuras`, `cambiar_estado_aventura`), y R1-03 las
-  envuelve en tools sin duplicar la lógica. Ningún mutador tiene llamador productivo
-  todavía (R-1, como `guardar_campaña` en R1-01).
+- **R1-03 — Biblioteca (entregado).** Las cinco tools `aventura.*` existen y están
+  cableadas por turno (capa documentada arriba); la operación de reparación/retiro de una
+  meta ilegible (R-9) **no** es parte: salir del bloqueo sigue siendo `rm` manual con
+  backup, cerrada a R1-05 en ADR-0009 D-5.
 - **R1-04 — Selector.** No decide qué campaña se juega: `campaña_activa` sigue en
   config.
 - **R1-05 — Checkpoint/autosave.** No hay `checkpoint.json`; y la operación de
-  reparación/retiro de una meta ilegible (R-9 de la spec) va a R1-03 o a R1-05, no a
-  este ticket.
+  reparación/retiro de una meta ilegible (R-9 de la spec) va a R1-05 con el checkpoint,
+  no a este ticket (cerrado en ADR-0009 D-5).
 - **R1-06 — Campañas heredadas.** Las campañas reales de `storage/` siguen sin
   `meta.json` y sin `aventuras/`; registrarlas es R1-06 con backup previo.
 - **R2 — El guión.** `Aventura` no contiene el guión, los capítulos ni la timeline:

@@ -212,7 +212,7 @@ R0-02; **no** cierra R0-03.
 |---|---|---|---|---|---|
 | R1-01 | Esquema/gestor `Campaña` | Versionado, persistencia atómica, migración y backup | R0 | AUTO+RIESGO | P0 |
 | R1-02 ✅ | Metadatos/ciclo de `Aventura` | Estados borrador→archivada validados (hecho: esquema versionado + ciclo cerrado de 11 aristas, ADR-0009; **no** entra: tools/biblioteca, R1-03) | R1-01 | AUTO | P0 |
-| R1-03 | Biblioteca de aventuras | Crear/listar/seleccionar/pausar/archivar | R1-02 | AUTO | P0 |
+| R1-03 ✅ | Biblioteca de aventuras | Cinco tools `aventura.*` cableadas por turno, conmutador sin camino directo (hecho: `herramientas/aventura.py` + G-M + T-A-3/T-A-4, ADR-0009 D-9; **no** entra: reparación/retiro de meta ilegible → R1-05, D-5) | R1-02 | AUTO | P0 |
 | R1-04 | Selector de campaña | `campaña_activa` deja de ser mecanismo principal | R1-01 | AUTO | P0 |
 | R1-05 | Checkpoint/autosave coherente | Turno+escena+mecánica+capítulo+sesión recuperables | R1-02 | AUTO+RIESGO | P0 |
 | R1-06 | Recuperación tras cierre abrupto | Reanuda último checkpoint sin perder/multiplicar efectos | R1-05 | AUTO+RIESGO | P0 |
