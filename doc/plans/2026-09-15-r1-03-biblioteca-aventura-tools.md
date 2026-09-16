@@ -21,6 +21,25 @@
 
 **Línea base medida:** `pytest -q` sobre `5b57df1` → **`1840 passed`**; `pytest tests/test_aventura_transicion.py -q` → **`82 passed`**; `python scripts/check_linea_base.py` → **rc=0**.
 
+> **Errata (W7, el texto de arriba decia «la base del rango» sin nombrar el commit, y eso no es
+> operacional).** El commit es `5b57df1`, y es tambien la base **del diff** para C-2/C-5/C-9/C-13.
+> Dos precisiones medidas, porque el plan describia un mecanismo que este repo no tiene:
+>
+> - El contrato de regresion **no** guarda un `anchor_commit` ni compara el recuento total contra
+>   HEAD. Su fichero es `tests/_regreso/linea_base.jsonl` (**1571** entradas) y su verificador es
+>   `scripts/check_linea_base.py`; compara **identidades de test** y sus conteos estructurales
+>   (`n_comprobaciones`, `n_aserciones`, `n_raises`, `n_llamadas_helper`, `n_parametros`) mas las
+>   condiciones de ausencia/parseo/duplicados/direccion I-6/guardas/cableado/I-3/silencio/sombra.
+>   No existe `scripts/linea_base.py` ni `.regresion-baseline.json`: quien los nombre en un mensaje
+>   de commit esta describiendo un comando inexistente (errata del mensaje `cc24539`, archivada en
+>   `.scratch/r1-03/wave-7/nota-errata-cc24539.md`).
+>   **Nadie re-ancla nada para cerrar R1-03**: el fichero esta byte a byte igual en los siete
+>   commits del rango y el checker esta verde porque el contrato no pide lo que el plan creia pedir.
+> - Por eso el `1840` de la primera linea y el `1571` del ancla **no son la misma cifra ni deben
+>   confundirse**: el primero es `pytest -q` (tests **ejecutados**), el segundo entradas del
+>   contrato (tests **contratados**, con criterios de coleccion distintos). Ninguno de los dos es
+>   `1863` ni `1854`.
+
 ---
 
 ## Reglas de ejecución de este plan (no negociables)
