@@ -557,14 +557,24 @@ Solo: Task 5 escribe el banco de tools (15 casos); Task 6 los satisface. El regi
   Run: `python -m pytest -q`
   Expected: suite completa verde con los cuatro casos de router/cableado **aún ausentes del
   árbol de tests** — por eso el banco de tools se **commitea en W3 sin los cuatro casos**, y
-  T-A-8/9/10/14 se escriben en sus waves (W4/W5) con su rojo de capa. Así cada wave termina
-  verde sin conservar ningún commit rojo (regla 1). Los cuatro ficheros de `pendiente-*.txt`
+  T-A-8/9/10/14 se escriben en sus waves (W4/W5) con su rojo de capa. Así cada wave termina  verde sin conservar ningún commit rojo (regla 1). Los cuatro ficheros de `pendiente-*.txt`
   archivados en W3 documentan que los casos existían antes de su capa.
+
+  > **Deviation verificada y aprobada por el usuario (W3).** Los cuatro casos **sí** entran al
+  > árbol con W3 y **sí** quedan rojos en el árbol de trabajo: el banco es un único fichero y el
+  > rojo es asignable por caso vía `_capas_w4_w5_aun_ausentes()` (`AttributeError` del nombre
+  > ausente, no un fallo de colección). Consecuencia exacta: el **HEAD de W3 no es verde** para
+  > `pytest -q`, y por eso el commit de W3 **no se cierra al final de la wave** sino en la
+  > **frontera verde** de W4/W5, cuando los cuatro estén verdes. El verde de W3 se mide como
+  > `pytest -q --ignore=tests/test_aventura_tools.py` (suite sin el banco) más
+  > `pytest tests/test_aventura_tools.py -q` (11 verdes y 4 rojos legítimos). `pytest -x`,
+  > `--deselect` y `--ignore` son **solo medición**, nunca criterio de cierre, y ningún aserto se
+  > toca para conseguir el verde.
 
 - [ ] **Step 10: Commit**
 
   ```bash
-  git add src/dm_agent/herramientas/aventura.py src/dm_agent/herramientas/__init__.py tests/test_aventura_tools.py
+  git add src/dm_agent/herramientas/aventura.py src/dm_agent/herramientas/__init__.py tests/test_aventura_tools.py tests/test_auditoria_rutas_mutacion.py
   git commit -m "feat: las cinco tools aventura.* como capa invocable
 
   Frontera y nada mas: parsear, construir el lote, delegar en el conmutador y
@@ -602,9 +612,20 @@ Solo: Task 7 escribe y archiva el rojo y cablea en el mismo commit.
   **sin subproceso**, deja las cinco registradas, y el conmutador del registro de cada una
   **es `T`** (`is`).
 
+  > **Errata aplicada (deviation verificada, W3 fix round 2).** T-A-14 **ya está escrito**: vive
+  > en `tests/test_aventura_tools.py` como `test_t_a_14_cableado_real_en_el_bucle`, con su rojo
+  > asignable vía `_capas_w4_w5_aun_ausentes()` y archivado en
+  > `.scratch/r1-03/wave-3/pendiente-t-a-14.txt`. **No se crea**
+  > `tests/test_aventura_cableado.py` (sería un duplicado del mismo caso) y **no** se abre el
+  > fichero de banco para moverlo: SPEC §11.0 fija el banco en la capa que invoca. Su rojo es el
+  > de W4 y su verde cierra W4. Este paso sustituye «escribir» por «verificar y archivar».
+
   Run: `python -m pytest tests/test_aventura_cableado.py -q`
   Expected: FAIL — las cinco no están en el registro (capa sin cablear).
   Archivo: `.scratch/r1-03/wave-4/red-t-a-14.txt` (sale de `pendiente-t-a-14.txt`, W3).
+
+  Run real (tras la errata de arriba): `python -m pytest tests/test_aventura_tools.py::test_t_a_14_cableado_real_en_el_bucle -q`
+  Expected: FAIL por `AttributeError` del nombre ausente, no por aserto de producto.
 
   Nota obligatoria: **no se ejercita el proceso completo de `dm-agent`** — está prohibido por
   el contrato R0-04 (`scripts/_regreso/supresion.py:74-85`;
@@ -615,6 +636,50 @@ Solo: Task 7 escribe y archiva el rojo y cablea en el mismo commit.
   LLM con ellas.
 
 - [ ] **Step 2: El import y el bucle de registro**
+
+  > **Errata acumulada (W3).** `_ToolAventuraBase` construye `MutadorAventura` por dentro
+  > (`herramientas/aventura.py`, Step 1 del PLAN), así que el atributo observable de una tool
+  > cableada es `mutador` (o `_mutar`), **nunca `transiciones`**. El aserto de identidad de T-A-14
+  > se hace contra `tool.mutador.transiciones`, que es el objeto que el adaptador reparte a su
+  > vez. Se anota aquí porque el texto de este Step y del Step 3 dice «el conmutador del registro
+  > de cada una» y hay que leerlo como el conmutador del **adaptador** de cada tool.
+  >
+  > **Tercera errata de esta wave (medida en W4): el punto de vuelta al verde de W4 no existe.** El
+  > rojo de T-A-14 es **idéntico antes y después** del cableado
+  > (`.scratch/r1-03/wave-4/{red,verde}-t-a-14.txt`: el `sort -u` de sus dos líneas `E ` da **una**).
+  > T-A-14 abre con `_capas_w4_w5_aun_ausentes()` (`tests/test_aventura_tools.py:157-175`), que
+  > evalúa en el mismo `dict` `bucle._crear_registro` (W4), `TOOLS_AVENTURA` (W5) y
+  > `_PATRON_AVENTURA` (W5): el `AttributeError` salta al construir el diccionario, antes de tocar
+  > `_crear_registro`. Es consecuencia mecánica del banco único que fija SPEC §11.0. El **primer
+  > HEAD verde de la rama es el de W5** (Step 5 de Wave 5); el verde de W4 se certifica con la
+  > sonda `veredicto-t-a-14.txt` y con el Step 2b.
+
+- [ ] **Step 2b: Corregir el montaje de T-A-14 (aserto de montaje, no de producto)**
+
+  Medido con sonda fuera del repo (`/tmp/sonda-w4-*`), sustituyendo el helper por `getattr` para
+  poder llegar por fin al aserto de producto:
+
+  ```
+  tests/test_aventura_tools.py:621: in test_t_a_14_cableado_real_en_el_bucle
+      assert gestor.transiciones is T
+  E   assert None is <dm_agent.estado.transicion.GestorTransiciones object ...>
+  ```
+
+  El `gestor` del banco es `GestorEstado(tmp_path)` (`:196-199`) y `GestorEstado.transiciones` vale
+  `None` hasta que alguien llama a `cablear()` (`estado/gestor.py:208-214`: «`nucleo/bucle.py`
+  construye `GestorEstado` y luego `GestorTransiciones` (…) y llama aquí para cerrar el ciclo»). El
+  `GestorEstado` del test nunca pasa por `AgenteDM`, así que el aserto de montaje es irrefutable
+  **como está escrito**: falla aunque el cableado sea perfecto.
+
+  Corrección autorizada: cablear la fixture del mismo modo que el producto, **una sola línea**
+  (`gestor.cablear(T)` junto a la construcción de `T`), sin tocar ningún otro aserto de T-A-14. Es
+  un aserto de **montaje** (regla 5), y su negro real —«las cinco con el mismo objeto»— vuelve a
+  ser refutable con ello.
+
+  Obligatorio al aplicarlo: re-ejecutar la comparación AST del banco contra la copia
+  pre-edición (el procedimiento ya escrito en
+  `.scratch/r1-03/wave-3/fix2-verificacion-ast-asertos.txt`) y archivar el resultado, de forma que
+  quede probado que el **único** aserto que cambia es el de montaje nombrado arriba.
 
   ```python
   for tool in crear_tools_aventura(gestor, registro_eventos, transiciones=transiciones):
@@ -678,6 +743,14 @@ Solo: Task 8 escribe los tres casos de router y el bloque del router en el mismo
 
 - [ ] **Step 1: Escribir T-A-8, T-A-9, T-A-10 y archivar sus rojos**
 
+  > **Errata aplicada (deviation verificada, W3).** Los tres **ya están escritos** en
+  > `tests/test_aventura_tools.py` (`test_t_a_8_alcanzabilidad_por_el_router`,
+  > `test_t_a_9_vocabulario_normalizado_y_seleccion_con_acentos`,
+  > `test_t_a_10_seleccion_aditiva_con_memoria`) con sus rojos asignables archivados en
+  > `.scratch/r1-03/wave-3/pendiente-t-a-{8,9,10}.txt`. No se re-escriben ni se mueven de fichero
+  > (SPEC §11.0: el banco vive en la capa que invoca). Este paso pasa a ser *verificar y archivar
+  > el rojo actual*.
+
   - **T-A-8** — alcanzabilidad: `seleccionar_tools_para_turno("¿qué aventura hay?")` →
     `TOOLS_AVENTURA ⊆ selección`; y para un mensaje sin señal (`"hola"`) la selección es `None`
     **o** incluye las cinco vía el fallback de `AgenteDM` — este segundo caso es el **aserto de
@@ -694,6 +767,10 @@ Solo: Task 8 escribe los tres casos de router y el bloque del router en el mismo
   `/tmp` del HEAD actual.
   Expected: los tres FAIL (el vocabulario y el conjunto no existen). Archivos:
   `red-t-a-8.txt`, `red-t-a-9.txt`, `red-t-a-10.txt`.
+
+  Run real (tras la errata de arriba): `python -m pytest tests/test_aventura_tools.py -q -k "t_a_8 or t_a_9 or t_a_10"`
+  Expected: 3 failed por `AttributeError: module 'dm_agent.nucleo.seleccion_tools' has no
+  attribute 'TOOLS_AVENTURA'` — rojo de capa ausente, asignable por caso.
 
 - [ ] **Step 2: El bloque nuevo, con la forma de los catorce vocabularios y dieciséis conjuntos**
 
