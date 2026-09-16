@@ -35,6 +35,7 @@ from dm_agent.estado.gestor import GestorEstado
 from dm_agent.estado.transicion import (
     GestorTransiciones,
 )
+from dm_agent.herramientas.aventura import crear_tools_aventura
 from dm_agent.herramientas.combate import crear_tools_combate
 from dm_agent.herramientas.condiciones import crear_tools_condiciones
 from dm_agent.herramientas.consecuencia import crear_tool_consecuencia
@@ -131,7 +132,7 @@ def _crear_registro(
 ) -> RegistroHerramientas:
     """Registro de tools del bucle.
 
-    `transiciones` es el conmutador que se reparte a las siete familias que mutan
+    `transiciones` es el conmutador que se reparte a las ocho familias que mutan
     estado. Se recibe ya construido y no se crea aquí: lo construye el `AgenteDM`,
     que es quien además lo deja cableado en el `GestorEstado`. Dos conmutadores
     distintos (uno para el gestor, otro para las tools) escribirían pendientes que el
@@ -158,6 +159,8 @@ def _crear_registro(
     ):
         registro.registrar(tool)
     for tool in crear_tools_combate(combate, registro_eventos, gestor, transiciones=transiciones):
+        registro.registrar(tool)
+    for tool in crear_tools_aventura(gestor, registro_eventos, transiciones=transiciones):
         registro.registrar(tool)
     registro.registrar(crear_tool_consecuencia(memoria_narrativa, gestor))
     registro.registrar(crear_tool_exploracion(memoria_narrativa, gestor))

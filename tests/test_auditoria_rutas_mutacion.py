@@ -267,6 +267,13 @@ FAMILIAS_MUTANTES = {
     "crear_tools_inventario",
     "crear_tools_condiciones",
     "crear_tools_entidades",
+    # R1-03 añade la familia `aventura` (`herramientas/aventura.py`); el test la
+    # descubre por convención `crear_tools_*`. Rojo exacto observado al entrar al
+    # árbol: `.scratch/r1-03/wave-3/rojo-auditoria-inventario-familias.txt`
+    # (AssertionError en :1068, la familia descubierta no estaba en el inventario).
+    # Edición segura: `crear_tools_aventura` (`aventura.py:347-351`) no da default
+    # a `registro_eventos`, así que la aserción de R8 ya pasa; solo fallaba el inventario.
+    "crear_tools_aventura",
 }
 
 #: El nombre del gate de I-2. Se busca el gate, no la excepcion: cuando el `raise`

@@ -185,6 +185,17 @@ TOOLS_CONDICIONES = frozenset(
     }
 )
 
+# R1-03: la biblioteca de aventuras.
+TOOLS_AVENTURA = frozenset(
+    {
+        "aventura_crear",
+        "aventura_listar",
+        "aventura_seleccionar",
+        "aventura_pausar",
+        "aventura_archivar",
+    }
+)
+
 # -- Palabras clave por categoría --------------------------------------------
 
 _PALABRAS_FICHA = {
@@ -507,6 +518,26 @@ _PALABRAS_TRANSICION = {
     "biblioteca derruida",
 }
 
+# R1-03: palabras clave para la biblioteca de aventuras.
+# Frases en contexto, nunca la palabra suelta "aventura" (SPEC §7.3):
+# los tres precedentes del repo (F5.8.1b, F6.5.2b, G3) son falsos positivos
+# de palabra suelta. Cada elemento es fijo bajo `_sin_acentos(x.lower())`.
+_PALABRAS_AVENTURA = {
+    "la aventura",
+    "esta aventura",
+    "nueva aventura",
+    "otra aventura",
+    "que aventura",
+    "que aventuras",
+    "aventuras",
+    "cargar la aventura",
+    "continuar la aventura",
+    "pausar la aventura",
+    "archivar la aventura",
+    "elegir aventura",
+    "cual aventura",
+}
+
 # F6.5.2b: patrones de acción explícita para ficha e inventario.
 # Permiten distinguir "lee la ficha de Tyr" (explícito) de "Tyr ataca" (nombre).
 # Y "equipa la espada" (explícito) de "ataca con espada" (arma como objeto).
@@ -562,6 +593,7 @@ _PATRON_DESCANSO = _compilar_patron(_PALABRAS_DESCANSO)
 _PATRON_EXPLORACION = _compilar_patron(_PALABRAS_EXPLORACION)
 _PATRON_EXPLORACION_TIRADA = _compilar_patron(_PALABRAS_EXPLORACION_TIRADA)
 _PATRON_TRANSICION = _compilar_patron(_PALABRAS_TRANSICION)
+_PATRON_AVENTURA = _compilar_patron(_PALABRAS_AVENTURA)
 
 # F3-04: intención mecánica explícita sobre condiciones de personaje.
 # Conservadora a propósito: verbo de acción + "condición/condiciones" en
@@ -672,6 +704,7 @@ def seleccionar_tools_para_turno(
     coincide_exploracion = bool(_PATRON_EXPLORACION.search(texto_norm))
     coincide_exploracion_tirada = bool(_PATRON_EXPLORACION_TIRADA.search(texto_norm))
     coincide_transicion = bool(_PATRON_TRANSICION.search(texto_norm))
+    coincide_aventura = bool(_PATRON_AVENTURA.search(texto_norm))
     # F3-04: el veto contextual tiene prioridad sobre la intención positiva.
     # Los cuatro contextos negativos acordados son globales; el falso positivo
     # meteorológico (G3 round 2) es solo de consulta y no bloquea mutaciones
@@ -717,6 +750,7 @@ def seleccionar_tools_para_turno(
             coincide_exploracion,
             coincide_exploracion_tirada,
             coincide_transicion,
+            coincide_aventura,
             coincide_condiciones,
         )
     ):
@@ -770,6 +804,11 @@ def seleccionar_tools_para_turno(
         seleccion |= TOOLS_EXPLORACION_TIRADA
     if coincide_transicion:
         seleccion |= TOOLS_TRANSICION
+    # R1-03: la biblioteca de aventuras. Rama acumulativa: no toca ninguna de
+    # las condiciones existentes; el único cruce relevante es "continuar la
+    # aventura" vs _PALABRAS_MEMORIA ("continuar"): los dos conjuntos se suman.
+    if coincide_aventura:
+        seleccion |= TOOLS_AVENTURA
     if coincide_condiciones:
         seleccion |= TOOLS_CONDICIONES
 
