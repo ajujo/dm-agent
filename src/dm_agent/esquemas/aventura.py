@@ -26,6 +26,7 @@ from pathlib import Path
 from pydantic import BaseModel, ConfigDict, Field, field_validator, model_validator
 
 from dm_agent.esquemas.comun import CadenaNoVacia
+from dm_agent.esquemas.evento import Evento, crear_evento
 
 #: Versión del formato de `aventuras/<id>/meta.json`. Sube a 2 cuando un ticket añada
 #: campos incompatibles, y ese bump lleva su migración en `scripts/migraciones/`
@@ -121,6 +122,81 @@ def es_transicion_legal(desde: AventuraEstado, hasta: AventuraEstado) -> bool:
     está encima de una función del paquete de esquemas.
     """
     return hasta in TRANSICIONES_DE_AVENTURA[desde]
+
+
+#: Tipos de evento del ciclo de aventura (R1-03 §6): vocabulario **cerrado**. Los dos
+#: constructores puros de abajo son los únicos sitios del repo que construyen un evento
+#: de aventura, y el conjunto de tipos `aventura_*` que cualquier test produce es
+#: exactamente este par (lo aserta T-A-11 por derivación).
+TIPO_EVENTO_AVENTURA_CREADA = "aventura_creada"
+TIPO_EVENTO_AVENTURA_ESTADO_CAMBIADO = "aventura_estado_cambiado"
+
+#: Actor que figura en los eventos de aventura: quien escribe es el DM (o el jugador por
+#: su boca), no un subsistema. Fijo y **no parametrizable**, con el mismo motivo que
+#: `_ACTOR_DM` de `herramientas/ficha.py`: `actor` es nullable y un `null` aquí no diría
+#: quién escribió el evento.
+_ACTOR_DM = "dm"
+
+
+def evento_aventura_creada(
+    nombre: str,
+    estado: str,
+    *,
+    id: str | None = None,
+    tool: str | None = None,
+    aventura_id: str | None = None,
+) -> Evento:
+    """Construye el evento `aventura_creada` de una aventura recién guardada.
+
+    Constructor puro (R1-03 §6): no toca ficheros ni estado, solo monta un `Evento`
+    vía `crear_evento`. Contrato cerrado:
+
+    * `datos` es **exactamente** `{"nombre", "estado"}` — el constructor no añade claves
+      (p. ej. `aventura_id`), porque los eventos que R1-02 ya escribió en `eventos.jsonl`
+      tienen esa forma y los nuevos tienen que casar byte a byte.
+    * `actor="dm"` fijo y no parametrizable (espejo de `_ACTOR_DM` de `ficha.py`).
+    * `objetivo=<aventura_id>`: el **único sitio** donde el id de la aventura aparece en
+      el evento, precisamente porque `datos` está cerrado.
+    * `tool=` propagado desde el principio: un evento construido sin `tool` y rotulado
+      más tarde sería un evento que viajó por el sistema sin dueño.
+    * Los valores de `datos` van como `str`, nunca como enum (regla 10): `datos` es
+      `dict[str, Any]` persistido en JSON y es la frontera donde los valores se
+      normalizan a cadena.
+    """
+    return crear_evento(
+        TIPO_EVENTO_AVENTURA_CREADA,
+        id=id,
+        actor=_ACTOR_DM,
+        objetivo=aventura_id,
+        tool=tool,
+        datos={"nombre": str(nombre), "estado": str(estado)},
+    )
+
+
+def evento_aventura_estado_cambiado(
+    desde: str,
+    hacia: str,
+    *,
+    id: str | None = None,
+    tool: str | None = None,
+    aventura_id: str | None = None,
+) -> Evento:
+    """Construye el evento `aventura_estado_cambiado` de una transición del ciclo.
+
+    Constructor puro (R1-03 §6): no toca ficheros ni estado, solo monta un `Evento`
+    vía `crear_evento`. Mismo contrato cerrado que `evento_aventura_creada`, con
+    `datos` **exactamente** `{"desde", "hacia"}`: las aristas son datos del evento, no
+    tipos nuevos (un tipo por arista sería un vocabulario de N nombres sin ninguna
+    guarda que lo case contra el árbol).
+    """
+    return crear_evento(
+        TIPO_EVENTO_AVENTURA_ESTADO_CAMBIADO,
+        id=id,
+        actor=_ACTOR_DM,
+        objetivo=aventura_id,
+        tool=tool,
+        datos={"desde": str(desde), "hacia": str(hacia)},
+    )
 
 
 class Aventura(BaseModel):
