@@ -1123,3 +1123,30 @@ no declaraban. Ninguno amplía alcance.
 14 (reexportar coverage) → 4 (forma de `**Tests:**`) → 0 (referencia del
 entrypoint + literales). Nada commiteado; sin branch ni worktree; `src/` y
 `tests/` intactos.
+
+---
+
+## Cierre de R1-03 (post-VERIFY)
+
+- **Implementación:** terminada.
+- **VERIFY (conformance review):** **CONFORME CON ERRATAS**.
+- **Rango propio de R1-03:** `5b57df1..6258bf9`.
+- **`8b8a060`:** commit **posterior y ortogonal** — fix de portabilidad Unicode en macOS
+  (rename `esquemas/campaña.py` → `campana.py` + normalización NFC del regresor). Su único
+  contacto con R1-03 es una línea de import en `tests/test_aventura_tools.py`; **no** cambia
+  la conformidad funcional de R1-03 ni su spec/plan.
+- **Gates finales reproducidos** (a HEAD, docs-only no los altera):
+  - `python -m pytest -q` → **1863 passed**
+  - `python -m ruff check .` → `All checks passed!`
+  - `python -m ruff format --check src tests scripts` → `158 files already formatted` (rc=0)
+  - `python -m mypy src/dm_agent` → `Success: no issues found in 62 source files`
+  - `python scripts/check_perfil.py` → rc=0
+  - `python scripts/check_linea_base.py` → rc=0
+- **Erratas documentales aplicadas en el cierre** (SPEC §19, v5): C-5 / I-A-8 (el literal
+  del diff vacío era insatisfacible frente a R8), C-9 (predicado semántico/AST, no
+  substrings) y la firma de §6 (`aventura_id=`). Ver `.scratch/r1-03/wave-7/`.
+
+> **Nota sobre las 61 casillas históricas `- [ ]`.** **No** se marcan masivamente: registran
+> el **guion de ejecución TDD** (pasos, no estado alcanzado) y varias describen pasos que el
+> plan declara no-commit. El cierre de R1-03 lo declara **esta sección**, no las casillas.
+> Ticarlas en bloque afirmaría un estado de ejecución que no es el que las casillas describen.

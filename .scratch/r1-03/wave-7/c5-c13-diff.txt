@@ -1,5 +1,5 @@
 # C-5 / C-13 — skills/ intacto + lectura exacta del diff de test_auditoria_rutas_mutacion.py
-# Base 5b57df1 (fijada en /tmp/nota-c5-deviation.md §D-2). Deviation verificada: D-1.
+# Base 5b57df1 (fijada en .scratch/r1-03/wave-7/nota-c5-deviation.md §D-2). Deviation verificada: D-1.
 
 $ git diff --name-only 5b57df1..HEAD -- skills/ | wc -l
 0
@@ -31,7 +31,7 @@ index 4b53427..779d17e 100644
  
  #: El nombre del gate de I-2. Se busca el gate, no la excepcion: cuando el `raise`
 
-# Lectura exacta (D-1 de /tmp/nota-c5-deviation.md): las 7 líneas son una sola cosa —
+# Lectura exacta (D-1 de .scratch/r1-03/wave-7/nota-c5-deviation.md): las 7 líneas son una sola cosa —
 'crear_tools_aventura' añadido al set FAMILIAS_MUTANTES más su comentario. Cero entradas
 a _ESCRITORES_SIN_EVENTO ni a ESCRITORES_ESTADO_DE_CAMPAÑA:
 $ git diff 5b57df1..HEAD -- tests/test_auditoria_rutas_mutacion.py | grep -c '^+.*_ESCRITORES_SIN_EVENTO\|^+.*ESCRITORES_ESTADO_DE_CAMPAÑA'

@@ -1,5 +1,5 @@
 # C-9 — cero supresión: check_linea_base rc=0 sin re-anclar + predicado anclado al diff
-# Base del rango fijada en /tmp/nota-c5-deviation.md §D-2: 5b57df1
+# Base del rango fijada en .scratch/r1-03/wave-7/nota-c5-deviation.md §D-2: 5b57df1
 
 $ python scripts/check_linea_base.py
 ✓ contrato de regresión válido en /home/ajujo/Lab/Workspace/dm-agent

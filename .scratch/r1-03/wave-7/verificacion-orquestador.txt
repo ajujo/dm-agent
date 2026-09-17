@@ -74,7 +74,7 @@ la referencia de W3 (`wave-7/c8-storage-sha256-antes-despues.txt`). La diferenci
 **ámbito del comando** (el de SPEC cubre solo `storage/campañas`; el de W3 cubre además `sesiones/`
 y `_backups/`), no un cambio en el disco.
 
-## C-5 / I-A-8 (ver `/tmp/nota-c5-deviation.md`)
+## C-5 / I-A-8 (ver `.scratch/r1-03/wave-7/nota-c5-deviation.md`)
 
 `git diff --name-only 5b57df1..HEAD -- tests/test_auditoria_rutas_mutacion.py` → **1 fichero, 7
 líneas**, todas en `FAMILIAS_MUTANTES`; **0** entradas a `_ESCRITORES_SIN_EVENTO` /

@@ -2,7 +2,12 @@
 
 - **Ticket:** R1-03 (BACKLOG R1), R1.3 (PLAN_FASES)
 - **Depende de:** R1-02 ✅ (`8109711`), R1-01 ✅, R0-03 ✅, R0-04 ✅
-- **Estado:** v4 — cuatro rondas de `spec-reviewer`: las tres primeras `CHANGES REQUIRED`
+- **Estado:** **v5 — CERRADO Y ENTREGADO tras VERIFY (CONFORME CON ERRATAS, 2026-09-17).**
+  El código de R1-03 se implementó y se verificó en conformance review; el veredicto fue
+  **CONFORME CON ERRATAS** y las erratas C-5 / I-A-8 / C-9 / firma de §6 se aplicaron a
+  este documento **después**. Ver §19 para el registro completo. Rango propio de R1-03:
+  `5b57df1..6258bf9`; gates finales: `1863 passed`.
+- **Estado histórico (v4, se conserva):** cuatro rondas de `spec-reviewer`: las tres primeras `CHANGES REQUIRED`
   (21 hallazgos: ronda 1 F-1…F-6 + M-1…M-3 + E-1…E-4; ronda 2 F-1′…F-9′; ronda 3 F-A, F-B,
   F-C) y la cuarta devolviendo **`APPROVED FOR IMPLEMENTATION` con 0 BLOCKING y 8 NON-BLOCKING**
   (F-1…F-8 de la errata de la v4, más un noveno — F-9 — añadido por esta v4 al parsear las tablas). Los **30 hallazgos** se reprodujeron contra el árbol **antes** de
@@ -523,10 +528,16 @@ Numerados `I-A-*` para no colisionar con los I-1…I-7 de R0-03 ni los A-1…A-1
   `importorskip`, `warnings.*` o `subprocess.*` nuevos en `tests/**`, y
   `python scripts/check_linea_base.py` verde **sin re-anclar**.
 - **I-A-8 — El árbol de auditoría no gana escritor.** Cero entradas nuevas en
-  `_ESCRITORES_SIN_EVENTO`, `ESCRITORES_ESTADO_DE_CAMPAÑA` ni en ninguna de las tablas
-  humanas de `tests/test_auditoria_rutas_mutacion.py`. R1-03 añade **consumidores**, no
-  **productores**. Si el plan llegara a necesitar una entrada ahí, el diseño está mal:
-  hay que reabrir este documento, no ampliar la tabla.
+  `_ESCRITORES_SIN_EVENTO` y cero entradas nuevas en `ESCRITORES_ESTADO_DE_CAMPAÑA`
+  (predicado: el diff de esas dos constantes → 0 líneas). R1-03 añade **consumidores**,
+  no **productores**. **Salvedad (errata de cierre v5, §19):** las tablas de
+  **inventario de consumidores** — `FAMILIAS_MUTANTES` de
+  `tests/test_auditoria_rutas_mutacion.py` — **sí** crecen con una familia nueva, y
+  deben hacerlo: la guarda R8 (`:1046-1070`) descubre las factories por convención
+  `crear_tools_*` y **falla cerrada** (`assert set(encontradas) == FAMILIAS_MUTANTES`),
+  así que declarar `crear_tools_aventura` allí es obligatorio, no una ampliación del
+  árbol de escritores. Añadir un **escritor** (una entrada en `_ESCRITORES_SIN_EVENTO`
+  o en `ESCRITORES_ESTADO_DE_CAMPAÑA`) sí reabre este documento.
 
 ---
 
@@ -807,9 +818,16 @@ funciones de módulo puras**, junto a `TRANSICIONES_DE_AVENTURA` y
 TIPO_EVENTO_AVENTURA_CREADA = "aventura_creada"
 TIPO_EVENTO_AVENTURA_ESTADO_CAMBIADO = "aventura_estado_cambiado"
 
-def evento_aventura_creada(nombre, estado, *, id=None, tool=None) -> Evento: ...
-def evento_aventura_estado_cambiado(desde, hacia, *, id=None, tool=None) -> Evento: ...
+def evento_aventura_creada(nombre, estado, *, id=None, tool=None, aventura_id=None) -> Evento: ...
+def evento_aventura_estado_cambiado(desde, hacia, *, id=None, tool=None, aventura_id=None) -> Evento: ...
 ```
+
+> **Errata de cierre v5 (§19) — omisión del pseudocódigo.** El código entregado añade el
+> parámetro keyword-only `aventura_id: str | None = None` a **ambos** constructores. Ese
+> `aventura_id` alimenta `objetivo=`, **no** `datos`: `datos` sigue siendo exactamente
+> `{"nombre", "estado"}` / `{"desde", "hacia"}`, como exige T-A-11. La prosa de esta
+> misma sección (§6, más abajo: `objetivo=<aventura_id>`) ya lo requería; el pseudocódigo
+> lo omitía, y la firma se alinea aquí con el código, que no cambia.
 
 Razones, y por qué no las otras dos opciones:
 
@@ -1473,11 +1491,11 @@ sin violación alguna (§9.4).
 | C-2 | **No hay segunda fuente de verdad de la aventura activa**, y el predicado es sobre el árbol, no sobre prosa: `VERSION_ESQUEMA_CAMPAÑA == 1`, `set(Campaña.model_fields)` == los cuatro campos, cero ocurrencias de `aventura_activa_id` en **`src/**`** (AST/código), cero ocurrencias de `aventuras/activo.json` y `aventuras/indice.json` en los **literales de cadena del AST de `src/`** (excluyendo docstrings: las **3** ocurrencias que encuentra un `grep -rnIE` de esas dos cadenas son **las tres** docstrings y **ninguna** es literal de cadena del AST — desglose medido por la ronda 4: `estado/transicion.py:749`, `estado/gestor.py:397`, `estado/gestor.py:448 —`, tal como midió C-7 de R1-02), y los ficheros `aventuras/activo.json` / `aventuras/indice.json` no existen en la campaña del banco | T-A-15 (+ 2 rojos heredados de R1-01 §1.18); rojo demostrado: sembrar el campo en una copia → 3 rojos. Nota honesta, misma forma que C-7/C-13 de R1-02: **el grep de una cadena ausente sobre prosa no es un criterio** — por eso el predicado está acotado a `src/**` y acompañado de los tres asertos de modelo |
 | C-3 | **`aventura.seleccionar` delega íntegramente en `cambiar_estado_aventura`.** No reimplementa ninguna regla del ciclo: se comprueba que la tool no contiene ninguna decisión de aristas, que el único llamador **de código** de `es_transicion_legal` en `src/` sigue siendo `estado/transicion.py`, y que `tests/test_aventura_transicion.py` (los **82** casos del ciclo heredados de R1-02; recuento ejecutado por la ronda 4: `pytest tests/test_aventura_transicion.py -q` → `82 passed`) sigue **verde sin editar** | T-A-5/T-A-6 + recuento **por AST de llamadas**, no por `grep`: `ast.walk` sobre `src/**/*.py` contando `ast.Call` a `es_transicion_legal` excluyendo su propio módulo de definición (`esquemas/aventura.py`) → **1** hoy, la de `estado/transicion.py:811`. **Por qué no el `grep`:** ejecutado `grep -c es_transicion_legal` recursivo emite un recuento **por fichero** (7 líneas en 3 ficheros: 4 en `estado/transicion.py` —1 import, 2 docstrings/comentario, 1 llamada—, 2 en `esquemas/__init__.py` —import y `__all__`—, 1 en `esquemas/aventura.py` —la `def`—), o sea no produce un escalar comparable y **no cuenta llamadas**: el mismo defecto de palabra/predicado que R1-02 cerró en C-7 y G6. Rojo demostrado: implementar una arista en `herramientas/aventura.py` → el recuento por AST sube a **2** **y** T-A-5 se pone rojo |
 | C-4 | **Toda escritura deja ≥1 evento; ninguna escritura ocurre sin conmutador** | T-A-1a/T-A-1b/T-A-2 (cero ficheros + error de negocio), T-A-5/T-A-6/T-A-19 (cero escrituras con bytes idénticos); R8 ya aserta que la factory no puede dar default al log (`test_auditoria_rutas_mutacion.py:410-426`) |
-| C-5 | **Ningún módulo de `herramientas/**` escribe `aventuras/*/meta.json`** (I-A-1) y el árbol de escritura no cambia: G-E1 y G-L verdes sobre el árbol real, y **cero ediciones** en `tests/test_auditoria_rutas_mutacion.py` | G-M (§9.1) sembrando `herramientas/_sonda_aventura.py` con el escritor → 1 marca; y el aserto de que el diff de `tests/test_auditoria_rutas_mutacion.py` está vacío, ejecutable con `git diff --name-only … -- tests/test_auditoria_rutas_mutacion.py` → 0 líneas |
+| C-5 | **Ningún módulo de `herramientas/**` escribe `aventuras/*/meta.json`** (I-A-1) y el árbol de escritura no cambia: G-E1 y G-L verdes sobre el árbol real, y **cero entradas nuevas** en `_ESCRITORES_SIN_EVENTO` y en `ESCRITORES_ESTADO_DE_CAMPAÑA` (errata de cierre v5, §19). **No** se exige diff vacío de `tests/test_auditoria_rutas_mutacion.py` | G-M (§9.1) sembrando `herramientas/_sonda_aventura.py` con el escritor → 1 marca; y el predicado de escritores: `git diff <base>..HEAD -- tests/test_auditoria_rutas_mutacion.py` filtrado por `_ESCRITORES_SIN_EVENTO` y `ESCRITORES_ESTADO_DE_CAMPAÑA` → 0 líneas. **Por qué no se exige el diff vacío del fichero:** `FAMILIAS_MUTANTES` es el inventario de factories **consumidoras** que R8 descubre por convención `crear_tools_*`, y `test_todas_las_factories_de_tools_mutantes_exigen_registro_de_eventos` **falla cerrada** si una familia nueva no se declara (`assert set(encontradas) == FAMILIAS_MUTANTES`). Revertir las 7 líneas para satisfacer el predicado literal pone ese test en `1 failed, 54 passed`; el literal y §9.2/R8 son mutuamente insatisfacibles, de modo que el defecto estaba en el criterio, no en el árbol |
 | C-6 | **El evento de aventura se construye en un único sitio** con el payload exacto de R1-02 | T-A-11 (derivado, no literal copiado) + T-A-17; rojo: una variante de payload en una tool → los dos tipos ya no son exactos |
 | C-7 | **Alcanzabilidad real por el router**: una frase de aventura activa las cinco, una frase sin señal no las suprime, y el vocabulario está normalizado | T-A-8/T-A-9/T-A-10; el segundo caso de T-A-8 es el aserto de cordura (sin él, «ninguna categoría reconocida → `TOOLS_AVENTURA` via fallback» no tiene verificación) |
 | C-8 | **Las cuatro campañas reales no cambian ni un byte** | observador: `find storage/campañas -type f -exec sha256sum {} \;` antes y después, **idéntico**. **Corrección de esta v1:** la celda decía «copiado aquí corregido» y **no** estaba corregido: reproducía el typo de R1-02 (`sha2566sum`), que ejecutado da `command not found` (`which sha2566sum` → rc=1). Un criterio de aceptación «falsable» cuyo comando literal no corre no es falsable. Y como en R1-02: un worktree **no** hereda `storage/`, así que el verde se monta sobre el repo principal; `git status --porcelain` limpio **no** cuenta como evidencia (§1.8: `storage/` está gitignorado, luego `git status` no puede verlo cambiar nunca) |
-| C-9 | **R0-04 intacto**: `python scripts/check_linea_base.py` verde sin re-anclar, y cero ocurrencias nuevas de las cuatro familias de supresión en el diff | `test_arbol_real_sin_supresion` sobre el árbol real + el predicado del diff: `git diff <base>..HEAD -- src/ tests/` filtrado por líneas añadidas y luego por las cinco familias de supresión (`noqa`, `xfail`, `skip`, `subprocess`, `warnings.`) → **0**. Canónica ejecutable en el plan, escrita **sin** barras verticales dentro de la celda porque rompen la tabla: `git diff <base>..HEAD -- src/ tests/ > /tmp/d.txt` y luego `grep -c` con el patrón de familias sobre las líneas que empiezan por más. **Corrección de la v4:** la v1 a v3 escribieron el pipeline con barras verticales sin escapar dentro de la celda, así que la fila tenía 6 separadores contra una cabecera de 3 y Markdown partía el criterio por la mitad — el único criterio del documento cuyo propio texto estaba inservible en la tabla que lo define. Anclado al **diff**, no al árbol (R1-02 C-14: hay 1 `# noqa: F401` preexistente en `estado/transicion.py:55`) |
+| C-9 | **R0-04 intacto**: `python scripts/check_linea_base.py` verde sin re-anclar, y **cero supresiones ejecutables nuevas** en el diff (errata de cierre v5, §19) | `test_arbol_real_sin_supresion` sobre el árbol real + el predicado del diff, **semántico sobre el AST, no por subcadena**: `git diff <base>..HEAD -- src/ tests/` filtrado por líneas añadidas y analizado con `ast` para constructos ejecutables de las cinco familias (`noqa`, `xfail`, `skip`/`importorskip`, `subprocess.*`, `warnings.*`) → **0**. Un filtro de subcadena sobre `grep "^+"` da **6** en este rango y las 6 son prosa dentro de docstrings que **niegan** la supresión («sin `skip`», «no es un `importorskip`», «sin `subprocess`»): no distinguen *usar* `skip` de *prometer no usarlo*, que es el defecto de predicado que C-9 castiga. Anclado al **diff**, no al árbol (R1-02 C-14: hay 1 `# noqa: F401` preexistente en `estado/transicion.py:55`). **Corrección de la v4 que se mantiene:** las celdas no llevan barras verticales sin escapar dentro de la tabla |
 | C-10 | **Ninguna primitiva de reparación de meta ilegible** (alcance §0.3.2): `aventura.archivar` sobre ilegible falla sin tocar disco, y `GestorEstado`/`GestorTransiciones` no ganan ningún método nuevo | T-A-18 + predicado estructural: `grep -c "def " src/dm_agent/estado/gestor.py` y `.../transicion.py` (menos la nueva excepción) == los valores de la base; rojo demostrado: añadir `reparar_meta_aventura` → el recuento sube |
 | C-11 | **Cero UX de arranque** (alcance §0.3.3): el flujo de arranque del REPL no cambia de forma observable | T-A-14 ejercita `_crear_registro` con `http_client` falso (sin subproceso, §9.4); rojo: añadir un prompt interactivo de selección al arranque → un test de `test_f441_robustez.py` (12 tests) o de transición de tools se queda esperando stdin → rojo |
 | C-12 | **Un negro colapsado no cuenta como refutación** (C-16 heredado) | cada negro del banco abre con un aserto de montaje; rojo demostrado en el plan: desmontar el `tmp_path` del banco → `AssertionError` **sobre el montaje** |
@@ -1607,3 +1625,67 @@ implementación. Eso significa, y solo eso:
   ejecutarse y archivarse durante la implementación, no después (§17);
 - y la verificación de este documento a partir de ahora **es un script, no una relectura**:
   recuentos con su comando literal y conteo de separadores por fila de tabla.
+
+**Actualización de estado (errata de cierre v5, §19):** ese estado operativo quedó superado.
+El documento **no** describe ya un ticket por empezar: R1-03 está **CERRADO Y ENTREGADO**
+tras VERIFY. Ver §19.
+
+---
+
+## 19. Errata de cierre v5 — correcciones aplicadas tras el VERIFY (2026-09-17)
+
+> **Trazabilidad.** Esta sección se añade **después** de la implementación y **después** de
+> una fase VERIFY (conformance review). El documento **no** pretende que dijera esto desde
+> el principio: la v4 aprobada para implementación decía, para C-5 / I-A-8, que el diff de
+> `tests/test_auditoria_rutas_mutacion.py` tenía que estar **vacío**, y para C-9, que el
+> predicado era un filtro de **subcadena** sobre el diff. Ambas cosas se corrigen aquí.
+
+### 19.1 Qué pasó
+
+| paso | resultado |
+|---|---|
+| Implementación | terminada (rango propio **`5b57df1..6258bf9`**) |
+| Conformance review (VERIFY) | **CONFORME CON ERRATAS** |
+| Adjudicación | Para **C-5 / I-A-8 / C-9**, el equivocado era **este documento**, no el código |
+| Consecuencia | El código **no** se toca; se enmienda el criterio |
+
+### 19.2 C-5 / I-A-8 — el literal era insatisfacible, y está medido
+
+C-5 exigía «cero ediciones» en `tests/test_auditoria_rutas_mutacion.py`, y I-A-8 extendía la
+prohibición a «ninguna de las tablas humanas» de ese fichero. El árbol real cumple I-A-8 en
+**escritores** (cero entradas nuevas en `_ESCRITORES_SIN_EVENTO` y en
+`ESCRITORES_ESTADO_DE_CAMPAÑA`) pero **sí** añade `crear_tools_aventura` a `FAMILIAS_MUTANTES`,
+que es el inventario de factories **consumidoras** que R8 descubre por convención
+`crear_tools_*`.
+
+**Prueba empírica (no argumento):** revertir las 7 líneas de `FAMILIAS_MUTANTES` para
+satisfacer el literal de C-5 pone en rojo
+`test_todas_las_factories_de_tools_mutantes_exigen_registro_de_eventos`
+(`1 failed, 54 passed`), porque su cierre es `assert set(encontradas) == FAMILIAS_MUTANTES`.
+Es decir: **el literal de C-5 y §9.2/R8 son mutuamente insatisfacibles**. Un criterio que
+ningún diseño correcto puede cumplir es un defecto del criterio (misma clase que C-17).
+
+Evidencia trackeada: `.scratch/r1-03/wave-7/nota-c5-deviation.md` §D-1 y
+`.scratch/r1-03/wave-7/c5-c13-diff.txt`.
+
+### 19.3 C-9 — el predicado gobernante es el semántico
+
+Filtro literal sobre `grep "^+"` en `5b57df1..HEAD`: **6** coincidencias. Las 6 son **prosa
+dentro de docstrings que niega la supresión** («sin `skip`», «no es un `importorskip`»,
+«sin `subprocess`»). El recuento **ejecutable por AST** es **0**, y
+`python scripts/check_linea_base.py` sigue verde sin re-anclar. El predicado se redefine
+sobre supresiones **ejecutables**, no sobre coincidencia textual de substrings.
+
+Evidencia trackeada: `.scratch/r1-03/wave-7/c9-diff-supresion.txt`.
+
+### 19.4 Firma de §6 — omisión del pseudocódigo
+
+El código entregado añade `aventura_id: str | None = None` (keyword-only) a los dos
+constructores, alimentando `objetivo=`, **no** `datos` (que permanece cerrado). La prosa de
+§6 ya lo exigía (`objetivo=<aventura_id>`); el pseudocódigo lo omitía y se alinea con el
+código sin tocarlo.
+
+### 19.5 Alcance
+
+Esta errata es **exclusivamente documental**. No cambia `src/`, ni `tests/`, ni ADRs, ni
+BACKLOG, ni PLAN_FASES. El código de R1-03 es el mismo que pasó la suite.
