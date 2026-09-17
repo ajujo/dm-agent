@@ -71,6 +71,14 @@ PRIMITIVOS_ATOMICOS = {"_escribir_json_atomico", "_escribir_lista_atomico"}
 #: que no apunta a un fichero existente no es un permiso, es una entrada inerte, y una
 #: entrada inerte es el mecanismo por el que la ceguera de R2 sobrevivió dos commits: na
 #: pasa nada al borrarla, así que nadie se entera de que la lista miente.
+#: R1-04 (D-3 + §4.3): `estado/seleccion.py` es el dueño único de
+#: `storage/seleccion_campana.json` y por eso importa el primitivo atómico. Esta entrada es
+#: una **exención de fichero entero** (F5 de la ronda de SPEC): `_auditar` hace `continue`
+#: para todo archivo del allowlist antes de aplicar R1–R8 ni GL, así que el módulo queda
+#: invisible al escáner. Se declara y se acepta (el módulo hace una cosa: un artefacto, un
+#: escritor), pero **no** se deja sin cobertura: G-S (§8.2) cubre el hueco que esta exención
+#: abre y marca si el módulo escribe otra ruta o define un `*_por_texto`. El PLAN (Step 5)
+#: eligió esta exención global + G-S frente a `allowlist_por_regla["R4"]` por menor diff.
 ALLOWLIST_PRIMITIVOS = {
     "estado/io.py",
     "estado/gestor.py",
@@ -78,6 +86,7 @@ ALLOWLIST_PRIMITIVOS = {
     "estado/eventos.py",
     "estado/transicion.py",
     "estado/entidades.py",
+    "estado/seleccion.py",
     "memoria/entidades.py",
     "persistencia/sesion.py",
     # Reexport del primitivo en la API publica de `dm_agent.estado`: import, no
@@ -2931,3 +2940,603 @@ def test_gl2_refuta_mover_un_permitidor_a_herramientas(tmp_path: Path) -> None:
     movido = (AUTORIZADOS_A_ESCRIBIR - {"estado/transicion.py"}) | {"herramientas/transicion.py"}
     assert {f for f in movido if f.startswith("herramientas/")} == {"herramientas/transicion.py"}
     assert blanco == set()
+
+
+# ---------------------------------------------------------------------------
+# R1-04 — G-S: el artefacto de selección de campaña (categoria nueva, §8.2)
+# ---------------------------------------------------------------------------
+#
+# La categoria nueva de R1-04: un artefacto de estado de **proyecto** (no de campana)
+# se escribe **sin evento**. El escritor del dueño vive en `estado/seleccion.py` y, por
+# D-3, NO tiene forma `*_por_texto`, asi que las guardas por forma (G-L/G-L2/G-L3/GB1)
+# no lo cubren por diseno. A-8 es explicito: **el nombre no lo saca de las auditorias**,
+# asi que G-S tiene que proteger el contrato completo del artefacto por su cuenta.
+#
+# G-S es un **test dedicado**, no una rama del escaner: `ALLOWLIST_PRIMITIVOS` exime
+# `estado/seleccion.py` de TODO el escaner (F5: `_auditar` hace `continue` antes de
+# aplicar ninguna regla), de modo que una rama del escaner jamas veria el modulo del
+# dueno (G-3 de la ronda 3). Se lee el arbol por AST/rglob, como
+# `_permitidores_escribir_sin_log`, sin saltar el allowlist.
+#
+# El artefacto es `<raiz_storage>/seleccion_campana.json` (ruta ASCII, A-1).
+#
+# ALCANCE DECLARADO (limite honesto, F2 de la revision de W1): G-S cubre (a) las
+# escrituras del artefacto que pasan por un **primitivo atomico** (`estado/io.py`), (b) la
+# **atomicidad estructural** del escritor del dueno, y (c) las **rutas ajenas** que el dueno
+# escriba por ese primitivo. G-S **NO** pretende deteccion general de escrituras crudas
+# (`open(...,"w")`, `Path.write_text`) ni de alias/indirecciones dinamicas: eso excede el
+# contrato de §8.2/§4.3 (la derivacion es de literales de ruta sobre el primitivo) y el
+# modelo de amenaza del auditor es **bypass accidental**, no codigo adversario (cabecera de
+# este fichero). Ampliarlo a todos los sumideros de escritura seria una guarda distinta, no
+# pedida por la SPEC ni por W1.
+
+#: Nombre exacto del artefacto. Es la constante de D-1/A-1; G-S la persigue **como valor
+#: de ruta** (lo que se pasa al primitivo), nunca como mencion suelta del literal: el
+#: aviso de D-14 (W7) menciona el nombre en `nucleo/bucle.py` y NO debe contar como una
+#: segunda ruta (N1).
+NOMBRE_ARTEFACTO_SELECCION = "seleccion_campana.json"
+
+#: El modulo que DEBE ser el dueno unico del artefacto (D-3).
+DUENO_DEL_ARTEFACTO = "estado/seleccion.py"
+
+#: El escritor del dueno, por nombre exacto (D-3). Sin forma `*_por_texto` a proposito.
+ESCRITOR_DEL_ARTEFACTO = "guardar_seleccion_de_campaña"
+
+
+def _constantes_de_modulo(arbol: ast.Module) -> dict[str, str]:
+    """Constantes de modulo `NOMBRE = "<literal>"`, por nombre.
+
+    Hace falta para resolver `raiz / RUTA_SELECCION`: el literal del artefacto vive en la
+    constante, no en la expresion que construye la ruta, y una derivacion que solo mirase
+    literales en el sitio de la llamada no veria al dueno.
+    """
+    valores: dict[str, str] = {}
+    for nodo in arbol.body:
+        if isinstance(nodo, ast.Assign) and len(nodo.targets) == 1:
+            objetivo = nodo.targets[0]
+            if (
+                isinstance(objetivo, ast.Name)
+                and isinstance(nodo.value, ast.Constant)
+                and isinstance(nodo.value.value, str)
+            ):
+                valores[objetivo.id] = nodo.value.value
+    return valores
+
+
+def _nombres_que_valen_el_artefacto(arbol: ast.Module) -> set[str]:
+    """Nombres de modulo que **valen la ruta del artefacto**, resueltos por AST.
+
+    Un nombre vale el artefacto si se le asigna (o se devuelve desde una funcion local)
+    una expresion que contiene el literal del artefacto, directa o via una constante de
+    modulo. Es la derivacion de (2): la **ruta**, no la mencion. Una funcion local que
+    devuelve esa expresion cuenta como constructora (el helper `ruta_seleccion` del
+    dueno), y sus llamadas, como expresiones que valen el artefacto.
+
+    Se resuelve en dos pasadas para no depender del orden: primero las funciones
+    constructoras, luego los nombres asignados con ellas.
+    """
+    constantes = _constantes_de_modulo(arbol)
+
+    def _vale_el_artefacto(nodo: ast.expr) -> bool:
+        if isinstance(nodo, ast.Constant) and nodo.value == NOMBRE_ARTEFACTO_SELECCION:
+            return True
+        if isinstance(nodo, ast.Name) and constantes.get(nodo.id) == NOMBRE_ARTEFACTO_SELECCION:
+            return True
+        if isinstance(nodo, ast.BinOp):
+            return _vale_el_artefacto(nodo.left) or _vale_el_artefacto(nodo.right)
+        return False
+
+    constructoras: set[str] = set()
+    for nodo in ast.walk(arbol):
+        if isinstance(nodo, ast.FunctionDef):
+            for sub in ast.walk(nodo):
+                if (
+                    isinstance(sub, ast.Return)
+                    and sub.value is not None
+                    and _vale_el_artefacto(sub.value)
+                ):
+                    constructoras.add(nodo.name)
+
+    def _es_ruta_del_artefacto(nodo: ast.expr) -> bool:
+        if _vale_el_artefacto(nodo):
+            return True
+        if isinstance(nodo, ast.Call) and isinstance(nodo.func, ast.Name):
+            return nodo.func.id in constructoras
+        return False
+
+    nombres: set[str] = set()
+    for nodo in ast.walk(arbol):
+        if isinstance(nodo, ast.Assign) and len(nodo.targets) == 1:
+            objetivo = nodo.targets[0]
+            if isinstance(objetivo, ast.Name) and _es_ruta_del_artefacto(nodo.value):
+                nombres.add(objetivo.id)
+    return nombres
+
+
+def _modulos_que_escriben_el_artefacto(raiz: Path = SRC) -> set[str]:
+    """Modulos que escriben el artefacto: llaman al primitivo con una **ruta del artefacto**.
+
+    Es la derivacion clave de G-S (2)/(4). El criterio es el **valor de ruta pasado a
+    `_escribir_json_atomico`**, no la aparicion del literal: un modulo que mencione
+    `seleccion_campana.json` en un mensaje o un docstring no escribe nada y no cuenta
+    (N1: el aviso de D-14 de W7 nombra el artefacto y no debe aparecer aqui).
+
+    Un modulo escribe el artefacto si contiene una llamada a un primitivo atomico cuyo
+    primer argumento **vale la ruta del artefacto** en cualquiera de sus formas: un literal
+    del nombre, una constante de modulo que lo vale, una `BinOp` que lo contiene
+    (`raiz / "seleccion_campana.json"`), un nombre asignado a una constructora local, o una
+    llamada directa a una constructora. La cobertura de formas es deliberada: una derivacion
+    que solo mirase nombres dejaba pasar la forma mas obvia de escribir la ruta a mano
+    (`raiz / "seleccion_campana.json"`), que es justo la del negro 1.
+    """
+    escritores: set[str] = set()
+    for archivo in _archivos(raiz):
+        arbol = _arbol(archivo)
+        for nodo in ast.walk(arbol):
+            if not isinstance(nodo, ast.Call) or not nodo.args:
+                continue
+            func = nodo.func
+            if not (isinstance(func, ast.Name) and func.id in PRIMITIVOS_ATOMICOS):
+                continue
+            if _expresion_es_ruta_del_artefacto(arbol, nodo.args[0]):
+                escritores.add(_relativo(archivo, raiz))
+    return escritores
+
+
+def _funcion_devuelve_el_artefacto(arbol: ast.Module, nombre: str) -> bool:
+    """¿La funcion local `nombre` devuelve una ruta del artefacto?"""
+    for nodo in ast.walk(arbol):
+        if isinstance(nodo, ast.FunctionDef) and nodo.name == nombre:
+            for sub in ast.walk(nodo):
+                if (
+                    isinstance(sub, ast.Return)
+                    and sub.value is not None
+                    and _expresion_vale_el_artefacto(arbol, sub.value)
+                ):
+                    return True
+    return False
+
+
+def _expresion_vale_el_artefacto(arbol: ast.Module, nodo: ast.expr) -> bool:
+    """¿La expresion **es exactamente** la ruta del artefacto (no una ruta anidada)?
+
+    La ruta que la SPEC fija es exactamente `<raiz_storage>/seleccion_campana.json`: el
+    artefacto vive **directamente** bajo `storage/`. Por eso la derivacion exige que el
+    literal/constante del artefacto sea el **ultimo componente** de la ruta:
+
+    * un `Constant` o `Name` ligado a la constante con el nombre del artefacto (nombre
+      desnudo, p.ej. `"seleccion_campana.json"` o `RUTA_SELECCION`), o
+    * un `BinOp` `/` cuyo **operando derecho** es ese nombre/constante y cuyo **operando
+      izquierdo** es una base que **no** contiene el literal (asi `<base> / "subdir" /
+      "seleccion_campana.json"` queda **fuera**: el literal no es el ultimo componente de
+      una sola union, y ademas la base del ultimo `/` contiene el literal, que la descarta).
+
+    Antes esta funcion aceptaba cualquier `BinOp` que **contuviera** el literal, asi que
+    `raiz / "subdir" / "seleccion_campana.json"` contaba como la ruta del artefacto cuando
+    es **otra** ruta (F5/D2 de la revision de W1). El dueno real sigue casando: su unica
+    llamada pasa `ruta = ruta_seleccion(raiz_storage)`, y `ruta_seleccion` es una
+    constructora local, cubierta por `_expresion_es_ruta_del_artefacto`.
+    """
+    constantes = _constantes_de_modulo(arbol)
+
+    def _es_el_nombre_del_artefacto(n: ast.expr) -> bool:
+        if isinstance(n, ast.Constant) and n.value == NOMBRE_ARTEFACTO_SELECCION:
+            return True
+        return isinstance(n, ast.Name) and constantes.get(n.id) == NOMBRE_ARTEFACTO_SELECCION
+
+    if _es_el_nombre_del_artefacto(nodo):
+        return True
+    # El nombre del artefacto tiene que ser el **ultimo componente** y la **base** tiene
+    # que ser un anclaje simple (un nombre/atributo/llamada/indice), **no** otra union
+    # de rutas: el artefacto vive directamente bajo `storage/`, asi que
+    # `raiz / "subdir" / "seleccion_campana.json"` es otra ruta. Sin esta condicion el
+    # arbol se parsea asociativo por la izquierda (`(raiz / "subdir") / "artefacto"`) y el
+    # operando derecho si seria el nombre, colando la ruta anidada (F5/D2).
+    if (
+        isinstance(nodo, ast.BinOp)
+        and isinstance(nodo.op, ast.Div)
+        and _es_el_nombre_del_artefacto(nodo.right)
+    ):
+        return not isinstance(nodo.left, ast.BinOp)
+    return False
+
+
+def _modulos_que_usan_el_primitivo(raiz: Path = SRC) -> set[str]:
+    """Modulos que **llaman o importan** un primitivo atomico, por ruta relativa.
+
+    Es la derivacion de (4): el conjunto de modulos que pueden escribir sin pasar por el
+    dueno del fichero. Incluye la llamada y el import porque la via de escape real puede
+    importar el primitivo y llamarlo con un alias (R4 lo marca por el import).
+    """
+    modulos: set[str] = set()
+    for archivo in _archivos(raiz):
+        arbol = _arbol(archivo)
+        for nodo in ast.walk(arbol):
+            if (
+                isinstance(nodo, ast.Call)
+                and isinstance(nodo.func, ast.Name)
+                and nodo.func.id in PRIMITIVOS_ATOMICOS
+            ):
+                modulos.add(_relativo(archivo, raiz))
+            if isinstance(nodo, ast.ImportFrom) and any(
+                alias.name in PRIMITIVOS_ATOMICOS for alias in nodo.names
+            ):
+                modulos.add(_relativo(archivo, raiz))
+    return modulos
+
+
+def _escritor_del_artefacto_termina_en_el_primitivo(raiz: Path = SRC) -> bool:
+    """(3) El escritor del dueno llama al primitivo atomico en su propio cuerpo.
+
+    Aserto **estructural**: la llamada existe en el cuerpo de
+    `guardar_seleccion_de_campaña`, no en una funcion intermedia. No basta con que el
+    modulo llame al primitivo en algun sitio: tiene que ser el escritor del artefacto
+    quien lo hace, o el contrato de (3) se cumpliria por accidente.
+    """
+    for archivo in _archivos(raiz):
+        arbol = _arbol(archivo)
+        for nodo in ast.walk(arbol):
+            if isinstance(nodo, ast.FunctionDef) and nodo.name == ESCRITOR_DEL_ARTEFACTO:
+                for sub in ast.walk(nodo):
+                    if (
+                        isinstance(sub, ast.Call)
+                        and isinstance(sub.func, ast.Name)
+                        and sub.func.id in PRIMITIVOS_ATOMICOS
+                    ):
+                        return True
+    return False
+
+
+def _modulos_del_dueno_del_artefacto(raiz: Path = SRC) -> set[str]:
+    """Modulos que **definen** el escritor del artefacto (por AST)."""
+    definidores: set[str] = set()
+    for archivo in _archivos(raiz):
+        for nodo in ast.walk(_arbol(archivo)):
+            if isinstance(nodo, ast.FunctionDef) and nodo.name == ESCRITOR_DEL_ARTEFACTO:
+                definidores.add(_relativo(archivo, raiz))
+    return definidores
+
+
+def _rutas_ajenas_en_el_dueno(raiz: Path = SRC) -> list[tuple[str, int]]:
+    """Llamadas al primitivo **dentro del dueno** cuya ruta no es la del artefacto.
+
+    Es la cobertura del hueco de la exencion (F5, negro 4). `estado/seleccion.py` esta en
+    `ALLOWLIST_PRIMITIVOS`, asi que `_auditar` lo salta entero y ninguna regla R1–R8 ni GL
+    lo ve. Si el dueno empezara a escribir otro fichero de estado (`fichas/*.json`, por
+    ejemplo), el escaner daria `[]`; esta derivacion es lo que lo hace visible.
+
+    El criterio es positivo y estrecho: **todo** uso del primitivo atomico dentro del
+    dueno tiene que tener como primer argumento una ruta del artefacto. Cualquier otro
+    argumento (otro literal, otra constante, una expresion distinta) es una ruta ajena.
+
+    Devuelve `(modulo, linea)` por cada llamada ajena, para poder asertar el conteo exacto.
+    """
+    ajenas: list[tuple[str, int]] = []
+    for archivo in _archivos(raiz):
+        rel = _relativo(archivo, raiz)
+        if rel != DUENO_DEL_ARTEFACTO:
+            continue
+        arbol = _arbol(archivo)
+        for nodo in ast.walk(arbol):
+            if not isinstance(nodo, ast.Call) or not nodo.args:
+                continue
+            func = nodo.func
+            if not (isinstance(func, ast.Name) and func.id in PRIMITIVOS_ATOMICOS):
+                continue
+            if not _expresion_es_ruta_del_artefacto(arbol, nodo.args[0]):
+                ajenas.append((rel, nodo.lineno))
+    return ajenas
+
+
+def _expresion_es_ruta_del_artefacto(arbol: ast.Module, nodo: ast.expr) -> bool:
+    """¿La expresion es la ruta del artefacto (literal, constante, BinOp, nombre o constructora)?"""
+    if _expresion_vale_el_artefacto(arbol, nodo):
+        return True
+    if isinstance(nodo, ast.Name) and nodo.id in _nombres_que_valen_el_artefacto(arbol):
+        return True
+    if isinstance(nodo, ast.Call) and isinstance(nodo.func, ast.Name):
+        return _funcion_devuelve_el_artefacto(arbol, nodo.func.id)
+    return False
+
+
+def test_gs_blanco_un_solo_escritor_para_una_sola_ruta() -> None:
+    """Blanco G-S: las cinco propiedades de A-8 sobre el arbol real.
+
+    (1) exactamente un modulo define el escritor; (2) exactamente un modulo escribe la
+    ruta; (3) el escritor termina en el primitivo atomico; (4) ningun otro modulo usa el
+    primitivo para esa ruta; (5) el escritor no esta en las tablas de campana.
+
+    El blanco es **satisfacible y no vacuo** en W1 porque existe **un** modulo
+    (`estado/seleccion.py`) que **define** el escritor y **escribe** la ruta: sin ese hecho,
+    (1)/(2) serian `== {DUENO}` sobre un arbol sin escritor y el blanco seria una tautologia
+    sobre el vacio. El **camino productivo** que invoca al escritor (`--campaña` via
+    `SesionInteractiva`) lo cablea **W4**: en W1 no existe todavia, y este blanco no aserta
+    su alcanzabilidad —solo la existencia del dueno y de su escritor, que es lo que W1
+    entrega—.
+    """
+    definidores = _modulos_del_dueno_del_artefacto()
+    escritores = _modulos_que_escriben_el_artefacto()
+
+    # (1) Un solo definidor del escritor, y es el dueno.
+    assert definidores == {DUENO_DEL_ARTEFACTO}
+    # (2)/(4) Un solo modulo escribe la ruta, y es el dueno.
+    assert escritores == {DUENO_DEL_ARTEFACTO}
+    # (3) El escritor del dueno llama al primitivo en su propio cuerpo.
+    assert _escritor_del_artefacto_termina_en_el_primitivo()
+    # (3)/(4) Y **todo** uso del primitivo dentro del dueno escribe la ruta del artefacto.
+    assert _rutas_ajenas_en_el_dueno() == []
+
+    # (5) El nombre del escritor no esta en ninguna tabla de estado de campana.
+    # Vocabulario de metodos del auditor (ESCRITORES_ESTADO_DE_CAMPAÑA) y tabla de tokens de
+    # ruta de mutacion (ESCRITORES_ESTADO, que es la de nombres de metodo del auditor).
+    assert ESCRITOR_DEL_ARTEFACTO not in ESCRITORES_ESTADO_DE_CAMPAÑA
+    assert ESCRITOR_DEL_ARTEFACTO not in ESCRITORES_ESTADO
+    # Y no aparece en las tablas de **ruta** del producto (`ESCRITORES_AUTORIZADOS`, los
+    # prefijos que el conmutador resuelve): la seleccion no es estado de campana, asi que su
+    # escritor no es un token de esas listas (SPEC §4.3 propiedad 5). Se leen del producto, no
+    # se reescriben aqui.
+    from dm_agent.estado.transicion import ESCRITORES_AUTORIZADOS as _TOKENS_AUTORIZADOS
+
+    assert ESCRITOR_DEL_ARTEFACTO not in set(_TOKENS_AUTORIZADOS)
+    # Y el modulo no define ningun `*_por_texto`.
+    dueno = _arbol(SRC / DUENO_DEL_ARTEFACTO)
+    nombres_metodos = {nodo.name for nodo in ast.walk(dueno) if isinstance(nodo, ast.FunctionDef)}
+    assert not [n for n in nombres_metodos if n.endswith("_por_texto")]
+
+    # El dueno NO entra en las tablas de permisos de campana (invariante del diff).
+    assert DUENO_DEL_ARTEFACTO not in AUTORIZADOS_A_ESCRIBIR
+    assert DUENO_DEL_ARTEFACTO not in ALLOWLIST_ESCRITORES
+    # Y SI entra en el allowlist de primitivos (consecuencia declarada, §4.3 F5).
+    assert DUENO_DEL_ARTEFACTO in ALLOWLIST_PRIMITIVOS
+
+
+def test_gs_la_ruta_del_artefacto_es_ascii_y_sin_enie() -> None:
+    """(2) El artefacto es ASCII: existe la ruta sin enie y no la version con enie.
+
+    A-1: el nombre del artefacto se unifica a ASCII para no reintroducir el nombre
+    prohibido por el bug de NFD de macOS (`8b8a060`). El literal del dueno tiene que ser
+    exactamente `seleccion_campana.json`.
+    """
+    assert NOMBRE_ARTEFACTO_SELECCION == "seleccion_campana.json"
+    dueno = SRC / DUENO_DEL_ARTEFACTO
+    assert dueno.is_file()
+    assert not (SRC / "estado/seleccion_campaña.py").exists()
+
+
+def test_gs_negro_1_un_segundo_escritor_del_artefacto_marca(tmp_path: Path) -> None:
+    """Negro 1: un segundo modulo que escribe el artefacto ⇒ G-S marca (propiedades 1/4).
+
+    Se inyecta en una copia un modulo que construye la ruta del artefacto por su cuenta y
+    la escribe con el primitivo, sin pasar por `estado/seleccion.py`. El aserto de montaje
+    comprueba primero que el arbol real tiene **un solo** escritor: sin el, un montaje roto
+    (o un dueno ausente) daria un rojo indistinguible de la violacion.
+    """
+    assert _modulos_que_escriben_el_artefacto() == {DUENO_DEL_ARTEFACTO}
+    copia = _montar_copia(tmp_path)
+    (copia / "nucleo/_negro_segundo_escritor.py").write_text(
+        "from pathlib import Path\n"
+        "\n"
+        "from dm_agent.estado.io import _escribir_json_atomico\n"
+        "\n"
+        'RUTA = "seleccion_campana.json"\n'
+        "\n"
+        "\n"
+        "def escribir(raiz: Path, texto: str) -> None:\n"
+        "    _escribir_json_atomico(raiz / RUTA, texto)\n",
+        encoding="utf-8",
+    )
+
+    marcados = _modulos_que_escriben_el_artefacto(copia)
+    assert marcados == {DUENO_DEL_ARTEFACTO, "nucleo/_negro_segundo_escritor.py"}
+    # Y el arbol real sigue limpio: el rojo es de la inyeccion, no del dueno.
+    assert _modulos_que_escriben_el_artefacto() == {DUENO_DEL_ARTEFACTO}
+
+
+def test_gs_negro_2_escape_por_el_primitivo_marca_gs_y_r4(tmp_path: Path) -> None:
+    """Negro 2: un modulo importa el primitivo y escribe la ruta ⇒ R4 **y** G-S marcan.
+
+    Es la via de escape real (F5): `ALLOWLIST_PRIMITIVOS` exime el fichero del dueno, pero
+    un modulo **fuera** del allowlist que importe `_escribir_json_atomico` y escriba
+    `seleccion_campana.json` tiene que ser rojo. Se aserta **cual(es)** marca(n): R4 por el
+    import/llamada del primitivo y G-S por la ruta, para que la guarda no sea vacua (si
+    ninguna marcara, el escape viviria).
+    """
+    assert _modulos_que_escriben_el_artefacto() == {DUENO_DEL_ARTEFACTO}
+    copia = _montar_copia(tmp_path)
+    (copia / "nucleo/_negro_escape.py").write_text(
+        "from pathlib import Path\n"
+        "\n"
+        "from dm_agent.estado.io import _escribir_json_atomico\n"
+        "\n"
+        "\n"
+        "def escribir(raiz: Path, texto: str) -> None:\n"
+        '    _escribir_json_atomico(raiz / "seleccion_campana.json", texto)\n',
+        encoding="utf-8",
+    )
+
+    # G-S marca la ruta.
+    assert "nucleo/_negro_escape.py" in _modulos_que_escriben_el_artefacto(copia)
+    # Y la derivacion de (4) ve al modulo como usuario del primitivo (import o llamada).
+    assert "nucleo/_negro_escape.py" in _modulos_que_usan_el_primitivo(copia)
+    # R4 marca el primitivo fuera del allowlist (el escaner si ve este modulo).
+    assert "nucleo/_negro_escape.py" not in ALLOWLIST_PRIMITIVOS
+    marcas_r4 = _auditar_copia(copia, {"R4"})
+    assert [v for v in marcas_r4 if "nucleo/_negro_escape.py" in v] != []
+
+
+def test_gs_negro_3_las_tablas_de_campana_no_pueden_crecer(tmp_path: Path) -> None:
+    """Negro 3: meter el escritor en las tablas de campana ⇒ rojo (propiedad 5).
+
+    Dos ramas y dos mecanismos, porque una sola no basta (H-2 de la ronda 4):
+
+    * `ESCRITORES_ESTADO_DE_CAMPAÑA`: inyectarlo hace rojo la **igualdad del vocabulario**
+      contra el arbol (`_definiciones_de_escritores() == vocabulario`) y el `len == 6`.
+      Es rojo real y determinista. SPEC §8.2 lo exige **medido**, no reescrito: aquí se
+      ejecuta el **mismo predicado** que consume la guarda del vocabulario
+      (`_definiciones_de_escritores()`, `:2755`) contra la tabla **inyectada** y se aserta
+      que la igualdad de la guarda **falla** con esa tabla, mientras que pasa con la real.
+    * `AUTORIZADOS_A_ESCRIBIR`: G-L2 sola **no** da rojo (ambos objetos son el mismo), asi
+      que se cubre inyectando ademas una **llamada ajena** a un escritor del dueno, que si
+      dispara G-L. Se aserta que la llamada ajena marca.
+    """
+    # Rama 1 (medido): se ejecuta la **misma igualdad** de la guarda del vocabulario
+    # (`assert _definiciones_de_escritores() == ESCRITORES_ESTADO_DE_CAMPAÑA`, `:2755`) con la
+    # tabla contaminada. No se reescribe la guarda: se le da la tabla inyectada y se comprueba
+    # que su igualdad **falla** —es el rojo que la guarda produciría— mientras que con la tabla
+    # real **pasa** (montaje: la guarda no está roja hoy).
+    import sys as _sys
+
+    modulo_auditor = _sys.modules[__name__]
+
+    def _guarda_del_vocabulario() -> tuple[bool, bool]:
+        """Ejecuta la igualdad de la guarda real (`:2755`) y el `len == 6` hermana (`:2758`)."""
+        return (
+            _definiciones_de_escritores() == modulo_auditor.ESCRITORES_ESTADO_DE_CAMPAÑA,
+            len(modulo_auditor.ESCRITORES_ESTADO_DE_CAMPAÑA) == 6,
+        )
+
+    original = modulo_auditor.ESCRITORES_ESTADO_DE_CAMPAÑA
+    # Montaje: con la tabla real, la igualdad de la guarda pasa.
+    assert _guarda_del_vocabulario() == (True, True)
+    try:
+        modulo_auditor.ESCRITORES_ESTADO_DE_CAMPAÑA = original | {ESCRITOR_DEL_ARTEFACTO}
+        # Con el escritor inyectado, la MISMA igualdad de la guarda falla: rojo medido.
+        assert _guarda_del_vocabulario() == (False, False), (
+            "inyectar el escritor en ESCRITORES_ESTADO_DE_CAMPAÑA no puso roja la igualdad "
+            "del vocabulario: la guarda quedaria verde ante una tabla contaminada"
+        )
+    finally:
+        modulo_auditor.ESCRITORES_ESTADO_DE_CAMPAÑA = original
+    # El arbol real sigue dando 6 con la tabla restaurada: el rojo era de la mutacion.
+    assert _definiciones_de_escritores() == ESCRITORES_ESTADO_DE_CAMPAÑA
+    assert len(ESCRITORES_ESTADO_DE_CAMPAÑA) == 6
+
+    # Rama 2: AUToRIZADOS_A_ESCRIBIR solo no da rojo; la llamada ajena si (G-L).
+    assert PERMITIDOS_GL is AUTORIZADOS_A_ESCRIBIR or PERMITIDOS_GL == AUTORIZADOS_A_ESCRIBIR
+    copia = _montar_copia(tmp_path)
+    assert _auditar_copia(copia, {"GL"}) == []
+    (copia / "nucleo/_negro_llamada_ajena.py").write_text(
+        "def escribir(gestor, campana_id, texto):\n"
+        "    return gestor.escribir_meta_por_texto(campana_id, texto)\n",
+        encoding="utf-8",
+    )
+    marcas = _auditar_copia(copia, {"GL"})
+    assert {_pareja_de_marca(v) for v in marcas} == {
+        ("nucleo/_negro_llamada_ajena.py", "escribir_meta_por_texto")
+    }
+
+
+def test_gs_negro_4_el_dueno_no_puede_escribir_otra_ruta(tmp_path: Path) -> None:
+    """Negro 4: el dueno escribe **otra** ruta ⇒ G-S marca (hueco de la exencion, F5).
+
+    Como `estado/seleccion.py` esta en `ALLOWLIST_PRIMITIVOS`, el escaner lo salta entero
+    (`_auditar` hace `continue`): si el dueno empezara a escribir `fichas/*.json`, ninguna
+    regla R1–R8 ni GL lo veria. Este negro prueba que **G-S** cubre ese hueco.
+
+    Se inyecta en el dueno, dentro de una copia, una segunda llamada al primitivo con una
+    ruta que **no** es la del artefacto, y se aserta que `_rutas_ajenas_en_el_dueno` pasa de
+    `[]` (blanco) a un elemento. El aserto de montaje comprueba primero que el arbol real
+    tiene cero rutas ajenas y que la funcion inyectada existe por AST: sin eso, un montaje
+    roto daria un rojo indistinguible de la violacion.
+
+    Limite honesto declarado: la derivacion cubre "el dueno escribe una ruta que **no** es
+    el artefacto" y "el dueno define un `*_por_texto`" (aserido en el blanco). El caso
+    "el dueno escribe un fichero por una via que no pasa por el primitivo atomico" queda
+    fuera de G-S y es el limite que declara el propio §8.2 (G-S no sustituye a R1–R8 para
+    el resto del arbol, solo cubre el hueco del dueño).
+    """
+    assert _rutas_ajenas_en_el_dueno() == []
+    copia = _montar_copia(tmp_path)
+    dueno = copia / DUENO_DEL_ARTEFACTO
+    fuente = dueno.read_text(encoding="utf-8")
+    dueno.write_text(
+        fuente
+        + "\n\n"
+        + "def escribir_ruta_ajena(raiz_storage, texto):\n"
+        + '    _escribir_json_atomico(raiz_storage / "fichas/x.json", texto)\n',
+        encoding="utf-8",
+    )
+
+    arbol = _arbol(dueno)
+    funciones = {n.name for n in ast.walk(arbol) if isinstance(n, ast.FunctionDef)}
+    assert "escribir_ruta_ajena" in funciones, "el negro no se inyecto: montaje roto"
+    ajenas = _rutas_ajenas_en_el_dueno(copia)
+    assert len(ajenas) == 1, f"la ruta ajena del dueno no se midio: {ajenas}"
+    assert ajenas[0][0] == DUENO_DEL_ARTEFACTO
+    # El arbol real no tiene esa funcion: el rojo no es del dueno real.
+    assert not [
+        n
+        for n in ast.walk(_arbol(SRC / DUENO_DEL_ARTEFACTO))
+        if isinstance(n, ast.FunctionDef) and n.name == "escribir_ruta_ajena"
+    ]
+
+
+def test_gs_negro_5_el_dueno_no_puede_escribir_sin_el_primitivo_atomico(tmp_path: Path) -> None:
+    """Negro 5: el dueno escribe el artefacto **sin** el primitivo atomico ⇒ G-S marca (3).
+
+    A-8 propiedad (3): el escritor tiene que terminar en `estado/io._escribir_json_atomico`.
+    El blanco lo aserta **estructuralmente** (`_escritor_del_artefacto_termina_en_el_primitivo`)
+    y T-SEL-5 lo aserta por conducta (no queda `.tmp`), pero hasta ahora **ningun negro**
+    demostraba que ese aserto estructural no es vacuo: si alguien cambiara la llamada por un
+    `ruta.write_text(texto)` crudo, la propiedad (3) se romperia y G-S tiene que verlo.
+
+    Se inyecta en el dueno, dentro de una copia, la sustitucion de la llamada al primitivo por
+    una escritura cruda, y se aserta que el predicado estructural pasa de `True` (montaje) a
+    `False`. El aserto de montaje primero exige que el arbol real este en `True`.
+    """
+    assert _escritor_del_artefacto_termina_en_el_primitivo() is True, "montaje: el dueno real"
+    copia = _montar_copia(tmp_path)
+    dueno = copia / DUENO_DEL_ARTEFACTO
+    fuente = dueno.read_text(encoding="utf-8")
+    # Se sustituye SOLO la llamada del escritor del artefacto por una escritura cruda. El
+    # `str.replace` deja el resto del modulo intacto (el import del primitivo puede seguir,
+    # pero ya no se llama dentro del escritor).
+    reemplazado = fuente.replace(
+        "    _escribir_json_atomico(ruta, texto)",
+        "    ruta.write_text(texto, encoding='utf-8')",
+    )
+    assert reemplazado != fuente, "el negro no encontro la llamada a sustituir: montaje roto"
+    dueno.write_text(reemplazado, encoding="utf-8")
+
+    # El arbol de la copia sigue siendo valido (una escritura cruda es sintaxis correcta).
+    assert ast.parse(dueno.read_text(encoding="utf-8"))
+    assert _escritor_del_artefacto_termina_en_el_primitivo(copia) is False, (
+        "un escritor del artefacto sin el primitivo atomico paso el aserto estructural de (3)"
+    )
+    # Y el arbol real sigue en True: el rojo era de la mutacion, no del dueno real.
+    assert _escritor_del_artefacto_termina_en_el_primitivo() is True
+
+
+def test_gs_negro_6_una_ruta_anidada_con_el_nombre_no_es_la_ruta_del_artefacto() -> None:
+    """Negro 6: `raiz / "subdir" / "seleccion_campana.json"` **no** es la ruta del artefacto.
+
+    La SPEC fija la ruta exacta `<raiz_storage>/seleccion_campana.json`: el artefacto vive
+    directamente bajo `storage/`. Una derivacion que aceptase cualquier `BinOp` que *contenga*
+    el literal contaria una escritura a `storage/subdir/seleccion_campana.json` como la del
+    artefacto, y esa ruta es **otra** (F5/D2). Aqui se ejecuta el predicado sobre cuatro formas
+    y se comprueba que solo las **directas** casan.
+
+    El aserto de montaje es que la forma directa **si** casa y la del dueno real sigue
+    reconocida (el blanco G-S), de modo que el negro no es un predicado que rechaza todo.
+    """
+
+    def _expr(src: str) -> ast.expr:
+        return ast.parse(src, mode="eval").body
+
+    arbol = ast.parse('RUTA_SELECCION = "seleccion_campana.json"\n')
+    # Formas que SI son la ruta del artefacto (directo bajo la base).
+    assert _expresion_vale_el_artefacto(arbol, _expr('raiz / "seleccion_campana.json"')) is True
+    assert _expresion_vale_el_artefacto(arbol, _expr("raiz / RUTA_SELECCION")) is True
+    assert _expresion_vale_el_artefacto(arbol, _expr('"seleccion_campana.json"')) is True
+    # Formas anidadas: NO son la ruta del artefacto (otra componente de ruta).
+    assert (
+        _expresion_vale_el_artefacto(arbol, _expr('raiz / "subdir" / "seleccion_campana.json"'))
+        is False
+    )
+    assert _expresion_vale_el_artefacto(arbol, _expr('raiz / "sub" / RUTA_SELECCION')) is False
+    # El artefacto no es el ultimo componente: tampoco.
+    assert (
+        _expresion_vale_el_artefacto(arbol, _expr('raiz / "seleccion_campana.json" / "x"')) is False
+    )
+    # Montaje: el dueno real sigue reconocido (el blanco pasa con este predicado).
+    assert _modulos_que_escriben_el_artefacto() == {DUENO_DEL_ARTEFACTO}

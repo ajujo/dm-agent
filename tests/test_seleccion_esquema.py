@@ -63,6 +63,24 @@ def test_una_version_cero_o_invalida_aborta_nombrando_la_migracion() -> None:
         CampañaSeleccionada(**DATOS, version_schema=0)
 
 
+def test_la_version_aborta_aunque_otro_campo_tambien_sea_invalido() -> None:
+    """T-ES-2 (simultáneo): `version_schema=2` **y** `campaña_id` inválido ⇒ sigue nombrando «migración».
+
+    Corrección descubierta en la revisión adversarial de W1: el gate de versión era un
+    `model_validator(mode="after")` y pydantic **no lo ejecuta** si un validador de campo ya
+    falló, así que este payload perdía «migración» y solo veía el error del id. La SPEC cerró
+    el comportamiento observable («cualquier versión ≠ 1 nombra migración»); un
+    `field_validator("version_schema")` lo garantiza también ante errores simultáneos, sin
+    cambiar el schema ni la decisión de producto. El mensaje conserva además el motivo del id.
+    """
+    with pytest.raises(ValidationError) as excinfo:
+        CampañaSeleccionada(campaña_id="a/b", version_schema=2)
+
+    detalle = str(excinfo.value)
+    assert "migración" in detalle
+    assert "nombre simple" in detalle
+
+
 def test_extra_forbid_rechaza_un_campo_desconocido() -> None:
     """T-ES-3: un campo escrito a mano no puede colarse como parte del contrato.
 
