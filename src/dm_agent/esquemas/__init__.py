@@ -20,7 +20,7 @@ from dm_agent.esquemas.aventura import (
     evento_aventura_creada,
     evento_aventura_estado_cambiado,
 )
-from dm_agent.esquemas.campaña import VERSION_ESQUEMA_CAMPAÑA, Campaña
+from dm_agent.esquemas.campana import VERSION_ESQUEMA_CAMPAÑA, Campaña
 from dm_agent.esquemas.estado import EstadoPartida, FaseActual
 from dm_agent.esquemas.evento import Evento, crear_evento
 from dm_agent.esquemas.ficha import Atributos, Ficha, ObjetoInventario

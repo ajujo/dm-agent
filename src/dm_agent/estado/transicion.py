@@ -49,7 +49,7 @@ from typing import Any, Literal
 from pydantic import BaseModel, ValidationError
 
 from dm_agent.esquemas.aventura import Aventura, AventuraEstado, es_transicion_legal
-from dm_agent.esquemas.campaña import Campaña
+from dm_agent.esquemas.campana import Campaña
 from dm_agent.esquemas.combate import CombateNarrativo
 from dm_agent.esquemas.entidades import EntidadBase
 from dm_agent.esquemas.evento import Evento  # noqa: F401  (re-export del esquema)

@@ -21,6 +21,7 @@ aparece en un assert: crecer es verde.
 from __future__ import annotations
 
 import ast
+import unicodedata
 from dataclasses import dataclass
 from pathlib import Path
 from typing import Any
@@ -121,6 +122,16 @@ def _cargar_retiradas(raiz: Path) -> set[str]:
     return ids
 
 
+def _normalizar_id(valor: str) -> str:
+    """Normaliza identidades de tests/miembros para portabilidad Unicode.
+
+    macOS puede exponer nombres de fichero en NFD mientras la línea base
+    persistida usa NFC. Para el contrato ambas formas representan la misma
+    identidad lógica.
+    """
+    return unicodedata.normalize("NFC", valor)
+
+
 def _cargar_linea_base(raiz: Path) -> list[dict[str, Any]]:
     """Carga estricta de tests/_regreso/linea_base.jsonl.
 
@@ -158,9 +169,11 @@ def evaluar_diferencial(raiz: Path) -> list[ResultadoDiferencial]:
     retiradas = _cargar_retiradas(raiz)
     linea_base = _cargar_linea_base(raiz)
 
-    base_por_id: dict[str, dict[str, Any]] = {e["id"]: e for e in linea_base}
-    metricas_arbol: dict[str, dict[str, int]] = {e["id"]: e for e in descubrir_tests(raiz)}
-    nodos = _nodos_test(raiz)
+    base_por_id: dict[str, dict[str, Any]] = {_normalizar_id(e["id"]): e for e in linea_base}
+    metricas_arbol: dict[str, dict[str, int]] = {
+        _normalizar_id(e["id"]): e for e in descubrir_tests(raiz)
+    }
+    nodos = {_normalizar_id(k): v for k, v in _nodos_test(raiz).items()}
 
     resultados: list[ResultadoDiferencial] = []
 
@@ -306,8 +319,9 @@ def evaluar_miembros(raiz: Path) -> list[ResultadoDiferencial]:
     """
     retiradas = _cargar_retiradas(raiz)
     linea_base = _cargar_linea_base(raiz)
-    base_por_id: dict[str, dict[str, Any]] = {e["id"]: e for e in linea_base}
-    _, nodos, helper_keys = _entradas_miembros(raiz)
+    base_por_id: dict[str, dict[str, Any]] = {_normalizar_id(e["id"]): e for e in linea_base}
+    _, nodos_crudos, helper_keys = _entradas_miembros(raiz)
+    nodos = {_normalizar_id(k): v for k, v in nodos_crudos.items()}
 
     resultados: list[ResultadoDiferencial] = []
 

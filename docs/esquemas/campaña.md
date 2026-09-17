@@ -1,6 +1,6 @@
 # Esquema: `Campaña`
 
-> Módulo: `dm_agent.esquemas.campaña` · Fase: R1.1 · `version_schema = 1`
+> Módulo: `dm_agent.esquemas.campana` · Fase: R1.1 · `version_schema = 1`
 
 ## Propósito
 

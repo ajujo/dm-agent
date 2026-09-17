@@ -27,7 +27,7 @@ from typing import TYPE_CHECKING
 from pydantic import BaseModel, ValidationError
 
 from dm_agent.esquemas.aventura import Aventura
-from dm_agent.esquemas.campaña import Campaña
+from dm_agent.esquemas.campana import Campaña
 from dm_agent.esquemas.estado import EstadoPartida
 from dm_agent.esquemas.ficha import Ficha
 from dm_agent.estado.io import _escribir_json_atomico

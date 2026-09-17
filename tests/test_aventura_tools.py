@@ -57,7 +57,7 @@ from dm_agent.esquemas.aventura import (
     AventuraEstado,
     evento_aventura_creada,
 )
-from dm_agent.esquemas.campaña import VERSION_ESQUEMA_CAMPAÑA, Campaña
+from dm_agent.esquemas.campana import VERSION_ESQUEMA_CAMPAÑA, Campaña
 from dm_agent.estado.eventos import RegistroEventosEstado
 from dm_agent.estado.gestor import GestorEstado, texto_aventura_persistido
 from dm_agent.estado.transicion import GestorTransiciones
