@@ -297,6 +297,45 @@ class SesionInteractiva:
                 raise ErrorResolucionCampaña(
                     f"no se pudo persistir la selección de campaña {resultado.campaña_id!r}: {e}"
                 ) from e
+        # Aviso de deprecación del fallback legacy (R1-04 §6.1, A-5/D-14, W7). Ganó el paso 3
+        # (`campaña_activa` de `proyecto.json`): se emite **siempre** por **stderr**, sin
+        # condicionar a `--debug`, TTY ni logging, porque un fallback que arranca en silencio es
+        # indistinguible de una selección real y el usuario debe saber que su configuración está en
+        # la vía vieja. Lo emite el **borde** (aquí), no el resolver: `resolver_campaña` devuelve un
+        # valor y no imprime (§5.2.1); el borde ya conoce la vía por el resultado etiquetado, así que
+        # **no** relee la selección. Es texto **fijo**; los tests asertan las subcadenas exigidas por
+        # §6.1: `campaña_activa`, `transitoria`, `no crea`, `seleccion_campana.json`.
+        if resultado.via == "legacy":
+            print(
+                "aviso: la campaña activa se tomó de `campaña_activa` en proyecto.json, que es "
+                "compatibilidad **transitoria** y **no crea** estado nuevo. Para elegir y dejar "
+                "la selección persistida usa `--campaña <id>` (se guarda en "
+                "seleccion_campana.json); si no hay ninguna fuente, el arranque falla en vez de "
+                "usar un default.",
+                file=sys.stderr,
+            )
+            # Diagnóstico adicional (SPEC §6.1 + §5.7): el paso 3 «avisa si la campaña no está
+            # registrada, pero no aborta». Hoy **todas** las campañas reales de `storage/` son
+            # legacy sin `meta.json`, así que recomendar `--campaña` sin decir que será **rechazada**
+            # hasta registrarla (R1-06) mandaría al usuario a un callejón. Es un diagnóstico
+            # **estrecho**: comprueba solo la AUSENCIA de `meta.json` (el fichero que escribe el
+            # registro), que es la causa medida del rechazo en §5.7. **No** es el criterio completo
+            # de «registrada»: un `meta.json` presente pero **ilegible** también está sin registrar,
+            # y lo detecta `cargar_campaña`/`validar_registrada` (R1-05 repara esa corrupción); aquí
+            # no se duplica esa validación ni se reclama como autoridad — si el fichero existe, este
+            # aviso se calla y la denuncia del `meta.json` ilegible, si toca, es de R1-05. Se usa
+            # `resultado.campaña_id` porque `self.campaña_id` todavía no está asignado; en la vía
+            # `legacy` el id es no-`None` por construcción (la rama `"ninguna"` ya levantó arriba),
+            # así que el `assert` lo estrecha sin inventar un camino nuevo. No cambia la precedencia
+            # ni la validez: la vía legacy **arranca igual**.
+            assert resultado.campaña_id is not None
+            if not self.gestor.ruta_meta(resultado.campaña_id).is_file():
+                print(
+                    f"aviso: la campaña {resultado.campaña_id!r} no está registrada (sin "
+                    "meta.json): `--campaña` la rechazará hasta que se registre/migre (R1-06). "
+                    "El arranque continúa por la vía legacy.",
+                    file=sys.stderr,
+                )
         # `"ninguna"` ya levantó arriba, así que aquí el id está fijado. La anotación `: str` es
         # lo que permite a mypy tratar `self.campaña_id` como no-opcional en los 18 consumidores
         # (todos piden `str`); sin ella, cada lectura posterior sería `str | None`.
