@@ -194,9 +194,11 @@ class Sesion:
         cabecera, así que dos creadores concurrentes del mismo id **no** pueden producir dos
         registros de apertura (un `not exists()` + `touch(exist_ok=True)` sería un TOCTOU). El
         ganador escribe la cabecera **por el descriptor exclusivo** antes de cerrarlo, de modo que
-        cuando el fichero es observable ya tiene su primera línea; el perdedor que encuentra el
-        fichero espera a que esa primera línea esté **completa** antes de devolver la sesión (ver
-        `_esperar_cabecera`).
+        **cuando `crear` retorna con éxito la primera línea ya es la cabecera** (la creación
+        exclusiva y la escritura son pasos distintos: el fichero es observable vacío entre `os.open`
+        y el primer `os.write`; la garantía es sobre el **retorno exitoso**, no sobre toda
+        observabilidad intermedia); el perdedor que encuentra el fichero espera a que esa primera
+        línea esté **completa** antes de devolver la sesión (ver `_esperar_cabecera`).
 
         `campaña_id=None` **no** es un modo productivo: es la **excepción de API interna** que
         mantiene funcionando a los callers históricos de test y de montaje de escenario, que crean

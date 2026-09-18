@@ -419,7 +419,26 @@ class SesionInteractiva:
         # D-13: la sesión nueva *nace* vinculada a la campaña resuelta. `self.campaña_id` nunca es
         # `None` en el camino productivo (lo garantiza el resolver, §7), así que la primera línea
         # del `.jsonl` es siempre el registro de apertura.
-        self.sesion = Sesion.crear(self.dir_sesiones, campaña_id=self.campaña_id)
+        #
+        # N1 (W8c): `Sesion.crear` puede levantar `ErrorSesionInvalida` cuando el id por defecto
+        # colisiona con un `.jsonl` cuya cabecera quedó **incompleta** (un creador que murió entre
+        # `os.open` y el contenido). Ese error es de la capa de persistencia y **no** está en la
+        # tupla del `except` de `cli.py`, así que sin traducirlo saldría como **traceback**, contra
+        # C-15. Se traduce aquí, en el borde, igual que ya hace `continuar_ultima` con la misma
+        # clase: la persistencia lanza su error, `SesionInteractiva` lo traduce al error de arranque
+        # y `cli.py` lo presenta como mensaje + `return 2`. **No** se añade `ErrorSesionInvalida` a
+        # la tupla de `cli.py` (eso acoplaría la CLI a la persistencia) ni se usa `except Exception`.
+        try:
+            self.sesion = Sesion.crear(self.dir_sesiones, campaña_id=self.campaña_id)
+        except ErrorSesionInvalida as e:
+            # Sin segunda tentativa silenciosa: se denuncia y se aborta el arranque. El mensaje
+            # conserva el contexto (la sesión implicada) y el encadenamiento (`from e`) para
+            # diagnóstico; el usuario solo ve el mensaje de `cli.py`.
+            raise ErrorResolucionCampaña(
+                f"no se pudo crear la sesión nueva: el identificador de sesión choca con un "
+                f"fichero existente que no se puede usar ({e}); reintenta el arranque (el "
+                "identificador se deriva del instante) o revisa `storage/sesiones/`"
+            ) from e
         self._construir_agente()
         return f"Sesión nueva: {self.sesion.id}"
 

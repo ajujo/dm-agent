@@ -43,7 +43,7 @@ import dm_agent.persistencia.sesion as modulo_sesion
 from dm_agent import cli
 from dm_agent.esquemas import Campaña
 from dm_agent.estado.gestor import GestorEstado, texto_meta_persistido
-from dm_agent.estado.seleccion import ErrorResolucionCampaña
+from dm_agent.estado.seleccion import ErrorResolucionCampaña, ruta_seleccion
 from dm_agent.nucleo.bucle import SesionInteractiva, repl
 from dm_agent.persistencia.sesion import ErrorSesionInvalida, Sesion
 
@@ -986,6 +986,174 @@ def test_crear_ganador_escribe_la_cabecera_antes_de_cerrar_el_descriptor(
         "la cabecera aún no estaba completa cuando se cerró el descriptor del ganador"
     )
     assert json.loads(_lineas(sesion.ruta)[0])["campaña_id"] == REGISTRADA
+
+
+# -- W8c / N1: el borde de creación no puede dejar escapar `ErrorSesionInvalida` ------
+
+
+def _sembrar_colision_de_apertura(storage: Path, monkeypatch, sid: str) -> Path:
+    """Precrea el `.jsonl` `sid` con **primera línea incompleta** y fija ese id por defecto.
+
+    El escenario es determinista y **no** depende del reloj: se aplica `monkeypatch` a la función de módulo `_id_por_defecto`
+    para que devuelva siempre `sid`, y se precrea el fichero homónimo con una cabecera **sin `\\n`**
+    (el rastro que deja un creador que murió tras `os.open` antes de escribir su cabecera completa).
+    `Sesion.crear` lo detecta, espera la cabecera y agota el techo ⇒ `ErrorSesionInvalida`.
+
+    Args:
+        storage: Raíz de storage aislada del test.
+        monkeypatch: Fixture de pytest.
+        sid: Id de sesión que se hará colisionar.
+
+    Returns:
+        La ruta del `.jsonl` sembrado.
+    """
+    dir_sesiones = storage / "sesiones"
+    dir_sesiones.mkdir(parents=True, exist_ok=True)
+    ruta = dir_sesiones / f"{sid}.jsonl"
+    # Cabecera **incompleta**: sin el `\n` final, un prefijo de una escritura corta o de una
+    # muerte entre `os.open` y el contenido. Nunca se interpreta como sesión histórica.
+    ruta.write_bytes(b'{"tipo": "sesion", "campa')
+    # `_id_por_defecto` es una función de módulo, no un método: se fija ahí para que el id sea el
+    # del fichero sembrado, sin depender del reloj (ni del segundo en que corre el test).
+    monkeypatch.setattr(modulo_sesion, "_id_por_defecto", lambda: sid)
+    # El techo real (1.0 s) no cambia la clasificación, solo el tiempo: se acorta por determinismo.
+    monkeypatch.setattr(modulo_sesion, "_ESPERA_CABECERA", 0.05)
+    return ruta
+
+
+def test_n1_nueva_sesion_ante_colision_no_escapa_como_traza_por_cli(
+    tmp_path: Path, monkeypatch, capsys
+) -> None:
+    """N1 (C-15): un `.jsonl` homónimo con cabecera incompleta ⇒ `cli.main` da 2 y **sin** traza.
+
+    Camino **real** (end-to-end): `cli.main([])` → `SesionInteractiva` → `nueva_sesion()` →
+    `Sesion.crear()` → `ErrorSesionInvalida`. Antes de W8c, `ErrorSesionInvalida` **no** está en la
+    tupla del `except` de `cli.py` y no es subclase de las que sí están, así que escapaba de
+    `cli.main` como traceback. Tras W8c, el borde `nueva_sesion` la traduce a
+    `ErrorResolucionCampaña`, que `cli.main` presenta como mensaje + `return 2`.
+
+    El escenario es determinista: el id se fija por `monkeypatch` y el fichero se siembra; **no**
+    depende del segundo del reloj. Se comprueba `stderr` **además** de `stdout`, porque un traceback
+    de Python va por `stderr` y mirar solo `stdout` no lo detectaría.
+    """
+    _registrar(tmp_path, REGISTRADA)
+    ruta_seleccion(tmp_path).write_text(
+        json.dumps({"version_schema": 1, "campaña_id": REGISTRADA}), encoding="utf-8"
+    )
+    _sembrar_colision_de_apertura(tmp_path, monkeypatch, sid="sesion-fija-n1")
+    config = _escribir_config(tmp_path, campaña_activa=None)
+    parcial = functools.partial(
+        SesionInteractiva, config_dir=config, http_client=_SinRed(), storage_dir=tmp_path
+    )
+    monkeypatch.setattr(cli, "SesionInteractiva", parcial)
+    monkeypatch.setattr(cli, "repl", lambda ctx: 0)
+
+    # El aserto central: `ErrorSesionInvalida` **no** puede salir de `cli.main`. Si escapa, el
+    # propio `cli.main` propagará la excepción y este `try` la hará visible como fallo del test.
+    try:
+        codigo = cli.main([])  # `--nueva` por defecto
+    except ErrorSesionInvalida as e:  # pragma: no cover - solo ocurre antes del fix (RED)
+        raise AssertionError(
+            f"N1: cli.main dejó escapar ErrorSesionInvalida sin traducir: {e}"
+        ) from e
+
+    capturado = capsys.readouterr()
+    assert codigo == 2
+    assert "No se pudo iniciar" in capturado.out
+    assert "Traceback" not in capturado.out
+    assert "Traceback" not in capturado.err
+
+
+def test_n1_si_escapara_la_excepcion_iria_a_stderr(tmp_path: Path, monkeypatch, capsys) -> None:
+    """Sensibilidad: justifica por qué el test end-to-end debe mirar `stderr`, no solo `stdout`.
+
+    Un traceback de Python va por `stderr`. Si una regresión futura volviera a dejar escapar
+    `ErrorSesionInvalida` de `cli.main`, el intérprete imprimiría la traza por `stderr` y `stdout`
+    quedaría sin «Traceback». Un banco que solo asertara `"Traceback" not in out` sería **ciego** a
+    esa regresión. Este test fija la premisa: la marca «Traceback» aparece en `stderr` y **no** en
+    `stdout`, de modo que el aserto principal (que mira los dos) es el que la detecta.
+
+    Es determinista y no toca el repo: reproduce el rastro que dejaría el intérprete con
+    `traceback.print_exc(file=stderr)`, que es exactamente donde Python escribe una excepción no
+    capturada.
+    """
+    import sys as _sys
+    import traceback as _tb
+
+    try:
+        raise ErrorSesionInvalida("cabecera incompleta (reproducción de un escape)")
+    except ErrorSesionInvalida:
+        _tb.print_exc(file=_sys.stderr)
+
+    capturado = capsys.readouterr()
+    assert "Traceback" in capturado.err  # la traza va a `stderr`
+    assert "Traceback" not in capturado.out  # …y **no** a `stdout`
+
+
+def test_n1_nueva_sesion_traduce_error_sesion_invalida_a_error_resolucion(
+    tmp_path: Path, monkeypatch
+) -> None:
+    """Frontera/unidad: `nueva_sesion()` traduce `ErrorSesionInvalida` a `ErrorResolucionCampaña`.
+
+    Espejo del borde ya existente en `continuar_ultima`: la persistencia lanza su error, el borde de
+    `SesionInteractiva` lo **traduce** y `cli.py` lo presenta. Comprueba además que:
+
+    * el mensaje conserva contexto para diagnóstico (nombra la sesión);
+    * **no** se deja una `Sesion` válida abierta;
+    * **no** hay una segunda tentativa silenciosa (no se crea un segundo `.jsonl`);
+    * el `raise ... from exc` conserva el encadenamiento (`__cause__`).
+    """
+    _registrar(tmp_path, REGISTRADA)
+    ruta_seleccion(tmp_path).write_text(
+        json.dumps({"version_schema": 1, "campaña_id": REGISTRADA}), encoding="utf-8"
+    )
+    ruta = _sembrar_colision_de_apertura(tmp_path, monkeypatch, sid="sesion-fija-frontera")
+    ctx = _arrancar(tmp_path, campaña=None)
+    ficheros_antes = sorted(p.name for p in (tmp_path / "sesiones").glob("*.jsonl"))
+
+    with pytest.raises(ErrorResolucionCampaña) as excinfo:
+        ctx.nueva_sesion()
+
+    mensaje = str(excinfo.value)
+    assert "sesion-fija-frontera" in mensaje  # contexto de diagnóstico
+    # Traducción, no un error crudo de persistencia: el encadenamiento se conserva.
+    assert isinstance(excinfo.value.__cause__, ErrorSesionInvalida)
+    # No se dejó una `Sesion` válida apuntando al fichero incompleto…
+    assert ctx.sesion is None
+    # …y no hubo segunda tentativa silenciosa: el conjunto de `.jsonl` no cambió.
+    assert sorted(p.name for p in (tmp_path / "sesiones").glob("*.jsonl")) == ficheros_antes
+    # El fichero sembrado sigue donde estaba (no se reinterpreta ni se reescribe).
+    assert ruta.exists() and ruta.read_bytes() == b'{"tipo": "sesion", "campa'
+
+
+def test_n1_no_cambia_la_semantica_de_continuar_ultima(tmp_path: Path, monkeypatch) -> None:
+    """Regresión: la traducción de W8c es en `nueva_sesion`, **no** altera `continuar_ultima`.
+
+    Una sesión histórica (primera línea completa sin registro `sesion`) se sigue continuando con
+    aviso por `stderr`, y una sesión con campaña distinta sigue levantando el desajuste. La
+    traducción de W8c vive en `nueva_sesion` y **no** debe tocar este camino.
+    """
+    _registrar(tmp_path, REGISTRADA)
+    ruta_seleccion(tmp_path).write_text(
+        json.dumps({"version_schema": 1, "campaña_id": REGISTRADA}), encoding="utf-8"
+    )
+    # Sesión histórica legítima: primera línea completa de un registro `user` (pre-R1-04).
+    dir_sesiones = tmp_path / "sesiones"
+    dir_sesiones.mkdir(parents=True, exist_ok=True)
+    (dir_sesiones / "hist.jsonl").write_text(
+        json.dumps({"tipo": "user", "texto": "hola"}) + "\n", encoding="utf-8"
+    )
+    ctx = _arrancar(tmp_path, campaña=None)
+    assert ctx.campaña_id == REGISTRADA  # el resolver no cambia con W8c
+
+    buf = io.StringIO()
+    with redirect_stderr(buf):
+        resultado = ctx.continuar_ultima()
+
+    # Continúa (aviso, no error) y el fichero **no** gana cabecera: la semántica queda intacta.
+    assert resultado.startswith("Continuando sesión:")
+    assert "no registra campaña" in buf.getvalue()
+    assert _lineas(dir_sesiones / "hist.jsonl") == [json.dumps({"tipo": "user", "texto": "hola"})]
 
 
 if __name__ == "__main__":  # pragma: no cover
