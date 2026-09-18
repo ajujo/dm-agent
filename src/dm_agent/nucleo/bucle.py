@@ -61,7 +61,7 @@ from dm_agent.memoria.narrativa import GestorMemoriaNarrativa
 from dm_agent.memoria.resumen import ResumidorNarrativo
 from dm_agent.nucleo.agente import AgenteDM
 from dm_agent.nucleo.mutaciones import transiciones_de_bucle
-from dm_agent.persistencia.sesion import Sesion
+from dm_agent.persistencia.sesion import ErrorSesionInvalida, Sesion
 from dm_agent.prompts import SYSTEM_DM_MINIMO, cargar_prompt
 
 _RAIZ = Path(__file__).resolve().parents[3]
@@ -377,14 +377,56 @@ class SesionInteractiva:
         )
 
     def nueva_sesion(self) -> str:
-        self.sesion = Sesion.crear(self.dir_sesiones)
+        # D-13: la sesión nueva *nace* vinculada a la campaña resuelta. `self.campaña_id` nunca es
+        # `None` en el camino productivo (lo garantiza el resolver, §7), así que la primera línea
+        # del `.jsonl` es siempre el registro de apertura.
+        self.sesion = Sesion.crear(self.dir_sesiones, campaña_id=self.campaña_id)
         self._construir_agente()
         return f"Sesión nueva: {self.sesion.id}"
 
     def continuar_ultima(self) -> str:
+        """Retoma la última sesión **si es de la campaña resuelta** (§5.6.1, A-4/D-13).
+
+        No se reinterpreta una sesión existente bajo otra campaña. Se lee el registro de apertura
+        (D-13) y se compara con `self.campaña_id`:
+
+        * **misma** campaña ⇒ continúa normal;
+        * campaña **distinta** ⇒ `ErrorResolucionCampaña` accionable, sin abrir ni tocar la sesión;
+        * sesión **sin** registro de apertura (pre-R1-04) ⇒ **aviso por stderr** y se continúa;
+        * registro de apertura **corrupto** (afirma ser de R1-04 sin `campaña_id` válido) ⇒
+          `ErrorResolucionCampaña`: no se reinterpreta como histórica.
+
+        La comprobación ocurre **antes** de asignar `self.sesion` y de construir el agente, así que
+        ninguna rama de fallo deja la sesión abierta ni la muta. Si no hay sesión previa se delega en
+        `nueva_sesion`, que crea una sesión nueva ya vinculada a `self.campaña_id`.
+        """
         ultima = Sesion.ultima(self.dir_sesiones)
         if ultima is None:
             return self.nueva_sesion() + " (no había sesión previa)"
+        try:
+            campaña_sesion = ultima.campaña_de_apertura()
+        except ErrorSesionInvalida as e:
+            # La sesión declara ser de R1-04 y trae el vínculo corrupto: **no** se abre bajo otra
+            # campaña. Se traduce al error de resolución para que `cli.py` lo muestre como mensaje +
+            # `return 2` sin traza (§5.4.3), igual que el desajuste.
+            raise ErrorResolucionCampaña(
+                f"no se puede continuar la sesión {ultima.id!r}: su registro de apertura está "
+                f"corrupto ({e}); usa una sesión nueva con `--nueva`"
+            ) from e
+        if campaña_sesion is None:
+            # Sesión pre-R1-04: no hay vínculo que contradecir. Se avisa por stderr (no un error) y
+            # se continúa; el fichero **no** gana cabecera (append-only, §5.6.1).
+            print(
+                f"aviso: la sesión {ultima.id!r} no registra campaña (pre-R1-04); se continúa con "
+                f"la campaña resuelta {self.campaña_id!r}",
+                file=sys.stderr,
+            )
+        elif campaña_sesion != self.campaña_id:
+            raise ErrorResolucionCampaña(
+                f"la sesión {ultima.id!r} pertenece a la campaña {campaña_sesion!r} y se está "
+                f"arrancando {self.campaña_id!r}; usa `--campaña {campaña_sesion}` o una sesión "
+                "nueva"
+            )
         self.sesion = ultima
         self._construir_agente()
         return f"Continuando sesión: {self.sesion.id} ({len(self.sesion)} registros)"
