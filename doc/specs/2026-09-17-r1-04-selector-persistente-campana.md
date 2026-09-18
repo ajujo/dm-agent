@@ -1501,3 +1501,94 @@ integración (squash vs histórico con nota) se decide por escrito, no en silenc
 **El conteo «1863 passed» es el de R1-03 (`6258bf9`), no el del HEAD de partida `ba66634`** (dos
 commits más tarde). El plan **re-mide** en `ba66634` antes de fijar el número de partida; hasta
 entonces «1863 + N» es una estimación, no un aserto.
+
+---
+
+## Cierre de R1-04 (post-VERIFY, W8)
+
+- **Implementación:** terminada (waves W0–W7, `ae7f638..5ed3f1f`; **+1 commit correctivo extraordinario W8c `13abfba`**).
+- **VERIFY (conformance review independiente):** 4 rondas; veredicto final **CONFORMS / SHIP** (0 Critical / 0 Moderate / 0 blockers).
+- **Rango propio de R1-04:** `ba66634..13abfba` (ocho commits de wave + el correctivo W8c; el commit de cierre W8 añade documentación y evidencia).
+- **Suite final:** `2035 passed` (2031 del HEAD de W7 + 4 tests N1 de W8c).
+- **Estado de la SPEC:** el encabezado declara `v11 — APPROVED FOR PLANNING … CERRADA`, que es el
+  cierre de la **fase SPEC** (diez rondas, veredicto de la ronda 10). Esta sección registra el
+  cierre de la **fase de implementación**, que es un hecho distinto y no reescribe el anterior. La
+  SPEC conserva su estado histórico tal como quedó al aprobarse el PLAN.
+
+### Erratas de implementación declaradas (no son no-conformidades)
+
+1. **Gate de versión de `CampañaSeleccionada`: `model_validator` → `field_validator`
+   (W0/W1).** La SPEC §4.6 prescribía el gate como `model_validator(mode="after")` por precedente
+   de `Campaña._validar_version`. Ese mecanismo **no garantizaba** el comportamiento observable que
+   la propia SPEC ya exigía: pydantic no ejecuta el `model_validator` si un validador de **campo**
+   falla, así que un payload con `version_schema=2` **y** `campaña_id` inválido perdía el mensaje de
+   «migración». La implementación usa `field_validator("version_schema")`, que corre con los demás
+   validadores de campo y convive con el error del id. **Mismos dos campos, misma versión 1, mismo
+   mensaje; solo se hace real la garantía que la SPEC pedía.** Cubierto por
+   `tests/test_seleccion_esquema.py::test_la_version_aborta_aunque_otro_campo_tambien_sea_invalido`.
+   `Campaña` (R1-01) conserva su `model_validator`: fuera del alcance de R1-04.
+2. **W6: primer run descartado (run huérfano `8d0f5009`).** Un primer intento de W6 dejó un test de
+   concurrencia que **deadlockeaba** pytest (hilo ganador bloqueado esperando a que el perdedor
+   liberase, por falta de `try/finally` en el perdedor ante una excepción esperada) y un snapshot a
+   medias. El árbol se restauró a `8b84a8a` **de forma selectiva** (sin `reset --hard` ni
+   `clean -fd`) y W6 se repitió desde baseline limpio. La W6 válida **no usa hilos**: la invariante
+   de publicación de la cabecera se prueba de forma determinista. Evidencia forense preservada en
+   `.scratch/r1-04/wave-6/recovery-orphan-run/` y marcada como **DESCARTADA**. Es un hecho de
+   proceso, no una no-conformidad del producto final.
+
+### Constraint heredada de cierre
+
+El conteo de la suite **superó** la estimación «1863 + N» de §17.1 (que partía de `1863 passed` en
+R1-03): el HEAD de partida `ba66634` medía otro número y R1-04 añadió bancos nuevos. La gate real es
+`pytest` verde sin re-anclar `tests/_regreso/linea_base.jsonl` (R0-04); ver la evidencia de W8.
+
+### Divergencias de producto abiertas al cierre (no bloquean C-*/D-*) — **SUPERADO por W8c**
+
+> **Nota de estado (append-only).** Esta subsección se escribió durante la ronda 1–2 del VERIFY, antes
+de que N1 se reprodujera end-to-end y se autorizara la micro-wave correctiva **W8c**. Su contenido se
+conserva **como registro histórico** del hallazgo; el **estado final** es el de la subsección «Cierre
+de la micro-wave W8c», más abajo: **N1 resuelto**, **N2 resuelto**, **G1 = deuda/handoff aceptada**.
+
+Dos hallazgos materiales de **producto** quedaron **DETENIDOS y reportados** al cierre; **ninguno**
+incumple un criterio C-1..C-20 con medible, y por eso no se corrigieron en W8 (que es docs/evidencia):
+
+1. **G1 — divergencia SPEC §5.1/§0.3.3 ↔ producto.** `GestorEstado.listar_campañas`/
+   `campañas_ilegibles` existen y están testeados, pero **ningún código productivo los consume**;
+   §5.1 dice que «su único consumidor productivo en R1-04 es el resolver … y los mensajes de error
+   de §5.5», y el PLAN Task 3 (N8) lo concreta («el error nombra las campañas registradas
+   disponibles … y, si hay corruptas, las señala»). El docstring de `gestor.py:563-564` **afirma**
+   ese consumidor, que hoy no existe. La cláusula **normativa** de mensajes (SPEC §5.5) **sí** se
+   cumple; C-3 solo exige que el artefacto no aparezca en la enumeración (se cumple). Decisión
+   pendiente post-R1-04: wave correctiva que cablee el enumerador al mensaje **o** erratum aprobado
+   que retire la promesa de §5.1/N8 y el docstring. Severidad Minor.
+2. **N1 — borde estrecho de C-15.** `ErrorSesionInvalida` (persistencia) puede escapar como
+   **traza** por el borde `nueva_sesion` cuando colisiona el id con un `.jsonl` preexistente de
+   primera línea incompleta: `cli.py` captura `ErrorResolucionCampaña`/`ErrorSeleccionInvalida`/
+   `ErrorLLM`, pero no `ErrorSesionInvalida`. El medible T-CLI-6 de C-15 pasa; el borde no está
+   cubierto por test. Decisión pendiente post-R1-04: traducir la excepción en el borde como ya hace
+   `continuar_ultima`, o añadir la clase a la tupla explícita del CLI. Severidad Minor.
+
+Ambas quedan registradas aquí para que no se lean como «todo conforme» sin matiz; el **veredicto de
+conformidad C-*/D-* es CONFORME** (0 C-* incumplido con medible; el único D-* matizado es la errata
+documental de D-4, ya declarada).
+
+### Cierre de la micro-wave W8c (post-VERIFY)
+
+- **N1 — CORREGIDO.** Reproducido **end-to-end** (`cli.main → SesionInteractiva → nueva_sesion →
+  Sesion.crear → ErrorSesionInvalida`): la persistencia puede levantar `ErrorSesionInvalida` cuando el
+  id por defecto colisiona con un `.jsonl` cuya cabecera quedó incompleta, y ese error no estaba en la
+  tupla del `except` de `cli.py`, así que salía como **traza** (borde de C-15). Fix: `nueva_sesion`
+  traduce a `ErrorResolucionCampaña` (`raise … from e`), misma frontera que `continuar_ultima`.
+  Evidencia: `.scratch/r1-04/wave-8c/{red-n1,verde-n1,mutaciones,verde-suite}.txt`. **C-15 queda
+  completo, incluido el borde antes no cubierto.**
+- **N2 — CORREGIDO.** Docstring de `Sesion.crear`: «cuando el fichero es observable ya tiene su
+  primera línea» → «cuando `crear` retorna con éxito la primera línea ya es la cabecera». **Cero
+  cambio funcional**; `O_CREAT|O_EXCL` es exclusividad de creación, no publicación atómica.
+- **G1 — DEUDA/HANDOFF ACEPTADA.** La enumeración (`listar_campañas`/`campañas_ilegibles`) es una
+  **superficie productiva/API de R1-04** aunque todavía no tenga consumidor interactivo; no se añade un
+  caller artificial. Su contrato medible (T-RES-1/T-RES-2) está cubierto; su consumo/UX queda
+  **diferido a la fase correspondiente (R9)**. No se modifica producto por G1.
+
+La corrección N1 **no** estaba en el alcance documental de W8: se autorizó una micro-wave de producto
+(W8c) de alcance estricto (`nueva_sesion` + docstring N2 + tests N1), sin `except Exception` y sin
+acoplar `cli.py` a la persistencia (R-PLAN-3).

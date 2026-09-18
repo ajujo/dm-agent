@@ -1063,3 +1063,102 @@ Tras W8, el cierre verifica contra la SPEC, con evidencia archivada:
 | § "5.6.1 `--continuar` con campaña distinta ⇒ error (decisión de autor A-4)" L889-L936 | continuidad y desajuste de campaña | Task 7 |
 | § "6.1 Excepción legacy, acotada" L960-L991 | excepción legacy y aviso de deprecación | Task 8 |
 | § "10. Superficies públicas afectadas" L1177-L1201 | superficies públicas afectadas | Task 9 |
+
+---
+
+## Cierre de R1-04 (post-VERIFY, W8)
+
+- **Implementación:** terminada. Nueve waves W0–W7 (ocho de wave) + W8 (docs y gates); el commit de
+  evidencia aparte (N-2). **+1 commit correctivo extraordinario W8c** (ver nota abajo). Ningún commit rojo.
+- **Rango propio de R1-04:** `ba66634..13abfba` (W8c = `13abfba`).
+- **Gates finales reproducidos** (W8, entrada de cabecera **Verification:**, `.scratch/r1-04/wave-8c/verde-suite.txt`):
+  - `python -m pytest -q` → **2035 passed**
+  - `python -m ruff check .` → `All checks passed!` (rc=0)
+  - `python -m ruff format --check src tests scripts` → `169 files already formatted` (rc=0)
+  - `python -m mypy src/dm_agent` → `Success: no issues found in 65 source files`
+  - `python scripts/check_perfil.py` → rc=0
+  - `python scripts/check_linea_base.py` → rc=0 (**sin re-anclar**)
+- **Línea base medida** (`ba66634`, fuera del árbol): `pytest -q` → **1863 passed**. R1-04 añade
+  **172** tests nuevos (160 en los ocho bancos nuevos + 8 G-S en el auditor + 4 de W8c/N1),
+  1863 + 172 = **2035**, sin un solo rojo. `check_linea_base.py` verde sin re-anclar (los nuevos son
+  `nuevo`, R0-04 VERDE).
+- **R-PLAN-1 (gate de formato):** ratificada y **cerrada**; el drift de los 9 Markdown ajenos queda
+  reproducido en `.scratch/r1-04/wave-8/format-drift.txt`. La gate de R1-04 es
+  `python -m ruff format --check src tests scripts`.
+- **R-PLAN-2 (D-13):** cerrada sin desviación; guard T-CLI-14 (AST + conducta) verde.
+- **R-PLAN-3 (variante del `try` de `cli.py`):** aceptada, implementada sin `except Exception`.
+- **C-9 archivado:** `git diff --stat ba66634..HEAD` vacío para
+  `src/dm_agent/estado/transicion.py`, `src/dm_agent/esquemas/campana.py` y
+  `src/dm_agent/config/validacion.py` (`.scratch/r1-04/wave-8/c9-diff.txt`).
+- **Erratas de implementación declaradas** (ver la sección «Cierre de R1-04» de la SPEC):
+  (1) gate de versión `field_validator` en lugar de `model_validator` (garantía observable);
+  (2) W6 con run huérfano `8d0f5009` descartado y repetido desde baseline (evidencia forense en
+  `.scratch/r1-04/wave-6/recovery-orphan-run/`). Ninguna es no-conformidad del producto final.
+- **Veredicto de conformance:** ver el informe final de W8 y la revisión adversarial independiente.
+
+> **Nota sobre las casillas históricas `- [ ]` del PLAN.** **No** se marcan masivamente: registran
+> el guion de ejecución TDD (pasos, no estado alcanzado) y varias describen pasos no-commit. El
+> cierre lo declara esta sección, no las casillas (precedente R1-03 `ba66634`). Ticarlas en bloque
+> afirmaría un estado de ejecución que las casillas no describen.
+
+### Hallazgos de producto abiertos (detenidos, no corregidos en W8)
+
+La revisión adversarial de conformidad (rondas 1 y 2) devolvió dos hallazgos de **producto**.
+**Estado final (post-W8c):** **N1 resuelto** (W8c), **G1 = deuda/handoff aceptada**. Esta subsección se conserva
+como **registro histórico** del hallazgo, antes de autorizarse la micro-wave; el estado final está en
+«Micro-wave W8c» (abajo). Quedan registrados también en `.scratch/r1-04/wave-8/matriz-conformance.md`:
+
+- **G1** — `listar_campañas`/`campañas_ilegibles` sin consumidor productivo (SPEC §5.1/§0.3.3 ↔
+  producto; PLAN Task 3 N8). Severidad Minor. **Disposición final:** deuda/handoff aceptada — la
+  enumeración es una **superficie productiva/API de R1-04** con su contrato medible (T-RES-1/T-RES-2)
+  cubierto; **no** se crea un consumidor artificial; su consumo/UX se difiere a R9.
+- **N1** — `ErrorSesionInvalida` puede escapar como traza por el borde `nueva_sesion` (borde
+  estrecho de C-15). Severidad Minor. **Resuelto en W8c** (ver abajo).
+
+El cierre de R1-04 **no** oculta ninguno de los dos. La W6 válida (`eb30520`) ya contenía el borde N1
+desde su commit.
+
+### Micro-wave W8c (corrección de N1)
+
+Autorizada tras verificar N1 **end-to-end** (violaba C-15). Alcance estricto:
+- `src/dm_agent/nucleo/bucle.py`: `nueva_sesion` traduce `ErrorSesionInvalida` → `ErrorResolucionCampaña`
+  (misma frontera que `continuar_ultima`); **sin** `except Exception`; **sin** añadir la clase a la
+  tupla de `cli.py`.
+- `src/dm_agent/persistencia/sesion.py`: **solo** el docstring N2 (cero cambio funcional).
+- `tests/test_sesion_campana.py`: tests N1 (E2E determinista, frontera, sensibilidad de stderr,
+  regresión de `continuar_ultima`).
+
+Gates W8c: `pytest -q` → **2035 passed**; ruff/format/mypy/perfil/línea-base verdes (sin re-anclar).
+Code review fresco (GPT-5.6 Sol): **SHIP**, 0 Critical / 0 Moderate. Evidencia en
+`.scratch/r1-04/wave-8c/`.
+
+### Nota de cierre: commit correctivo extraordinario W8c (append-only)
+
+> **El plan original NO preveía W8c.** La frase histórica «**Nueve waves, nueve tareas, diez
+> commits** (nueve de wave + uno de evidencia)» (arriba, en el Mapa de waves) **se conserva tal
+> cual**: es el plan tal como se escribió y aprobó (`plan_check` PASS), y **no** se reescribe para
+> fingir que W8c estaba prevista.
+
+**Qué pasó realmente, en orden:**
+
+1. W0–W7 se implementaron según el plan (ocho commits verdes, `ae7f638..5ed3f1f`).
+2. Durante **W8** (documentación + conformance final), la revisión adversarial descubrió **N1**:
+   `ErrorSesionInvalida` podía escapar de `cli.main` como **traceback** al crear una sesión nueva
+   cuya cabecera quedó incompleta (colisión de id), violando la letra de C-15.
+3. N1 se **reprodujo end-to-end** de forma real (`cli.main → SesionInteractiva → nueva_sesion →
+   Sesion.crear → ErrorSesionInvalida`), no solo estructuralmente.
+4. **W8 se detuvo** (no se corrigió producto dentro del cierre documental).
+5. Se autorizó una **micro-wave correctiva W8c** de alcance estricto.
+6. W8c se implementó RED→GREEN, se revisó (code review fresco: SHIP) y se **corrigió antes del
+   cierre**, como commit **`13abfba`**.
+
+**Consecuencia para el número de commits:** el resultado real de R1-04 **añade +1 commit
+correctivo extraordinario (W8c)** al esquema original. El total efectivo es:
+
+```
+8 commits de wave (W0–W7) + 1 correctivo (W8c) + 1 de cierre documental W8 + 1 de evidencia
+```
+
+Cero commits rojos. El commit W8c es **correctivo y posterior al conformance inicial**, no parte del
+plan aprobado; esta nota lo registra para que el histórico no se lea como si el plan lo hubiera
+previsto.

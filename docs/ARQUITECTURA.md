@@ -63,7 +63,7 @@ CLI / REPL
 
 | Área | Estado actual |
 |---|---|
-| Campaña/aventura | `Campaña` existe desde R1-01 como contenedor versionado (`meta.json`, identidad + `version_schema`, mutación solo por `GestorTransiciones.guardar_campaña`); `Aventura` existe desde R1-02 con su ciclo cerrado de 6 estados (11 aristas, `archivada` terminal) persistido en `aventuras/<aid>/meta.json` (ADR-0009) y su biblioteca tools (R1-03); sigue sin selector persistente (R1-04); `campaña_activa` en config |
+| Campaña/aventura | `Campaña` existe desde R1-01 como contenedor versionado (`meta.json`, identidad + `version_schema`, mutación solo por `GestorTransiciones.guardar_campaña`); `Aventura` existe desde R1-02 con su ciclo cerrado de 6 estados (11 aristas, `archivada` terminal) persistido en `aventuras/<aid>/meta.json` (ADR-0009) y su biblioteca tools (R1-03); desde R1-04 hay **selector persistente de campaña**: `--campaña <id>` resuelve por precedencia explícita (`--campaña` > selección persistida en `storage/seleccion_campana.json` > `campaña_activa` legacy) y persiste la elección; `campaña_activa` queda como **fallback legacy de transición** con aviso por stderr (retirada: R1-06). Hasta R1-06 las campañas reales sin `meta.json` son legacy y `--campaña` las rechaza |
 | Autosave | Sesión y mutaciones se escriben al ocurrir; sin checkpoint coherente global |
 | Escena | `EstadoPartida.escena_actual` es texto; ocho escenas están en código |
 | Personaje | Ficha mínima; sin generador |

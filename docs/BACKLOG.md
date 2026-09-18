@@ -184,9 +184,12 @@ R0-02; **no** cierra R0-03.
 - **Evidencia:** spec `doc/specs/2026-09-12-r1-01-campana-contenedor-versionado.md`
   (v5), ADR-0008, `tests/test_campaña_{esquema,gestor,transicion}.py` y las guardas
   en `tests/test_auditoria_rutas_mutacion.py`.
-- **Heredado por R1-04 (se **propone**, no está aceptado):** el selector itera solo
+- **Heredado por R1-04 (RATIFICADO en R1-04):** el selector itera solo
   directorios **con** `meta.json`, y `existe_campaña` queda como puerta de
-  validación de escritura. **Heredado por R1-06:** las cuatro campañas reales de
+  validación de escritura. R1-04 lo **adopta** (`GestorEstado.listar_campañas`
+  globa directorios y usa `cargar_campaña` como autoridad de «registrada»), porque
+  la resolución de la campaña necesita distinguir registrada de legacy; la regla
+  deja de ser una propuesta. **Heredado por R1-06:** las cuatro campañas reales de
   `storage/` no tienen `meta.json` y hoy son ilegibles a propósito
   (`cargar_campaña` nombra "migración"); registrarlas exige backup previo
   (`AGENTS.md §16`).
@@ -213,7 +216,7 @@ R0-02; **no** cierra R0-03.
 | R1-01 | Esquema/gestor `Campaña` | Versionado, persistencia atómica, migración y backup | R0 | AUTO+RIESGO | P0 |
 | R1-02 ✅ | Metadatos/ciclo de `Aventura` | Estados borrador→archivada validados (hecho: esquema versionado + ciclo cerrado de 11 aristas, ADR-0009; **no** entra: tools/biblioteca, R1-03) | R1-01 | AUTO | P0 |
 | R1-03 ✅ | Biblioteca de aventuras | Cinco tools `aventura.*` cableadas por turno, conmutador sin camino directo (hecho: `herramientas/aventura.py` + G-M + T-A-3/T-A-4, ADR-0009 D-9; **no** entra: reparación/retiro de meta ilegible → R1-05, D-5) | R1-02 | AUTO | P0 |
-| R1-04 | Selector de campaña | `campaña_activa` deja de ser mecanismo principal | R1-01 | AUTO | P0 |
+| R1-04 ✅ | Selector de campaña | `campaña_activa` deja de ser mecanismo principal (hecho: selector persistente `storage/seleccion_campana.json` + resolución por precedencia + `--campaña` en `cli.py` + vínculo sesión↔campaña; `campaña_activa` degradada a fallback legacy transitorio con aviso por stderr; **no** entra: registrar campañas heredadas → R1-06, reparar `meta.json` → R1-05, UX interactiva → R9) | R1-01 | AUTO | P0 |
 | R1-05 | Checkpoint/autosave coherente | Turno+escena+mecánica+capítulo+sesión recuperables | R1-02 | AUTO+RIESGO | P0 |
 | R1-06 | Recuperación tras cierre abrupto | Reanuda último checkpoint sin perder/multiplicar efectos | R1-05 | AUTO+RIESGO | P0 |
 

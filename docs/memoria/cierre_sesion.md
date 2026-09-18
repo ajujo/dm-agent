@@ -65,10 +65,19 @@ continuidad.
 
 ## Campaña y sesión (decisión F4.4)
 
-Solución mínima (sin selector de campañas ni rediseño del REPL):
+Solución mínima tal como se cerró en F4.4, **superada por R1-04** (ver nota abajo):
 
 - `campaña_id` = `config/proyecto.json → campaña_activa`, o `campana_demo` por defecto.
 - `sesion_id` = el `id` de la sesión JSONL activa del REPL.
+
+> **Obsoleto desde R1-04.** La campaña ya **no** se lee de
+> `config/proyecto.json → campaña_activa` con default `campana_demo`: el selector
+> persistente la resuelve por precedencia (`--campaña` > selección persistida en
+> `storage/seleccion_campana.json` > `campaña_activa` legacy) y un fallback
+> silencioso **no** existe (sin ninguna fuente el arranque falla con error
+> accionable). `campaña_activa` queda como fallback legacy transitorio con aviso
+> por stderr, retirable en R1-06. El default `campana_demo` fue eliminado del
+> código (`bucle.py`). Ver [`docs/esquemas/seleccion_campana.md`](../esquemas/seleccion_campana.md).
 
 `Sesion.texto_para_resumen()` traduce el historial JSONL a texto legible
 (`Usuario:` / `DM:` / `Tool ...` / `Resultado ...`, truncando lo muy largo); no
@@ -181,6 +190,9 @@ se fuerza su uso automático.
 ## Límites (F4.4)
 
 - **No hay cierre automático al salir** (`/salir` no cierra).
-- **No hay selector completo de campaña** (solo `campaña_activa`).
+- **Selector de campaña:** lo que aquí era «no hay selector completo (solo
+  `campaña_activa`)» queda **superado por R1-04** (selector persistente +
+  `--campaña`); sigue **pendiente** la UX interactiva/lista (R9) y el
+  registro de las campañas heredadas (R1-06).
 - Sin RAG, memoria vectorial, economía, streaming ni IA enemiga.
 - Coherente con D17: continuidad, tono y punto de arranque, no gestión táctica.

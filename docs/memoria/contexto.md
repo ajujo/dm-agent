@@ -81,10 +81,20 @@ Comportamiento seguro si falta: `inyectar_narrativa=true`, `limite=8`,
 
 ### Campaña activa (decisión F4.3)
 
-El REPL aún no tiene selector de campaña. Solución mínima: se usa
-`proyecto.json → campaña_activa` y, si no existe, la campaña por defecto
-**`campana_demo`**. El selector completo de campañas se hará más adelante; aquí
-no se rediseña el REPL.
+El REPL aún no tenía selector de campaña cuando se escribió F4.3. Solución mínima
+entonces: se usaba `proyecto.json → campaña_activa` y, si no existía, la campaña
+por defecto **`campana_demo`**. El selector completo de campañas se hará más
+adelante; aquí no se rediseña el REPL.
+
+> **Obsoleto desde R1-04.** El default `campana_demo` **ya no existe** y la
+> campaña **no** se lee directamente de `proyecto.json`: el selector persistente
+> resuelve por precedencia (`--campaña` > selección persistida en
+> `storage/seleccion_campana.json` > `campaña_activa` legacy) y, sin ninguna
+> fuente, el arranque falla en vez de inventar un default. La clave
+> `campaña_activa` sigue en el JSON como fallback **legacy de transición** (con
+> aviso por stderr), pero deja de ser el mecanismo principal; su retirada es
+> R1-06. La UX interactiva de selección sigue siendo R9. Ver
+> [`docs/esquemas/seleccion_campana.md`](../esquemas/seleccion_campana.md).
 
 ## Diferencias
 
