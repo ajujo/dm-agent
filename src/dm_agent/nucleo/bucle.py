@@ -29,9 +29,12 @@ from pathlib import Path
 from typing import Any
 
 from dm_agent.esquemas.combate import CombateNarrativo
+from dm_agent.esquemas.seleccion_campana import CampañaSeleccionada
 from dm_agent.estado.combate import GestorCombateNarrativo
 from dm_agent.estado.eventos import RegistroEventosEstado
 from dm_agent.estado.gestor import GestorEstado
+from dm_agent.estado.resolucion_campana import resolver_campaña
+from dm_agent.estado.seleccion import ErrorResolucionCampaña, guardar_seleccion_de_campaña
 from dm_agent.estado.transicion import (
     GestorTransiciones,
 )
@@ -190,6 +193,7 @@ class SesionInteractiva:
         debug: bool = False,
         http_client: Any | None = None,
         storage_dir: Path | None = None,
+        campaña: str | None = None,
     ) -> None:
         """`storage_dir` es para tests y campañas fuera del proyecto.
 
@@ -197,6 +201,11 @@ class SesionInteractiva:
         que cualquier test que quisiera ejercitar el bucle tendria que escribir en
         `./storage` del repo. Se pasa explicitamente en pruebas de reparacion y
         auditoria; en produccion se omite y el comportamiento es el de siempre.
+
+        `campaña` es la campaña **explícita** (`--campaña`), o `None`. No es una segunda
+        fuente de verdad: es la entrada del paso 1 del resolver (§5.2). Aquí se resuelve,
+        se persiste (solo si ganó la vía explícita) y se fija `self.campaña_id`; el resto
+        de la clase consume ese valor (§7, I-R1-04-1).
         """
         self.config_dir = (config_dir or _CONFIG_POR_DEFECTO).resolve()
         proyecto_path = self.config_dir / "proyecto.json"
@@ -253,9 +262,46 @@ class SesionInteractiva:
         )
         self.system_prompt = cargar_prompt(SYSTEM_DM_MINIMO)
 
-        # Memoria narrativa inyectable (F4.3). Campaña activa: config o "campana_demo".
+        # Memoria narrativa inyectable (F4.3).
         mem_cfg = self.proyecto.get("memoria", {})
-        self.campaña_id = self.proyecto.get("campaña_activa", "campana_demo")
+
+        # Resolución de la campaña activa (R1-04 §5.2/§5.4.1, W4). La línea legacy
+        # `self.campaña_id = self.proyecto.get("campaña_activa", "campana_demo")` desaparece:
+        # el default silencioso se retira aquí (§6.3) y la campaña la decide **el resolver**
+        # (único sitio de resolución, §5.2.1), que además persiste la selección cuando ganó la
+        # vía explícita. Va después de construir el gestor (lo necesita) y antes de
+        # `_reparar_arranque`, que ya consume `self.campaña_id` (§7).
+        #
+        # D-6: sin explícita, sin persistida y sin legacy, el resolver devuelve `"ninguna"`; el
+        # **llamador** es quien convierte ese estado en error accionable (§5.2.1), no el resolver.
+        resultado = resolver_campaña(
+            self.gestor, raiz_storage, self.proyecto, campaña_explicita=campaña
+        )
+        if resultado.via == "ninguna":
+            raise ErrorResolucionCampaña(
+                "no hay campaña seleccionada: usa `--campaña <id>` para elegir una campaña "
+                "registrada (no hay `--campaña`, ni selección persistida, ni `campaña_activa` "
+                "en proyecto.json)"
+            )
+        # §5.4.1 paso 2: solo la vía explícita **persiste**, y solo tras resolver con éxito. Una
+        # explícita inválida ya habría levantado en el resolver (paso 1), así que aquí el id es
+        # válido por construcción. Si la escritura falla, el arranque **falla** (D-11): no se
+        # arranca una sesión que no pudo dejar constancia de la selección.
+        if resultado.via == "explicita":
+            assert resultado.campaña_id is not None
+            try:
+                guardar_seleccion_de_campaña(
+                    raiz_storage, CampañaSeleccionada(campaña_id=resultado.campaña_id)
+                )
+            except OSError as e:
+                raise ErrorResolucionCampaña(
+                    f"no se pudo persistir la selección de campaña {resultado.campaña_id!r}: {e}"
+                ) from e
+        # `"ninguna"` ya levantó arriba, así que aquí el id está fijado. La anotación `: str` es
+        # lo que permite a mypy tratar `self.campaña_id` como no-opcional en los 18 consumidores
+        # (todos piden `str`); sin ella, cada lectura posterior sería `str | None`.
+        assert resultado.campaña_id is not None
+        self.campaña_id: str = resultado.campaña_id
 
         # Reparación al arranque (I-4). Una caída entre escribir el estado y appender su
         # evento deja `transicion_pendiente.json`; si nadie lo mira, la campaña queda con
