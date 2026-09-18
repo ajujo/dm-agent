@@ -505,6 +505,112 @@ class GestorEstado:
             )
         return campaña
 
+    def _rutas_meta_campaña(self) -> list[Path]:
+        """El glob ordenado de los `meta.json` de campaña: **único** sitio que recorre el universo.
+
+        `listar_campañas` y `campañas_ilegibles` lo consumen los dos, así que son dos preguntas
+        sobre el mismo glob y no dos fuentes de verdad (R-10, espejo de `_rutas_meta_aventura`).
+
+        Sobre **directorios reales** (`ruta_campaña` de cada entrada `is_dir()` **y** `not
+        is_symlink()`), nunca ficheros sueltos: así `storage/seleccion_campana.json` —un fichero
+        en la raíz de `storage/`, fuera de `campañas/`— jamás entra en la enumeración (§4.1), y un
+        `campañas/nota.txt` tampoco. Un directorio de campaña **sin** `meta.json` (legacy) no
+        produce ruta aquí: no hay fichero que entender, y por eso aparece como no registrada y no
+        como ilegible (I-5).
+
+        **Exclusión de enlaces simbólicos (endurecimiento de W2, F2 de la revisión).**
+        `Path.is_dir()` sigue los symlinks, así que un enlace bajo `campañas/` apuntando a un
+        directorio **externo** al `storage/` haría que la enumeración devolviera una campaña que
+        vive fuera de la raíz: un escape de ruta. La enumeración solo acepta directorios reales
+        bajo `campañas/`. Es un endurecimiento **deliberado** que va más allá del precedente de
+        aventuras (`_rutas_meta_aventura` no excluye symlinks); ese precedente conserva su
+        comportamiento y cambiarlo queda **fuera del alcance de W2**.
+        """
+        raiz_campañas = self.raiz / _SUBDIR_CAMPAÑAS
+        if not raiz_campañas.is_dir():
+            return []
+        return sorted(
+            entrada / _FICHERO_META
+            for entrada in raiz_campañas.iterdir()
+            if entrada.is_dir() and not entrada.is_symlink()
+        )
+
+    def listar_campañas(self) -> list[str]:
+        """Ids de las campañas **registradas** bajo `campañas/`, ordenados.
+
+        *Registrada* es un directorio con un `meta.json` que `cargar_campaña` puede leer (§5.1,
+        requisito I-5 de R1-01 ratificado por R1-04). La autoridad semántica es `cargar_campaña`:
+        este método **la usa** y no reimplementa su política de parsing (§5.3), para no tener dos
+        criterios distintos de «qué es una campaña».
+
+        La enumeración es **tolerante**: un directorio sin `meta.json` (legacy) o con un
+        `meta.json` ilegible (corrupta) se **omite** y no aborta la lista. Descartar sin denunciar
+        sería un «no hay» silencioso, así que el canal de denuncia es `campañas_ilegibles()`: la
+        pareja tolerante + denuncia es la política del repo (`listar_aventuras`/`aventuras_ilegibles`).
+        La legacy **no** entra en esa denuncia: sin `meta.json` no es una corrupción, es una campaña
+        sin registrar, y su registro es R1-06 (§0.2).
+
+        **Tolerancia a `OSError` (F1 de la revisión, local a los enumeradores de campaña).**
+        §5.1 define corrupta como un `meta.json` que «**no se puede leer**», y §8.3 exige que la
+        ausencia de directorio devuelva lista vacía «nunca excepción». Un fallo de lectura
+        (`PermissionError`, etc.) es exactamente un `meta.json` que no se puede leer: aquí se
+        omite, igual que una corrupta. El precedente `aventuras_ilegibles` tiene el mismo
+        comportamiento latente; **no** se cambia (fuera del alcance de W2).
+
+        Ausencia de `campañas/` ⇒ lista vacía, nunca excepción: es una pregunta, no una puerta
+        productiva (§5.1/§8.3). Es **read-only**: no crea, no normaliza, no emite evento.
+
+        Consumidor productivo (N8, AGENTS.md §15): el mensaje accionable del resolver (§5.2/§5.5),
+        que nombra las campañas registradas disponibles cuando la resolución falla.
+        """
+        registradas: list[str] = []
+        for ruta_meta in self._rutas_meta_campaña():
+            try:
+                self.cargar_campaña(ruta_meta.parent.name)
+            except (ErrorEstadoInvalido, ErrorEstadoNoEncontrado, OSError):
+                # `OSError` es un `meta.json` que no se puede leer (§5.1): ni registrada ni un
+                # fallo que deba abortar la enumeración; `campañas_ilegibles()` lo denuncia.
+                continue
+            registradas.append(ruta_meta.parent.name)
+        return sorted(registradas)
+
+    def campañas_ilegibles(self) -> list[Path]:
+        """Rutas de `meta.json` de campañas que existen y **no se entienden**.
+
+        Es la denuncia que la tolerancia de `listar_campañas` necesita (§5.1). Devuelve `Path`,
+        no `str` ni pares `(id, motivo)`: espeja `aventuras_ilegibles`, y el motivo lo deriva quien
+        presenta el mensaje leyendo el fichero (p. ej. vía `cargar_campaña`, como hace el
+        resolver), no el enumerador — H-4 de la ronda 4 descartó las tuplas.
+
+        *Corrupta* es un directorio **con** `meta.json` que `cargar_campaña` rechaza con
+        `ErrorEstadoInvalido`: JSON roto, esquema inválido, `version_schema` no entendida o `id` ≠
+        nombre del directorio. **Legacy** (sin `meta.json`, `ErrorEstadoNoEncontrado`) **no**
+        aparece: no hay fichero que entender, y convertirla en «ilegible» haría que R1-05 la tratara
+        como dañada. La reparación de una corrupta es R1-05; la enumeración **no** repara.
+
+        **Un `OSError` sí aparece (F1 de la revisión, local a los enumeradores de campaña).**
+        §5.1 define corrupta como un `meta.json` que «**no se puede leer**»: un fallo de lectura
+        (`PermissionError`, etc.) es precisamente un `meta.json` presente que no se puede leer, así
+        que se denuncia su `Path` como ilegible. El precedente `aventuras_ilegibles` tiene el mismo
+        comportamiento latente; **no** se cambia (fuera del alcance de W2).
+
+        Ausencia de `campañas/` ⇒ lista vacía. Es **read-only** y no cachea nada: cada llamada
+        vuelve a mirar el disco, como `aventuras_ilegibles`.
+        """
+        ilegibles: list[Path] = []
+        for ruta_meta in self._rutas_meta_campaña():
+            try:
+                self.cargar_campaña(ruta_meta.parent.name)
+            except ErrorEstadoInvalido:
+                ilegibles.append(ruta_meta)
+            except OSError:
+                # `meta.json` presente que no se puede leer (§5.1): es exactamente el caso
+                # «no se puede leer» que esta denuncia recoge.
+                ilegibles.append(ruta_meta)
+            except ErrorEstadoNoEncontrado:
+                continue
+        return ilegibles
+
     # -- Ficha -----------------------------------------------------------------
 
     def guardar_ficha(self, campaña_id: str, ficha: Ficha) -> Path:
