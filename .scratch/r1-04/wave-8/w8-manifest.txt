@@ -1,0 +1,28 @@
+# W8 — manifiesto exacto de paths (W8 documental + evidencia W8c)
+# HEAD = 13abfba (W8c ya commiteado; W8 documental y evidencia SIN commitear)
+
+## Tracked modificados por W8 (documental/evidencia)
+.scratch/r1-04/README.md
+doc/plans/2026-09-17-r1-04-selector-persistente-campana.md
+doc/specs/2026-09-17-r1-04-selector-persistente-campana.md
+docs/ARQUITECTURA.md
+docs/BACKLOG.md
+docs/memoria/cierre_sesion.md
+docs/memoria/contexto.md
+
+## Nuevos untracked
+docs/esquemas/seleccion_campana.md
+.scratch/r1-04/wave-8/bancos-focales.txt
+.scratch/r1-04/wave-8/bisectabilidad.txt
+.scratch/r1-04/wave-8/c9-diff.txt
+.scratch/r1-04/wave-8/format-drift.txt
+.scratch/r1-04/wave-8/matriz-conformance.md
+.scratch/r1-04/wave-8/verde-suite.txt
+.scratch/r1-04/wave-8/w8-diff.patch
+.scratch/r1-04/wave-8/w8-manifest.txt
+.scratch/r1-04/wave-8c/bisectabilidad.txt
+.scratch/r1-04/wave-8c/mutaciones.txt
+.scratch/r1-04/wave-8c/red-n1.txt
+.scratch/r1-04/wave-8c/verde-n1.txt
+.scratch/r1-04/wave-8c/verde-suite.txt
+.scratch/r1-04/wave-8c/w8c-diff.patch

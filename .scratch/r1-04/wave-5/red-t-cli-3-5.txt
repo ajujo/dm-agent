@@ -1,0 +1,20 @@
+$ cd /tmp/w5-pre && PYTHONPATH=/tmp/w5-pre/src python -m pytest tests/test_bucle_campana.py -q
+# copia del árbol con el producto revertido a pre-W4 = 3c24a7a (W3), NO ba66634:
+# ba66634 NO tiene los módulos de W0-W3 (esquemas/seleccion_campana.py, estado/seleccion.py,
+# estado/resolucion_campana.py), así que un banco que los importa fallaría en COLECCIÓN, no en el aserto;
+# el punto pre-W4 correcto (resolver existe, bucle.py conserva la línea legacy y no acepta campaña=) es 3c24a7a.
+
+        )
+E       TypeError: SesionInteractiva.__init__() got an unexpected keyword argument 'campaña'
+
+tests/test_bucle_campana.py:127: TypeError
+=========================== short test summary info ============================
+FAILED tests/test_bucle_campana.py::test_t_cli_5_la_campana_resuelta_no_cambia_tras_nueva_y_continuar
+FAILED tests/test_bucle_campana.py::test_t_cli_5_la_campana_no_cambia_al_construir_el_agente
+FAILED tests/test_bucle_campana.py::test_t_cli_5_el_id_no_cambia_tras_los_comandos_del_repl
+FAILED tests/test_bucle_campana.py::test_t_cli_5_la_linea_legacy_del_default_ya_no_existe
+FAILED tests/test_bucle_campana.py::test_t_cli_4_campana_explicita_mas_nueva_mantiene_la_campana_resuelta
+FAILED tests/test_bucle_campana.py::test_t_cli_4_continuar_no_cambia_la_campana_resuelta
+FAILED tests/test_bucle_campana.py::test_sin_fuentes_no_hay_default_campana_demo
+FAILED tests/test_bucle_campana.py::test_una_campana_real_llamada_campana_demo_se_usa_si_se_selecciona
+8 failed, 5 passed in 0.32s

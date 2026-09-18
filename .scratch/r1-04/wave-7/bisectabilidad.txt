@@ -1,0 +1,15 @@
+# W7 — verificación de bisectabilidad (AGENTS.md §4.1; fuera del árbol)
+
+$ git archive eb30520 | tar x -C /tmp/w7-pre
+$ cd /tmp/w7-pre && PYTHONPATH=/tmp/w7-pre/src python -m pytest -q
+2016 passed in 87.50s          rc=0
+
+$ GIT_INDEX_FILE=$TMP git read-tree HEAD
+$ GIT_INDEX_FILE=$TMP git add src/dm_agent/nucleo/bucle.py tests/test_legacy_campana.py
+$ GIT_INDEX_FILE=$TMP git write-tree   # -> fb6e268427bfc978be8ddeaa7dc3339872b627bc
+$ git archive fb6e268 | tar x -C /tmp/w7-tree
+$ cd /tmp/w7-tree && PYTHONPATH=/tmp/w7-tree/src python -m pytest -q
+2031 passed in 85.81s          rc=0
+
+Delta 2016 -> 2031 = +15 (banco W7 + diagnóstico de no-registrada de la revisión).
+CONCLUSIÓN: sin commits rojos. Bisectable. No se reescribe W0-W6.

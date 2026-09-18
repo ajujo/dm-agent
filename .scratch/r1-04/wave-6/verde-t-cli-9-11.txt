@@ -1,0 +1,4 @@
+$ python -m pytest tests/test_sesion_campana.py tests/test_sesion_jsonl.py tests/test_agente_minimo.py tests/test_cli.py -q
+...................                                                      [100%]
+91 passed in 0.68s
+rc=0

@@ -1,0 +1,22 @@
+# W3 — verificación de bisectabilidad (AGENTS.md §4.1; todo fuera del árbol)
+
+W3 es UN commit. Ambos extremos verificados con `git archive` + suite completa FUERA del repo.
+
+## Punto previo: ae2b4be (W2)
+$ git archive ae2b4be | tar x -C /tmp/w3-pre
+$ cd /tmp/w3-pre && PYTHONPATH=/tmp/w3-pre/src python -m pytest -q
+1905 passed in 72.67s          rc=0
+
+## W3: árbol 776bfdf30015e00012888d4cbabed3c1d852057d (snapshot exacto del índice W3)
+$ GIT_INDEX_FILE=$TMP git read-tree HEAD
+$ GIT_INDEX_FILE=$TMP git add src/dm_agent/estado/resolucion_campana.py tests/test_campana_resolver.py
+$ GIT_INDEX_FILE=$TMP git write-tree   # -> 776bfdf30015e00012888d4cbabed3c1d852057d
+$ git archive 776bfdf | tar x -C /tmp/w3-tree
+$ cd /tmp/w3-tree && PYTHONPATH=/tmp/w3-tree/src python -m pytest -q
+1940 passed in 75.01s          rc=0
+
+## Delta
+1905 -> 1940 = +35 (banco W3: contrato, T-RES-3..T-RES-8, matriz de precedencia, pureza/D-12,
+más las correcciones de review: clave presente no-id y nombre simple de la vía legacy).
+
+CONCLUSIÓN: no hay ningún commit rojo en W3. El commit de W3 es bisectable.

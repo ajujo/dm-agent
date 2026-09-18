@@ -1,0 +1,23 @@
+# W3 — correcciones tras revisión adversarial (GPT-5.6 Sol, 3 rondas)
+
+## Ronda 1 — CHANGES REQUIRED
+F1 [Moderate] `proyecto.get("campaña_activa")` confundía clave ausente con presente-nula, y un
+   valor no-str escapaba como `campaña_id`, violando la regla ausencia-vs-invalidez y el contrato
+   `str | None`.
+   DISPOSICIÓN: CORREGIDO. Paso 3 por **pertenencia de clave** (`"campaña_activa" in proyecto`),
+   y `campaña_activa_legacy` valida `str` no vacío. Tests nuevos para None/int/vacío.
+
+## Ronda 2 — CHANGES REQUIRED
+F2 [Moderate] `campaña_activa_legacy` aceptaba ids con forma de ruta (`../evil`, `/abs`, `.`,
+   `a/b`), violando el invariante de nombre simple del repo y permitiendo escape de `campañas/<id>/`.
+   DISPOSICIÓN: CORREGIDO. Se replica la regla de `Campaña._validar_id` / `CampañaSeleccionada`
+   (Path(...).parts), sin exigir registro. Tests para las 5 formas + contraste con nombre simple
+   no registrado (que sigue tolerado, §6.1).
+
+## Ronda 3 — APPROVE WITH NITS (SHIP), 0 Critical / 0 Moderate
+F1 [Minor] Un byte NUL embebido pasa el predicado de nombre simple.
+   DISPOSICIÓN: NO se corrige; LÍMITE DECLARADO. Reproducido: el hueco es **preexistente y
+   compartido** por `Campaña._validar_id` (R1-01, congelado) y `CampañaSeleccionada` (W0/W1);
+   la regla de W3 los replica exactamente como pide la SPEC. Cerrarlo solo aquí crearía tres
+   criterios distintos; cerrarlo en los tres excede W3 y tocaría artefactos congelados.
+   Se documenta en el docstring de `campaña_activa_legacy`.

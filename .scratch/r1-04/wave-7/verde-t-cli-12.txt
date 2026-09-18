@@ -1,0 +1,3 @@
+$ python -m pytest tests/test_legacy_campana.py tests/test_sesion_campana.py tests/test_bucle_campana.py -q
+.....................................................................    [100%]
+69 passed in 1.89s

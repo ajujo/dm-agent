@@ -1,0 +1,24 @@
+# W0 — code review independiente (subagente code-reviewer, contexto fresco)
+
+Veredicto: SHIP / APPROVE WITH NITS. 0 Critical, 0 Moderate, 2 Minor.
+
+## Findings y disposición
+
+F1 [Minor] tests/test_seleccion_esquema.py — T-ES-1 auto-referencial: pasaba igual con
+   indent=4 o compacto, no fijaba `model_dump_json(indent=2)`.
+   DISPOSICIÓN: CORREGIDO. Añadido `assert texto == seleccion.model_dump_json(indent=2)`.
+   Verificado por mutación (indent=4) en /tmp/f1-check: el test ahora FALLA. Reproducción
+   empírica del finding antes de aceptarlo.
+
+F2 [Minor] docstring de seleccion_campana.py:13 y esquemas/__init__.py — afirmaba en
+   presente que el lector/escritor aplican el gate, cuando W0 no tiene lector ni escritor.
+   DISPOSICIÓN: CORREGIDO. Reformulado a futuro (lector/escritor "llegan en waves
+   posteriores de R1-04").
+
+## Sin desviaciones de SPEC/PLAN
+- D-4 conforme: dos campos, gate estricto, extra=forbid, nombre simple, sin actualizado_en,
+  serializador indent=2, módulo ASCII.
+- T-ES-1..T-ES-5 presentes; T-ES-4 separa "" (CadenaNoVacia) de los cinco casos.
+- Sin artefacto W1+, sin escritura a storage/, sin tocar campana.py ni su banco.
+- __init__.py solo reexporta los 3 símbolos. Sin imports privados cross-paquete.
+- Sin constructos prohibidos en el banco nuevo.

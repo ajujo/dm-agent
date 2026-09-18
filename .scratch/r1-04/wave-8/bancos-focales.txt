@@ -1,0 +1,26 @@
+# W8 — bancos focales R1-04 (post-W8c)
+
+## tests/test_seleccion_esquema.py
+8 passed in 0.05s
+## tests/test_seleccion_estado.py
+12 passed in 0.91s
+## tests/test_campanas_enumeracion.py
+14 passed in 0.88s
+## tests/test_campana_resolver.py
+35 passed in 0.90s
+## tests/test_cli_campana.py
+22 passed in 0.39s
+## tests/test_bucle_campana.py
+17 passed in 0.36s
+## tests/test_sesion_campana.py
+41 passed in 0.74s
+## tests/test_legacy_campana.py
+15 passed in 0.38s
+## tests/test_auditoria_rutas_mutacion.py
+63 passed in 5.71s
+
+## test_sesion_campana.py -k n1
+4 passed, 37 deselected in 0.27s
+
+## agregado
+227 passed in 7.21s

@@ -1,0 +1,12 @@
+$ ls storage/*.json
+ls: storage/*.json: No such file or directory
+rc=1
+
+$ ls storage/
+total 0
+drwxr-xr-x   3 ajujo  staff   96 15 sept. 10:55 _backups
+drwxr-xr-x   6 ajujo  staff  192 15 sept. 10:55 .
+drwxr-xr-x  31 ajujo  staff  992 17 sept. 10:28 ..
+drwxr-xr-x   6 ajujo  staff  192 22 jun.  18:39 campañas
+drwxr-xr-x   2 ajujo  staff   64 18 jun.  21:03 personajes
+drwxr-xr-x  31 ajujo  staff  992 23 jun.  08:55 sesiones

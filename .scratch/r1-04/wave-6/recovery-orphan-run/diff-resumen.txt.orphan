@@ -1,0 +1,15 @@
+$ git status --short (src/tests)
+ M src/dm_agent/nucleo/bucle.py
+ M src/dm_agent/persistencia/sesion.py
+?? tests/test_sesion_campana.py
+
+$ git diff --stat
+ src/dm_agent/nucleo/bucle.py        | 32 +++++++++++++++++++++-
+ src/dm_agent/persistencia/sesion.py | 54 +++++++++++++++++++++++++++++++++++--
+ 2 files changed, 83 insertions(+), 3 deletions(-)
+ tests/test_sesion_campana.py |      488 ++++ (nuevo)
+
+$ git diff --name-status
+M	src/dm_agent/nucleo/bucle.py
+M	src/dm_agent/persistencia/sesion.py
+A	tests/test_sesion_campana.py

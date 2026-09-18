@@ -1,0 +1,12 @@
+# V-4 (SPEC §14): test_smoke.py:20 sigue siendo el único monkeypatch de _dir_sesiones y main([])==0
+$ grep -rn 'setattr.*_dir_sesiones' tests/
+tests/test_smoke.py:20:    monkeypatch.setattr(bucle, "_dir_sesiones", lambda *a, **k: tmp_path)
+
+$ sed -n '20,26p' tests/test_smoke.py
+    monkeypatch.setattr(bucle, "_dir_sesiones", lambda *a, **k: tmp_path)
+
+    def _eof(_prompt=""):
+        raise EOFError
+
+    monkeypatch.setattr(builtins, "input", _eof)
+    assert main([]) == 0

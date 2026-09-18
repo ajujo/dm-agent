@@ -1,0 +1,31 @@
+# W3 — prueba de "inválido NO hace fallback" por mutación (fuera del árbol, /tmp)
+
+Cada mutación se aplica a una copia del árbol con el resolver ya implementado y se corre el
+banco W3 con PYTHONPATH de la copia. Todas las mutaciones rompen el banco (no son vacuos).
+
+## MUT1 — explícita inválida cae a persistida/legacy (fallback silencioso del paso 1)
+Se envuelve `validar_registrada(campaña_explicita)` en try/except y se `pass` al fallar.
+Resultado: **6 failed** —
+  test_explicita_inexistente_es_error
+  test_explicita_legacy_es_error_y_no_arranca
+  test_explicita_corrupta_es_error
+  test_explicita_invalida_no_cae_a_persistida_valida
+  test_explicita_invalida_no_cae_a_legacy_valido
+  test_explicita_legacy_no_cae_a_persistida_ni_a_legacy
+
+## MUT2 — persistida inválida cae a legacy (fallback silencioso del paso 2)
+Se capturan ErrorResolucionCampaña/ErrorSeleccionInvalida en el paso 2 y se `pass`.
+Resultado: **5 failed** —
+  test_persistida_corrupta_es_error_sin_fallback
+  test_persistida_apunta_a_legacy_es_error
+  test_persistida_apunta_a_corrupta_es_error
+  test_persistida_invalida_no_cae_a_legacy_valido
+  (+ test_persistida_apunta_a_inexistente_es_error)
+
+## MUT3 — se lee la persistida ANTES de la explícita (violación de orden)
+Se mueve `cargar_seleccion_de_campaña` antes del `if campaña_explicita`.
+Resultado: **1 failed** —
+  test_explicita_valida_gana_aunque_la_persistida_este_rota (lanza ErrorSeleccionInvalida)
+
+CONCLUSIÓN: la semántica "fuente superior inválida ⇒ error, nunca fallback" está fijada por el
+banco; cambiarla lo pone rojo.

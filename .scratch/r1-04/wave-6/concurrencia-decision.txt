@@ -1,0 +1,24 @@
+# W6b — decisión de concurrencia (lección del run huérfano)
+
+El run huérfano dejó un test de carrera con hilos que DEADLOCKEABA pytest (hilo ganador bloqueado en
+`liberar_ganador.wait()`; hilo perdedor que lanzaba una excepción esperada sin liberar al ganador
+por falta de `try/finally`). Lección: un test de concurrencia mal acotado puede colgar la suite.
+
+Decisión en W6b: **no se usa ningún test con hilos.** La invariante que una carrera protegería
+(«la primera línea del `.jsonl` es siempre el registro de apertura, y `crear` nunca publica el
+fichero en su forma final sin él») se prueba de forma **determinista y sin concurrencia**:
+
+- `test_crear_ganador_escribe_la_cabecera_antes_de_cerrar_el_descriptor`: espía de `os.close` que, al
+  cerrarse el descriptor exclusivo del ganador, exige que la primera línea ya esté **completa** en
+  disco. Es exactamente la garantía de publicación que la carrera ponía en juego, medida sin hilos.
+- `test_un_fichero_existente_no_gana_una_segunda_cabecera`: un fichero preexistente no recibe otra
+  cabecera.
+- `test_esperar_cabecera_rechaza_una_primera_linea_incompleta` /
+  `test_esperar_cabecera_acepta_una_primera_linea_completa`: la puerta del perdedor exige línea
+  completa; el techo de espera (`_ESPERA_CABECERA`) se reduce por `monkeypatch` para que el test sea
+  rápido y determinista.
+
+No hay `time.sleep` como sincronización en ningún test. No hay `join()` ni hilos. Por construcción,
+el banco **no puede colgar pytest**: todos los asertos son síncronos.
+
+Verificación: `python -m pytest tests/test_sesion_campana.py -q` termina siempre (26 passed, ~0.5 s).

@@ -1,0 +1,4 @@
+$ python -m pytest tests/test_seleccion_esquema.py -q
+.......                                                                  [100%]
+7 passed in 0.05s
+rc=0

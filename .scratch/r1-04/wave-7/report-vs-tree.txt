@@ -1,0 +1,12 @@
+# W7 — reporte implementer vs árbol (protocolo reforzado)
+
+Reporte: modificar solo src/dm_agent/nucleo/bucle.py (+17) y crear tests/test_legacy_campana.py.
+$ git log -1 --oneline     -> eb30520 (sin cambios; no commiteó)
+$ git status --short -- src tests -> M bucle.py | ?? tests/test_legacy_campana.py
+$ git diff --stat          -> bucle.py +17
+Protegidos (estado/, sesion.py, cli.py, config/proyecto.json, test_sesion_campana.py): diff VACÍO.
+Discrepancia reporte vs árbol: NINGUNA. Sin scope creep (2 ficheros, 17 líneas de producto).
+RED reproducido por el orquestador sobre eb30520: 7 failed, 6 passed.
+GREEN: 13 passed.
+Sondas propias del orquestador: legacy avisa 1 vez con los 4 literales, sin persistir/mutar;
+explicita/persistida/ausencia/invalid no avisan; stderr-only; con y sin --debug; con --nueva/--continuar.

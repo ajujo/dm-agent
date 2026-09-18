@@ -1,0 +1,20 @@
+# C-2 — evidencia: `Campaña` v1 intacto tras W0 de R1-04
+$ git status --short src/dm_agent/esquemas/campana.py tests/ | grep -i campana_esquema
+(vacío = sin cambios en el esquema de Campaña v1 ni su banco)
+
+$ python -c 'AST dump de src/dm_agent/esquemas/campana.py'
+Assign VERSION_ESQUEMA_CAMPAÑA = 1
+ClassDef Campaña
+  AnnAssign id
+  AnnAssign nombre
+  AnnAssign creado_en
+  AnnAssign version_schema
+
+$ python -c 'from dm_agent.esquemas.campana import Campaña, VERSION_ESQUEMA_CAMPAÑA'
+VERSION_ESQUEMA_CAMPAÑA = 1
+sorted(Campaña.model_fields) = ['creado_en', 'id', 'nombre', 'version_schema']
+C-2 OK: exactamente 4 campos y VERSION_ESQUEMA_CAMPAÑA == 1
+
+$ python -m pytest tests/test_camp*esquema.py -q
+...................                                                      [100%]
+19 passed in 0.05s

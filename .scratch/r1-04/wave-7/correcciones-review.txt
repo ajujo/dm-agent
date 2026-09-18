@@ -1,0 +1,13 @@
+# W7 — correcciones tras revisión adversarial (GPT-5.6 Sol, 2 rondas)
+
+Ronda 1 (CHANGES REQUIRED):
+F1 [Mod] El aviso legacy omitía el diagnóstico de «no registrada» y recomendaba `--campaña` sin
+   decir que la rechazará hasta R1-06 (SPEC §6.1 + §5.7). → CORREGIDO: segunda línea por el mismo
+   stderr cuando el ganador legacy no tiene `meta.json` ("no está registrada" + "R1-06").
+F2 [Min] import local de `Sesion`. → CORREGIDO (module-level).
+F3 [Min] test de --debug solo comprobaba el marcador. → CORREGIDO (assert err_con_debug == err_sin_debug).
+
+Ronda 2 (APPROVE WITH NITS, 0 Critical / 0 Moderate):
+F1 [Min] el comentario describía la presencia de `meta.json` como el criterio completo de
+   «registrada». → CORREGIDO: comentario reformulado como diagnóstico ESTRECHO (solo ausencia de
+   `meta.json`); un `meta.json` presente pero ilegible es R1-05 y no se reclama como autoridad.

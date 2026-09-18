@@ -1,0 +1,3 @@
+$ python -m pytest tests/test_campanas_enumeracion.py -q
+..............                                                           [100%]
+14 passed in 0.07s

@@ -1,0 +1,25 @@
+$ python -m pytest -q
+........................................................................ [ 96%]
+......................................................................   [100%]
+1870 passed in 75.39s (0:01:15)
+rc(pytest)=0
+
+$ ruff check .
+All checks passed!
+rc(ruff check)=0
+
+$ ruff format --check src tests scripts
+160 files already formatted
+rc(ruff format)=0
+
+$ mypy src/dm_agent
+Success: no issues found in 63 source files
+rc(mypy)=0
+
+$ python scripts/check_perfil.py
+✓ configuración válida en /Users/ajujo/Lab/Workspace/dm-agent/config
+rc(check_perfil)=0
+
+$ python scripts/check_linea_base.py
+✓ contrato de regresión válido en /Users/ajujo/Lab/Workspace/dm-agent
+rc(check_linea_base)=0

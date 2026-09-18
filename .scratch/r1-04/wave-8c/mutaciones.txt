@@ -1,0 +1,28 @@
+# W8c — sensibilidad del banco N1 (mutaciones en copia /tmp, NUNCA en el repo)
+
+Copia base: `cp -R src tests pyproject.toml config /tmp/mut-n1/` ; el banco verde en la copia
+(4 passed). Cada mutación se aplica SOLO en /tmp/mut-n1 y se ejecuta:
+    cd /tmp/mut-n1 && PYTHONPATH=/tmp/mut-n1/src python -m pytest tests/test_sesion_campana.py -q -k n1
+
+## Mutación 1 — eliminar el try/except de nueva_sesion
+RESULTADO: **2 failed, 2 passed** → RED. Falla el E2E (ErrorSesionInvalida escapa) y la frontera.
+(La excepción sale por `persistencia/sesion.py:114` sin traducir.)
+
+## Mutación 2 — capturar ErrorSesionInvalida pero relanzarla sin traducir (`raise e`)
+RESULTADO: **2 failed, 2 passed** → RED. Mismo par de fallos: el banco exige la **traducción**,
+no solo la captura.
+
+## Mutación 3 — cli.main deja escapar ErrorResolucionCampaña (quitarla de su tupla)
+RESULTADO: **1 failed, 3 passed** → RED. El test E2E detecta el escape por `cli.main`
+(`bucle.py:437: ErrorResolucionCampaña` sin capturar). Prueba que el contrato «mensaje + return 2»
+se mide de verdad por el camino real.
+
+## Mutación 4 — el test solo comprueba stdout, y una traza se inyecta en stderr
+- 4a: quitar «`"Traceback" not in capturado.err`» del test E2E → banco **ciego**.
+- 4b: inyectar `traceback.print_exc()` en `cli.main` (la traza va a **stderr**).
+  RESULTADO con 4a+4b: **1 passed** → la regresión **pasaba inadvertida** (banco ciego a stderr).
+  RESULTADO con el aserto de stderr **restaurado** y 4b todavía inyectado: **1 failed** →
+  el banco endurecido **detecta** la traza en stderr. Justifica el aserto doble stdout+stderr.
+
+Conclusión: el banco es **sensible** a las cuatro regresiones que enumera el encargo. Ninguna
+sonda quedó en el repo (toda mutación vive en /tmp/mut-n1 y /tmp/n1_probe*.py).

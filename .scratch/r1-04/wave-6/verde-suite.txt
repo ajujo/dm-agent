@@ -1,0 +1,17 @@
+$ python -m pytest -q
+........................................................................ [ 96%]
+........................................................................ [100%]
+2016 passed in 90.34s (0:01:30)
+rc(pytest)=0
+
+$ ruff format --check src tests scripts
+168 files already formatted
+rc=0
+
+$ python scripts/check_perfil.py
+✓ configuración válida en /Users/ajujo/Lab/Workspace/dm-agent/config
+rc=0
+
+$ python scripts/check_linea_base.py
+✓ contrato de regresión válido en /Users/ajujo/Lab/Workspace/dm-agent
+rc=0

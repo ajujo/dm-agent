@@ -1,0 +1,22 @@
+# W6 — negros y mutaciones de sensibilidad (todos en /tmp, ningún probe en el repo)
+
+## NEGRO T-CLI-14: segundo caller productivo sin campaña_id
+Montaje: árbol verde (T-CLI-14(a) `1 passed`). Se añade `src/dm_agent/nucleo/extra.py` con
+`Sesion.crear(dir_sesiones)` sin campaña_id.
+Resultado: `test_t_cli_14_a_ningun_caller_productivo_crea_sesion_sin_campana` FALLA —
+`Extra items in the left set: 'nucleo/extra.py'`.
+
+## NEGRO T-CLI-14 (alias): caller con import aliaseado sin campaña_id
+Montaje: se añade `from ... import Sesion as SesionAlias` y `aux_alias` llama `SesionAlias.crear(dir)`
+sin campaña_id. La derivación liga el **nombre importado**, no el literal.
+Resultado: FALLA — `assert 'campaña_id' in {}` ("la llamada productiva no pasa campaña_id").
+
+## MUTACIONES (copias aisladas en /tmp; recuento del banco W6)
+MUT1 omitir campaña_id en nueva_sesion ................................ 6 failed, 11 passed
+MUT2 escribir campaña_id en la 2ª línea en vez de la 1ª .............. 12 failed, 5 passed
+MUT3 permitir continuar con campaña distinta ......................... 9 failed, 8 passed
+MUT4 sustituir el id de la sesión por el actual al continuar (reinterp.)  3 failed, 14 passed
+MUT5 segundo caller productivo sin campaña_id (T-CLI-14a) ............ 1 failed
+MUT6 capturar/ocultar el mismatch y continuar igual .................. 3 failed, 14 passed
+
+No queda ningún probe en el repo (todo bajo /tmp/w6-negro, /tmp/w6-negro-alias, /tmp/w6-mut).

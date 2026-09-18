@@ -1,0 +1,26 @@
+# W1 — verificación de bisectabilidad (AGENTS.md §4.1; todo fuera del árbol)
+
+W1 es UN commit. Ambos extremos verificados con `git archive` + suite completa FUERA del
+repo (lección N-8 de R1-02):
+
+## Punto previo: ae7f638 (W0, checkpoint verde y bisectable — NO se reescribe)
+$ git archive ae7f638 | tar x -C /tmp/w1-pre
+$ cd /tmp/w1-pre && PYTHONPATH=/tmp/w1-pre/src python -m pytest -q
+1870 passed in 69.93s          rc=0
+
+## W1: árbol 46edf501063db38bed1c9d7bea02f14bfb49f704 (snapshot exacto del índice W1)
+Construido SIN commit con índice temporal:
+$ GIT_INDEX_FILE=$TMP git read-tree HEAD
+$ GIT_INDEX_FILE=$TMP git add src/dm_agent/estado/seleccion.py src/dm_agent/esquemas/seleccion_campana.py \
+    tests/test_seleccion_estado.py tests/test_seleccion_esquema.py tests/test_auditoria_rutas_mutacion.py
+$ GIT_INDEX_FILE=$TMP git write-tree   # -> 46edf501063db38bed1c9d7bea02f14bfb49f704
+$ git archive 46edf50 | tar x -C /tmp/w1-tree
+$ cd /tmp/w1-tree && PYTHONPATH=/tmp/w1-tree/src python -m pytest -q
+1891 passed in 72.36s          rc=0
+
+## Delta
+1870 -> 1891 = +21 (T-SEL 11 + auditor G-S 63 - 61 previos pre-W1... neto de bancos nuevos/ampliados
+y la corrección del gate de versión con sus 2 tests: esquema 7->8, estado 7->11, auditor 61->63).
+
+CONCLUSIÓN: no hay ningún commit rojo en W1. El commit de W1 es bisectable.
+W0 (ae7f638) permanece intacto: no hay amend ni reescritura de histórico.

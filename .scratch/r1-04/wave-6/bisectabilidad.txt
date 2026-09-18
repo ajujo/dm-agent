@@ -1,0 +1,15 @@
+# W6 — verificación de bisectabilidad (AGENTS.md §4.1; todo fuera del árbol). Segundo intento.
+
+$ git archive 8b84a8a | tar x -C /tmp/w6-pre
+$ cd /tmp/w6-pre && PYTHONPATH=/tmp/w6-pre/src python -m pytest -q
+1979 passed in 80.41s          rc=0
+
+$ GIT_INDEX_FILE=$TMP git read-tree HEAD
+$ GIT_INDEX_FILE=$TMP git add src/dm_agent/nucleo/bucle.py src/dm_agent/persistencia/sesion.py tests/test_sesion_campana.py
+$ GIT_INDEX_FILE=$TMP git write-tree   # -> 600523ef1b9d8dd29ec7085a1605f08b22de20b2
+$ git archive 600523e | tar x -C /tmp/w6-tree
+$ cd /tmp/w6-tree && PYTHONPATH=/tmp/w6-tree/src python -m pytest -q
+2016 passed in 85.13s          rc=0
+
+Delta 1979 -> 2016 = +37 (banco W6 + correcciones de las 4 rondas de review).
+CONCLUSIÓN: sin commits rojos. Bisectable. No se reescribe W0-W5.

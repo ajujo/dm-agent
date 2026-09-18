@@ -1,0 +1,27 @@
+$ python -m pytest tests/test_cli_campana.py -q
+    
+>       monkeypatch.setattr(bucle, "resolver_campaña", _explota)
+E       AttributeError: <module 'dm_agent.nucleo.bucle' from '/Users/ajujo/Lab/Workspace/dm-agent/src/dm_agent/nucleo/bucle.py'> has no attribute 'resolver_campaña'
+
+tests/test_cli_campana.py:447: AttributeError
+=========================== short test summary info ============================
+FAILED tests/test_cli_campana.py::test_t_cli_1b_no_existe_el_alias_ascii_campana
+FAILED tests/test_cli_campana.py::test_campana_es_ortogonal_a_nueva_y_continuar
+FAILED tests/test_cli_campana.py::test_t_cli_2_campana_explicita_registrada_fija_el_id_y_persiste
+FAILED tests/test_cli_campana.py::test_t_cli_13_la_ruta_persistida_es_ascii
+FAILED tests/test_cli_campana.py::test_t_cli_8_la_persistencia_sobrevive_al_segundo_arranque
+FAILED tests/test_cli_campana.py::test_la_via_persistida_no_reescribe_el_artefacto
+FAILED tests/test_cli_campana.py::test_la_ausencia_total_es_error_sin_default_campana_demo
+FAILED tests/test_cli_campana.py::test_explicita_invalida_no_persiste_nada - ...
+FAILED tests/test_cli_campana.py::test_explicita_inexistente_con_persistida_valida_es_error
+FAILED tests/test_cli_campana.py::test_explicita_legacy_es_error_y_no_arranca
+FAILED tests/test_cli_campana.py::test_explicita_corrupta_es_error - TypeErro...
+FAILED tests/test_cli_campana.py::test_explicita_valida_gana_a_persistida_rota_y_la_reemplaza
+FAILED tests/test_cli_campana.py::test_persistida_apunta_a_inexistente_es_error_sin_fallback
+FAILED tests/test_cli_campana.py::test_persistida_corrupta_es_error_sin_fallback
+FAILED tests/test_cli_campana.py::test_t_cli_7_fallo_de_escritura_aborta_el_arranque
+FAILED tests/test_cli_campana.py::test_t_cli_6_campana_inexistente_devuelve_2_sin_traza
+FAILED tests/test_cli_campana.py::test_t_cli_6b_artefacto_no_json_devuelve_2_sin_traza
+FAILED tests/test_cli_campana.py::test_una_excepcion_inesperada_no_queda_absorbida
+18 failed, 2 passed in 1.27s
+rc=1

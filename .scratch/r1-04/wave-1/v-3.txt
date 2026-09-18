@@ -1,0 +1,23 @@
+# V-3: el nombre del escritor no tiene forma *_por_texto y el modulo no esta en las tablas de campana
+
+$ grep -n 'def guardar_seleccion_de_campaña' src/dm_agent/estado/seleccion.py
+167:def guardar_seleccion_de_campaña(
+
+$ grep -rn 'seleccion.py' tests/test_auditoria_rutas_mutacion.py  # tablas de campana (debe ser vacio)
+74:#: R1-04 (D-3 + §4.3): `estado/seleccion.py` es el dueño único de
+89:    "estado/seleccion.py",
+2950:# se escribe **sin evento**. El escritor del dueño vive en `estado/seleccion.py` y, por
+2956:# `estado/seleccion.py` de TODO el escaner (F5: `_auditar` hace `continue` antes de
+2970:DUENO_DEL_ARTEFACTO = "estado/seleccion.py"
+3148:    Es la cobertura del hueco de la exencion (F5, negro 4). `estado/seleccion.py` esta en
+3195:    escritor (`estado/seleccion.py`), y el camino productivo `--campaña` lo invoca. Sin
+3254:    la escribe con el primitivo, sin pasar por `estado/seleccion.py`. El aserto de montaje
+3348:    Como `estado/seleccion.py` esta en `ALLOWLIST_PRIMITIVOS`, el escaner lo salta entero
+
+--- ESCRITORES_ESTADO_DE_CAMPAÑA (len 6, sin el escritor de seleccion) ---
+len: 6
+guardar_seleccion_de_campaña in vocabulario: False
+estado/seleccion.py in ALLOWLIST_ESCRITORES: False
+estado/seleccion.py in AUTORIZADOS_A_ESCRIBIR: False
+estado/seleccion.py in ALLOWLIST_PRIMITIVOS: True
+forma *_por_texto en el nombre: False

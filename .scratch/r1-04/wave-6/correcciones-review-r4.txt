@@ -1,0 +1,31 @@
+# W6 — correcciones tras revisión adversarial (F1..F4), run NUEVO
+
+## F1 [Moderate] `campaña_de_apertura` clasificaba una primera línea TRUNCADA/no parseable como histórica
+- PRODUCT: se distingue «sin registro» de «registro roto». Nueva lógica:
+  * fichero vacío / primera línea en blanco ⇒ None (pre-R1-04).
+  * primera línea SIN `\n` (prefijo de escritura corta) ⇒ ErrorSesionInvalida.
+  * primera línea completa que NO es objeto JSON (no-JSON o lista) ⇒ ErrorSesionInvalida.
+  * objeto JSON con tipo != "sesion" ⇒ None (pre-R1-04 legítima).
+  * tipo == "sesion" sin campaña_id válido ⇒ ErrorSesionInvalida (ya existía).
+- TESTS: test_una_primera_linea_truncada_no_se_reinterpreta_como_historica;
+  test_una_primera_linea_no_json_completa_no_se_reinterpreta_como_historica;
+  test_una_cabecera_truncada_no_se_continua_ni_muta_el_fichero (borde: ErrorResolucionCampaña + sin mutar);
+  test_una_cabecera_integra_si_se_interpreta_contraste (contraste no vacuo);
+  test_una_escritura_parcial_luego_cero_no_deja_pasar_la_continuacion (os.write parcial→0 + continuación falla sin mutar).
+
+## F2 [Moderate] la carrera no probaba que `Sesion.crear` INVOCA `_esperar_cabecera`
+- TESTS: test_crear_perdedor_espera_y_denuncia_sobre_un_fichero_incompleto (por API pública, acotado);
+  test_crear_perdedor_ve_la_cabecera_completa_y_devuelve_la_sesion (secuencia incompleto→completo, determinista).
+- NO-VACUIDAD (mutación /tmp): borrar `_esperar_cabecera(ruta)` de la rama FileExistsError ⇒ 2 RED.
+
+## F3 [Moderate] T-CLI-14(a) validaba solo la PRIMERA llamada (llamadas[0])
+- TEST: se exige len(llamadas)==1 y se validan TODAS; helper _llamadas_productivas_a_crear().
+- NEGRO: test_t_cli_14_a_una_segunda_llamada_sin_campana_en_bucle_marca (fragmento con 2 llamadas).
+- NO-VACUIDAD (mutación /tmp): segunda Sesion.crear sin campaña_id en bucle.py ⇒ T-CLI-14(a) RED.
+
+## F4 [Minor] 6+ imports locales de `modulo_sesion`
+- Se mueven a un único import de módulo (ruff I001 corregido).
+
+## Disciplina de concurrencia (lección del run huérfano)
+El banco NO usa hilos/joins/sleeps (grep vacío). La carrera se prueba de forma determinista con espías
+de `os.close`/`os.write` y con la rama pública de `crear`. No puede colgar pytest.

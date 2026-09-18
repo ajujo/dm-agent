@@ -1,0 +1,26 @@
+# W4 — comprobación reporte-implementer vs árbol (protocolo reforzado)
+
+El implementer reportó: crear `tests/test_cli_campana.py` (20 tests) y modificar `cli.py` y
+`bucle.py`. Verificación directa (no se aceptó el reporte como evidencia):
+
+$ git log -1 --oneline            -> 3c24a7a feat: resuelve la campaña con precedencia explícita
+                                     (HEAD SIN CAMBIOS: el implementer no commiteó)
+$ git status --short -- src tests ->  M src/dm_agent/cli.py
+                                      M src/dm_agent/nucleo/bucle.py
+                                     ?? tests/test_cli_campana.py
+$ ls tests/test_cli_campana.py    -> EXISTE (18552 bytes)
+$ git diff --name-status          -> M src/dm_agent/cli.py | M src/dm_agent/nucleo/bucle.py
+$ git diff --stat                 -> 2 files changed, 73 insertions(+), 10 deletions(-)
+
+Diferencia reporte vs árbol: NINGUNA. Los 3 paths declarados existen y son los únicos tocados.
+Ficheros protegidos (`gestor.py`, `seleccion.py`, `resolucion_campana.py`, `transicion.py`,
+`campana.py`, `persistencia/sesion.py`, `config/proyecto.json`): diff VACÍO.
+`config/proyecto.json` sha antes == después: 9ec34d55124c2dd5d04164e0124a3319c6b559d7.
+
+RED reproducido por el orquestador sobre copia de 3c24a7a: 18 failed, 2 passed.
+GREEN reproducido por el orquestador: 20 passed.
+
+Sondas propias del orquestador (independientes del banco): explícita persiste; legacy NO persiste;
+persistida NO reescribe; ausencia total -> ErrorResolucionCampaña sin campana_demo; C-1 bytes de
+proyecto.json idénticos; CLI --campaña inexistente -> code 2 sin traza; artefacto no-JSON -> code 2
+sin traza; RuntimeError inesperado NO absorbido. Todas OK.

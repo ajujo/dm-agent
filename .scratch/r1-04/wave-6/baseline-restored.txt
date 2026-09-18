@@ -1,0 +1,20 @@
+# W6 — baseline restaurado antes del segundo intento (desde 8b84a8a)
+
+$ git log -1 --oneline
+8b84a8a test: fija la campaña estable por sesión y sin default
+
+Restauración selectiva (sin reset --hard / clean -fd / checkout .):
+$ git checkout HEAD -- src/dm_agent/nucleo/bucle.py src/dm_agent/persistencia/sesion.py
+$ rm -f tests/test_sesion_campana.py
+$ git diff -- src/dm_agent/nucleo/bucle.py        -> (vacío)
+$ git diff -- src/dm_agent/persistencia/sesion.py -> (vacío)
+$ test ! -e tests/test_sesion_campana.py          -> OK (no existe)
+$ git status --short -- src tests                 -> (vacío)
+
+Baseline verde:
+$ python -m pytest -q            -> 1979 passed
+$ ruff check .                   -> All checks passed
+$ ruff format --check src tests scripts -> 167 files already formatted
+$ mypy src/dm_agent              -> Success: no issues found in 65 source files
+$ python scripts/check_perfil.py -> rc=0
+$ python scripts/check_linea_base.py -> rc=0 (sin re-anclar)

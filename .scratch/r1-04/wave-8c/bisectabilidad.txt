@@ -1,0 +1,13 @@
+# W8c — bisectabilidad (fuera del árbol)
+
+## Snapshot del candidato de cierre (HEAD 5ed3f1f + W8 docs/evidencia + W8c producto)
+$ cd /tmp/bisect-w8c && PYTHONPATH=/tmp/bisect-w8c/src python -m pytest -q -p no:cacheprovider
+2035 passed in 83.42s
+
+## 5ed3f1f (pre-W8c) para la aritmética
+2031 passed  →  W8c añade 4 tests N1  ⇒  2035.
+
+$ git diff --name-only -- src tests scripts
+src/dm_agent/nucleo/bucle.py
+src/dm_agent/persistencia/sesion.py
+tests/test_sesion_campana.py

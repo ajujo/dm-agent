@@ -1,0 +1,28 @@
+# G-S — blancos y negros: evidencia (ronda de correccion W1, revisión F1-F5)
+
+G-S = 1 blanco + 6 negros MEDIDOS (cada uno con aserto de montaje primero).
+
+## Blanco: 5 propiedades de A-8
+tests/test_auditoria_rutas_mutacion.py::test_gs_blanco_un_solo_escritor_para_una_sola_ruta PASSED [ 50%]
+tests/test_auditoria_rutas_mutacion.py::test_gs_la_ruta_del_artefacto_es_ascii_y_sin_enie PASSED [100%]
+
+## Negros: 6
+tests/test_auditoria_rutas_mutacion.py::test_gs_negro_1_un_segundo_escritor_del_artefacto_marca PASSED [ 16%]
+tests/test_auditoria_rutas_mutacion.py::test_gs_negro_2_escape_por_el_primitivo_marca_gs_y_r4 PASSED [ 33%]
+tests/test_auditoria_rutas_mutacion.py::test_gs_negro_3_las_tablas_de_campana_no_pueden_crecer PASSED [ 50%]
+tests/test_auditoria_rutas_mutacion.py::test_gs_negro_4_el_dueno_no_puede_escribir_otra_ruta PASSED [ 66%]
+tests/test_auditoria_rutas_mutacion.py::test_gs_negro_5_el_dueno_no_puede_escribir_sin_el_primitivo_atomico PASSED [ 83%]
+tests/test_auditoria_rutas_mutacion.py::test_gs_negro_6_una_ruta_anidada_con_el_nombre_no_es_la_ruta_del_artefacto PASSED [100%]
+======================= 6 passed, 57 deselected in 1.96s =======================
+
+## No-vacuidad de los negros NUEVOS (medida por mutacion en /tmp, fuera del repo)
+Negro 5 (atomicidad): predicado _escritor_del_artefacto_termina_en_el_primitivo neutralizado a 'return True'
+  -> test_gs_negro_5 FALLA (1 failed). Restaurado.
+Negro 6 (ruta anidada): predicado _expresion_vale_el_artefacto revertido a aceptar anidado
+  -> test_gs_negro_6 FALLA (1 failed). Restaurado.
+
+## Correccion A (F1): campo de menos / de mas nombran 'migracion'
+tests/test_seleccion_estado.py::test_sel_3_version_no_entendida_nombra_la_migracion PASSED [ 33%]
+tests/test_seleccion_estado.py::test_sel_3b_campo_de_menos_nombra_la_migracion PASSED [ 66%]
+tests/test_seleccion_estado.py::test_sel_3c_campo_de_mas_nombra_la_migracion PASSED [100%]
+======================= 3 passed, 6 deselected in 0.06s ========================

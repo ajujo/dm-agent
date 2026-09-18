@@ -1,0 +1,26 @@
+# W8c — gates completos (post F1)
+
+## python -m pytest tests/test_sesion_campana.py -q -k n1
+4 passed, 37 deselected in 1.05s
+
+## python -m pytest -q
+2035 passed in 80.89s (0:01:20)
+
+## python -m ruff check .
+All checks passed!
+rc=0
+
+## python -m ruff format --check src tests scripts
+169 files already formatted
+rc=0
+
+## python -m mypy src/dm_agent
+Success: no issues found in 65 source files
+
+## python scripts/check_perfil.py
+✓ configuración válida en /Users/ajujo/Lab/Workspace/dm-agent/config
+rc=0
+
+## python scripts/check_linea_base.py
+✓ contrato de regresión válido en /Users/ajujo/Lab/Workspace/dm-agent
+rc=0
