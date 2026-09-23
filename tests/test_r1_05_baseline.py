@@ -44,8 +44,7 @@ SIMBOLOS_R1_05_AUSENTES = (
     "fase_ejecucion",
     "FaseEjecucion",
     "replay_envelope",
-    # W1a / W3 — fronteras, ancla e identidad
-    "ConfirmedPrefix",
+    # W3 — ancla e identidad (`ConfirmedPrefix` salió en W1a, que lo introdujo)
     "NAMESPACE_R1_05",
     # W3 / W4 — validación, clasificación, recovery
     "validar_U",

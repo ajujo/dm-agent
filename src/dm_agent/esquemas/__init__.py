@@ -23,7 +23,7 @@ from dm_agent.esquemas.aventura import (
     evento_aventura_estado_cambiado,
 )
 from dm_agent.esquemas.campana import VERSION_ESQUEMA_CAMPAÑA, Campaña
-from dm_agent.esquemas.estado import EstadoPartida, FaseActual
+from dm_agent.esquemas.estado import VERSION_ESQUEMA_ESTADO, EstadoPartida, FaseActual
 from dm_agent.esquemas.evento import Evento, crear_evento
 from dm_agent.esquemas.ficha import Atributos, Ficha, ObjetoInventario
 from dm_agent.esquemas.seleccion_campana import (
@@ -48,6 +48,7 @@ __all__ = [
     "TRANSICIONES_DE_AVENTURA",
     "VERSION_ESQUEMA_AVENTURA",
     "VERSION_ESQUEMA_CAMPAÑA",
+    "VERSION_ESQUEMA_ESTADO",
     "VERSION_ESQUEMA_SELECCION",
     "crear_evento",
     "es_transicion_legal",

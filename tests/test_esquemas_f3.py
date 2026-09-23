@@ -136,7 +136,7 @@ def test_crear_estado_valido():
     e = EstadoPartida(id="estado-1", campaña_id="camp-1", personaje_activo_id="pj-1")
     assert e.fase_actual == FaseActual.EXPLORACION
     assert e.turno == 0
-    assert e.version_schema == 1
+    assert e.version_schema == 2
 
 
 def test_estado_acepta_todas_las_fases():
@@ -213,5 +213,5 @@ def test_rechazar_evento_sin_tipo():
 
 def test_version_schema_por_defecto_en_los_tres():
     assert _ficha().version_schema == 1
-    assert EstadoPartida(id="e", campaña_id="c").version_schema == 1
+    assert EstadoPartida(id="e", campaña_id="c").version_schema == 2
     assert Evento(id="ev", tipo="t").version_schema == 1

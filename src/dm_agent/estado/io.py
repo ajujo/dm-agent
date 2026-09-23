@@ -7,6 +7,50 @@ import tempfile
 from pathlib import Path
 
 
+class ErrorLongitudFisica(Exception):
+    """`longitud_fisica` no puede declarar una longitud (fail-closed, NK1.8/K1.8).
+
+    Se usa cuando el artefacto **no** tiene contrato de «ausencia == stream vacío» y
+    no existe, cuando la ruta no es un fichero regular, o cuando `stat` falla
+    (permisos, E/S). Nunca se sustituye por un valor: la ausencia inesperada de un
+    artefacto que no es `E`/`N` denuncia otra cosa.
+    """
+
+
+def longitud_fisica(ruta: Path, *, ausencia_es_vacio: bool = False) -> int:
+    """Devuelve la longitud física en bytes de `ruta`, o falla **cerrado** (NK1.8).
+
+    Es la **única** primitiva de medida del kernel (R1-05-K1.8): la unidad física es
+    el byte. Reglas:
+
+    - `ausencia_es_vacio=True` **sólo** para `E` y `N` (streams jsonl append-only cuyo
+      contrato declara «ausencia == stream vacío»): un `.jsonl` inexistente mide `0`;
+    - para cualquier otro artefacto (`S`, `M`, ficheros por-id, entidades), la
+      ausencia es `ERROR`: no se puede declarar longitud;
+    - si la ruta existe pero **no** es un fichero regular ⇒ `ERROR`;
+    - si `stat` falla (permisos, E/S) ⇒ `ERROR` (nunca se sustituye por `0`).
+
+    **Prohibido** generalizar «ausente == 0» fuera de `E`/`N`; el llamador lo
+    declara explícitamente con `ausencia_es_vacio`.
+    """
+    try:
+        existe = ruta.exists()
+    except OSError as exc:
+        raise ErrorLongitudFisica(f"no se puede resolver la existencia de {ruta}: {exc}") from exc
+    if not existe:
+        if ausencia_es_vacio:
+            return 0
+        raise ErrorLongitudFisica(
+            f"artefacto ausente sin contrato de stream vacío: {ruta} (fail-closed, NK1.8)"
+        )
+    if not ruta.is_file():
+        raise ErrorLongitudFisica(f"no es un fichero regular: {ruta} (fail-closed, NK1.8)")
+    try:
+        return ruta.stat().st_size
+    except OSError as exc:
+        raise ErrorLongitudFisica(f"stat no resoluble para {ruta}: {exc} (NK1.8)") from exc
+
+
 def _escribir_json_atomico(ruta: Path, texto: str) -> None:
     """Escribe `texto` de forma atómica (tmp + fsync + replace)."""
     ruta.parent.mkdir(parents=True, exist_ok=True)
