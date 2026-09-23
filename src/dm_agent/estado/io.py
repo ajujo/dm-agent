@@ -1,9 +1,28 @@
-"""Utilidades de E/S atómica para el paquete estado."""
+"""Utilidades de E/S atómica para el paquete estado.
+
+Contiene dos familias:
+
+- las primitivas **atómico-best-effort** de R0-03 (``_escribir_json_atomico``,
+  ``_crear_exclusivo``, ``_append_linea_duradera``, ``_reescribir_contenido``),
+  que se conservan byte a byte porque R0-03 las usa tal cual (K0.6);
+- las primitivas **durables** de R1-05 (NK14: ``fsync_dir``,
+  ``crear_pending_durable_exclusivo``, ``actualizar_pending_atomico_durable``,
+  ``eliminar_pending_durable``), que añaden el ``fsync`` de **directorio** que
+  ninguna ruta existente hacía y separan **EXCLUSIÓN** de **DURABILIDAD**.
+
+**ATÓMICO ≠ DURABLE.** Una publicación ``tmp + replace`` es atómica (el destino
+nunca observa contenido parcial), pero sin ``fsync`` de fichero **y** de
+directorio no hay garantía de durabilidad tras pérdida de energía. Ninguna
+primitiva de esta familia introduce ``F_FULLFSYNC`` ni extensión alguna: el
+contrato es el del kernel R1-05 (NK14).
+"""
 
 from __future__ import annotations
 
+import contextlib
 import os
 import tempfile
+import uuid
 from pathlib import Path
 
 
@@ -99,6 +118,158 @@ def _append_linea_duradera(ruta: Path, linea: str) -> None:
         f.write(linea if linea.endswith("\n") else linea + "\n")
         f.flush()
         os.fsync(f.fileno())
+
+
+def fsync_dir(directorio: Path) -> None:
+    """Sincroniza el **directorio** ``directorio`` (durabilidad del namespace).
+
+    NK14: un ``fsync`` de fichero no hace durable la **entrada de directorio** que
+    publica el nombre; para eso hay que abrir el directorio y ``fsync`` su
+    descriptor. R1-05 es el primer lugar del árbol donde se hace (hoy no existe
+    ningún ``fsync`` de directorio).
+
+    El fallo **no** se degrada en silencio: si el ``open`` o el ``fsync`` del
+    descriptor fallan, la ``OSError`` se propaga (con la ruta en el mensaje). Un
+    ``fsync`` de directorio que no se puede hacer es una falta de durabilidad, no
+    un éxito lógico.
+    """
+    fd = os.open(str(directorio), os.O_RDONLY)
+    try:
+        os.fsync(fd)
+    except OSError as exc:
+        raise OSError(
+            exc.errno,
+            f"fsync de directorio {directorio} falló: {exc.strerror} (NK14)",
+            str(directorio),
+        ) from exc
+    finally:
+        os.close(fd)
+
+
+def _escribir_bytes_durables(fd: int, datos: bytes) -> None:
+    """Escribe **todos** los ``datos`` en ``fd`` y los sincroniza al fichero.
+
+    Usa ``os.write`` en bucle: una sola llamada **no** garantiza escribir todo el
+    buffer (short writes), así que se avanza por el número real de bytes escritos
+    hasta agotar ``datos``. Después ``os.fsync(fd)`` para forzar el fichero (a
+    diferencia de un ``flush`` de objeto, que sólo vacía buffers de usuario).
+    """
+    vista = memoryview(datos)
+    escritos = 0
+    while escritos < len(vista):
+        escritos += os.write(fd, vista[escritos:])
+    os.fsync(fd)
+
+
+def crear_pending_durable_exclusivo(ruta: Path, texto: str) -> None:
+    """Publica ``texto`` en ``ruta`` **sin sobrescribir** y de forma durable (NK14).
+
+    Secuencia exacta del kernel::
+
+        tmp := <dir>/.<ruta.name>.<uuid4().hex>.tmp    # NO publicado
+        open O_WRONLY|O_CREAT|O_EXCL ; write ; fsync ; close
+        os.link(tmp, ruta)      # publica SIN sobrescribir
+        os.unlink(tmp)
+        fsync_dir(dir)
+
+    Propiedades:
+
+    - el ``tmp`` se crea en el **mismo** directorio que ``ruta`` (rename/link
+      atómico exige el mismo filesystem); nunca en otro;
+    - ``ruta`` **nunca** observa contenido parcial: mientras el ``tmp`` no se
+      publica, ``ruta`` no existe o conserva su contenido previo;
+    - la **exclusión** la da ``os.link`` (``FileExistsError`` si ``ruta`` ya
+      existe): esta primitiva **no** sobrescribe. La exclusión no depende del
+      ``fsync`` de directorio;
+    - un fallo **antes** de ``os.link`` no cambia ``ruta`` y elimina el ``tmp``
+      (cleanup que **no** oculta la excepción original);
+    - un fallo **después** de ``os.link`` (``unlink`` del ``tmp`` o ``fsync`` de
+      directorio) **no** elimina ``ruta`` publicada: se propaga la excepción y el
+      residuo ``tmp``, si lo hay, es adjudicable por el llamador (W4);
+    - si la limpieza del ``tmp`` falla, se propaga la excepción original (nunca se
+      sustituye por el fallo de cleanup).
+    """
+    directorio = ruta.parent
+    directorio.mkdir(parents=True, exist_ok=True)
+    nombre_tmp = f".{ruta.name}.{uuid.uuid4().hex}.tmp"
+    ruta_tmp = directorio / nombre_tmp
+    fd = os.open(str(ruta_tmp), os.O_WRONLY | os.O_CREAT | os.O_EXCL, 0o644)
+    publicado = False
+    try:
+        _escribir_bytes_durables(fd, texto.encode("utf-8"))
+        os.close(fd)
+        fd = -1
+        os.link(str(ruta_tmp), str(ruta))
+        publicado = True
+        os.unlink(str(ruta_tmp))
+        fsync_dir(directorio)
+    except BaseException:
+        if fd >= 0:
+            os.close(fd)
+        if not publicado:
+            # Fallo ANTES de publicar: el tmp no es evidencia de nada; se limpia.
+            # El cleanup no debe ocultar la excepción original (NK14/A21).
+            with contextlib.suppress(OSError):
+                os.unlink(str(ruta_tmp))
+        raise
+
+
+def actualizar_pending_atomico_durable(ruta: Path, texto: str) -> None:
+    """Reemplaza el contenido de ``ruta`` de forma atómica y durable (NK14).
+
+    Secuencia exacta del kernel::
+
+        tmp := <dir>/.<ruta.name>.<uuid4().hex>.tmp
+        write ; fsync(tmp) ; os.replace(tmp, ruta) ; fsync_dir(dir)
+
+    Propiedades:
+
+    - el ``tmp`` vive en el **mismo** directorio que ``ruta`` (mismo filesystem)
+      para que ``os.replace`` sea atómico;
+    - ``ruta`` pasa del contenido **antiguo** al **nuevo** completo: nunca un
+      contenido mezclado o parcial;
+    - un fallo **antes** de ``os.replace`` deja ``ruta`` intacta y elimina el
+      ``tmp``;
+    - el ``fsync`` del fichero precede a la publicación; el ``fsync`` del
+      directorio la sigue (orden NK14);
+    - la excepción original nunca queda ocultada por el cleanup.
+    """
+    directorio = ruta.parent
+    directorio.mkdir(parents=True, exist_ok=True)
+    nombre_tmp = f".{ruta.name}.{uuid.uuid4().hex}.tmp"
+    ruta_tmp = directorio / nombre_tmp
+    fd = os.open(str(ruta_tmp), os.O_WRONLY | os.O_CREAT | os.O_EXCL, 0o644)
+    publicado = False
+    try:
+        _escribir_bytes_durables(fd, texto.encode("utf-8"))
+        os.close(fd)
+        fd = -1
+        os.replace(str(ruta_tmp), str(ruta))
+        publicado = True
+        fsync_dir(directorio)
+    except BaseException:
+        if fd >= 0:
+            os.close(fd)
+        if not publicado:
+            with contextlib.suppress(OSError):
+                os.unlink(str(ruta_tmp))
+        raise
+
+
+def eliminar_pending_durable(ruta: Path) -> None:
+    """Elimina ``ruta`` de forma durable (NK14): ``unlink`` + ``fsync_dir``.
+
+    - ``ruta`` inexistente ⇒ no-op (idempotente); el ``fsync`` del directorio se
+      hace igualmente para que el *namespace* quede sincronizado;
+    - un ``unlink`` que falla (permisos, E/S) se propaga: no se declara éxito
+      lógico;
+    - un ``unlink`` con éxito cuyo ``fsync`` de directorio falla **propaga** el
+      fallo de durabilidad (el llamador no puede dar por cerrada la eliminación).
+    """
+    directorio = ruta.parent
+    with contextlib.suppress(FileNotFoundError):
+        os.unlink(str(ruta))
+    fsync_dir(directorio)
 
 
 def _reescribir_contenido(ruta: Path, texto: str) -> None:
