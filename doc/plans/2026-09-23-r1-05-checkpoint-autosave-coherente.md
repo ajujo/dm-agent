@@ -84,7 +84,9 @@ Hechos de árbol relevantes (detalle en el RECON):
   `/tool`→`ejecutar_tool_manual`, `/cerrar`→`cerrar_sesion`, `nueva_sesion`.
 - `tests/test_esquemas_f3.py:139` y `:216` asertan `EstadoPartida(...).version_schema == 1` (rompen al
   subir el default a 2; ver W1a).
-- Sin infra de subprocess/hard-kill en la suite.
+- Sin infra de proceso/hard-kill en la suite; además, **I-3 prohíbe `subprocess` en `tests/**`**
+  (`scripts/_regreso/supresion.py`), así que el crash harness de W0b debe vivir **fuera** de `tests/**`
+  (ver W0b y §8).
 
 ## 4. Invariantes que cada wave debe preservar
 
@@ -144,6 +146,7 @@ Rutas reales del árbol; los módulos nuevos se crean en la wave indicada.
 | NK11.2/11.2-bis precedencia de arranque, NK11.3 bootstrap | `src/dm_agent/nucleo/arranque.py` (nuevo) + `bucle.py` | W11 |
 | NK4.8 guard del camino directo | `tests/test_auditoria_rutas_mutacion.py` (regla nueva) + `bucle.py` | W12 |
 | NK14.1 migrador v1→v2 (forma) | `scripts/migraciones/001_estado_partida_v1_a_v2.py` (nuevo) | W1a |
+| **Harness de proceso real (test-support, fuera de `tests/**` por I-3)** | `scripts/r1_05/crash_harness.py` (nuevo) | W0b |
 
 **Aclaración de mapeo (NK13 → W4):** `aborto_limpio_permitido` y `storage_limpio_respecto_al_begin`
 (NK13) viven en `src/dm_agent/estado/aborto.py` y se implementan en **W4**, junto al coordinador y
@@ -228,37 +231,68 @@ coherente (la suite sigue verde con o sin él).
 ### W0b — TEST HARNESS (storage temporal + crash/fault injection + asserts físicos)
 
 **Objetivo.** Dotar a la fase de infra de test reutilizable: storage temporal, inyección
-determinista de fallo (excepciones y hard-kill por subprocess), y aserciones físicas de filesystem
+determinista de fallo (excepciones y hard-kill por proceso real), y aserciones físicas de filesystem
 (fsync, bytes, atomicidad). **Sin código productivo.**
+
+**Restricción de contrato (I-3).** El repo prohíbe `subprocess`/`Popen`/`os.system`/… dentro de
+`tests/**` (`scripts/_regreso/supresion.py`, familia "subproceso"; gate
+`scripts/check_linea_base.py`). **I-3 se mantiene intacta**: no se añade allowlist ni excepción. Por
+eso, la orquestación de **procesos reales** vive en un **harness de soporte FUERA de `tests/**`**,
+bajo `scripts/` (sede ya sancionada para lógica de soporte: `scripts/_regreso/noqa.py` y
+`scripts/_regreso/paridad.py` ya usan `subprocess`). Los tests de `tests/**` **consumen** el harness
+por import y **no** usan `subprocess` directo.
 
 **Precondiciones.** W0a.
 
 **Ficheros previstos.**
+- `scripts/r1_05/__init__.py` (nuevo): paquete de soporte de la fase R1-05 (hermano de
+  `scripts/_regreso/`). Sin código de producto; **sin `# noqa`** (Zona B; no se amplía el inventario).
+- `scripts/r1_05/crash_harness.py` (nuevo): orquestador de procesos reales para crash testing. API
+  mínima (contrato del PLAN):
+  - `arrancar_escenario(python_exe, script, storage, *, env_extra, crash_point)`: lanza un proceso
+    hijo **real** (`subprocess.Popen`) que ejecuta un escenario determinista sobre el `storage`
+    temporal pasado por el test; el hijo puede señalizar que alcanzó un **crash point**; termina de
+    forma abrupta (`os._exit`/`SIGKILL`) **sin cleanup cooperativo** cuando el test lo pide.
+  - `esperar_ready(proc, *, timeout)`: **handshake explícito** por pipe/descriptor (no `sleep`
+    arbitrario como sincronización primaria); devuelve fallo **diagnóstico** si el hijo muere antes de
+    readiness (no un timeout opaco).
+  - `matar(python_proc)`: kill abrupto y recogida de exit status.
+  - `recoger(python_proc)`: `wait` + exit status.
+  - `leer_disco(storage)`: devuelve bytes/paths resultantes para inspección del padre.
+  - Usa `sys.executable`; no depende de red ni de reloj. No esconde excepciones de setup.
 - `tests/_r1_05_harness/__init__.py` (nuevo)
 - `tests/_r1_05_harness/storage.py` (nuevo): helpers sobre `tmp_path` —crear campaña mínima, `M`, `E`,
-  `N`, `S`—, lectura de bytes, `sha256` de prefijo, inventario por entradas de directorio.
-- `tests/_r1_05_harness/crash.py` (nuevo): runner de subprocess con **punto de corte** inyectable por
-  variable de entorno (el proceso hijo ejecuta una función hasta un `os._exit`/`signal.SIGKILL`
-  simulado en el punto marcado) y lectura del disco resultante. Modelo S1 del repo (`AGENTS` §17,
-  R0-03).
+  `N`, `S`—, lectura de bytes, `sha256` de prefijo, inventario por entradas de directorio. **Sin
+  `subprocess`.**
 - `tests/_r1_05_harness/faults.py` (nuevo): `monkeypatch` helpers que fallan en una primitiva concreta
-  de `estado/io.py` (write, fsync, link, replace) para el modelo "excepción entre pasos".
+  de `estado/io.py` (write, fsync, link, replace) para el modelo "excepción entre pasos". **Sin
+  `subprocess`.**
 - `tests/_r1_05_harness/asserts.py` (nuevo): `assert_fsync_order`, `assert_atomic_publish`,
   `assert_no_tmp_residual`, `assert_bytes_equal`, `assert_prefix_sha256`.
 - `tests/test_r1_05_harness_selfcheck.py` (nuevo): tests del propio harness (el harness es código de
-  test; si miente, todas las waves mienten). Inyecta un corte en una escritura trivial y comprueba que
-  el disco refleja lo esperado.
+  test; si miente, todas las waves mienten). Consume `scripts.r1_05.crash_harness` por import y **no**
+  usa `subprocess` directo.
 
-**Cambios productivos.** Ninguno.
+**Cambios productivos.** Ninguno. El harness vive bajo `scripts/` (soporte de test), no bajo
+`src/dm_agent/`.
 
 **Cambios de tests.** Todo lo anterior; más fixtures en `tests/conftest.py` si procede (mantener
-`raiz_proyecto`, `raiz_skills` intactas).
+`raiz_proyecto`, `raiz_skills` intactas). **Ningún test de `tests/**` importa ni llama `subprocess`.**
 
 **Invariantes del kernel implementadas.** Ninguna; habilita la verificación de NK14 en W4-W13.
+**Preserva I-3** (el gate `scripts/check_linea_base.py` sigue verde sin re-anclar).
 
 **Crash windows introducidas.** Ninguna (el harness sólo corta procesos de prueba).
 
 **Recovery disponible en ESA MISMA WAVE.** No aplica; el harness mide, no recupera.
+
+**Tests del harness (mínimos, sobre `tmp_path`/storage temporal).**
+- **A** child normal ⇒ exit esperado ⇒ el padre observa el resultado.
+- **B** child alcanza checkpoint ⇒ el padre hace hard-kill ⇒ el cleanup del child **no** se ejecuta.
+- **C** bytes escritos antes del kill ⇒ sobreviven y son inspeccionables.
+- **D** bytes posteriores al crash point ⇒ **no** aparecen.
+- **E** failure antes de readiness ⇒ el test falla **de forma diagnóstica**, no timeout opaco.
+- **F** dos ejecuciones consecutivas ⇒ **no** comparten estado.
 
 **Tests exactos.**
 - `pytest tests/test_r1_05_harness_selfcheck.py tests/test_r1_05_baseline.py -v`
@@ -267,21 +301,24 @@ determinista de fallo (excepciones y hard-kill por subprocess), y aserciones fí
 **Gate.**
 ```
 pytest -q
-ruff check . tests
+ruff check .
+python scripts/check_linea_base.py
 ```
-**Nota de gate:** `subprocess` en CI puede ser sensible; el harness usa únicamente `sys.executable`
-con `-c`/`-m` sobre `tmp_path` y **no** depende de red ni de reloj (`deterministic`).
+**Nota de gate:** `check_linea_base.py` (I-3) debe seguir **verde sin re-anclar**; es la prueba de
+que el harness externo no introduce `subprocess` en `tests/**`. El harness usa únicamente
+`sys.executable` y un handshake por descriptor sobre `tmp_path`; **no** depende de red ni de reloj.
 
 **Commit sugerido.**
 ```
-test: harness de storage temporal, inyección de fallo y crash por subprocess
+test: harness de storage temporal, fault injection y crash por proceso real
 
 El modelo de fallo S1 del repo sólo se probaba por excepción (monkeypatch);
 el kernel R1-05 exige verificar bytes/fsync/publicación ante terminación real.
+La orquestación de procesos vive fuera de tests/** para preservar I-3.
 
 Refs: #R1-05
 ```
-**Rollback / bisectability.** Test-only; aislado coherente.
+**Rollback / bisectability.** Test-only (harness bajo `scripts/` + tests); aislado coherente.
 
 ---
 
@@ -446,7 +483,7 @@ Refs: #R1-05
   `crear_pending_durable_exclusivo` no deja `.tmp` residual; `FileExistsError` si la ruta existe;
   `actualizar_pending_atomico_durable` no deja `.tmp`; `eliminar_pending_durable` idempotente;
   `fsync_dir` invoca `os.fsync` sobre el descriptor de directorio (spy).
-- `tests/test_io_durable_crash.py` (nuevo): subprocess que corta en cada punto (write, fsync file,
+- `tests/test_io_durable_crash.py` (nuevo): corta en cada punto (write, fsync file,
   link, unlink tmp, fsync dir) y comprueba el disco resultante (bytes, ausencia de `.tmp` residual,
   exclusividad).
 
@@ -682,7 +719,8 @@ están test-covered, pero el flujo del producto no los ejercita aún. No hay pro
   (efecto físico ya presente + `U` stale ⇒ recovery ⇒ `APPLIED` + frontera/hash finales en una única
   publicación); frontera obsoleta ⇒ `INVALID`; `E` pre-commit no incluye el commit; `N` no toca la
   frontera de `S`. §A57/H3/C13. **Ningún estado intermedio `APPLIED` + frontera stale.**
-- `tests/test_coordinador_crash_boundaries.py` (nuevo, **subprocess**): corte antes/después de cada
+- `tests/test_coordinador_crash_boundaries.py` (nuevo, **vía el harness externo de W0b**
+  `scripts/r1_05/crash_harness.py`, sin `subprocess` directo en `tests/**`): corte antes/después de cada
   escritura atómica de `U` (incluida la publicación de `APPLIED`); adjudicabilidad por prueba;
   `effect_seq` libre reasignado igual; **crash entre efecto físico y publicación ⇒ re-adjudicación
   `APPLIED` sin segundo replay** (NK6.2).
@@ -768,7 +806,7 @@ la registra. `turno.confirmar` **no** está expuesta externamente en este commit
   (§A56/H2); escena por subop APPLIED (§A24); ejes vivos deterministas (§NK9.6).
 - `tests/test_commit_orden.py` (nuevo): orden real `reparar` → clasificar → target → evento → preflight
   → commit → verificar → `unlink`; `unlink U` **último** (N11).
-- `tests/test_commit_crash.py` (nuevo, subprocess): M-before-C (`COMMIT_PENDIENTE`), after-C,
+- `tests/test_commit_crash.py` (nuevo, vía el harness externo de W0b, sin `subprocess` directo): M-before-C (`COMMIT_PENDIENTE`), after-C,
   TARGET-before-unlink; equivalencia byte a byte del commit event.
 - `tests/test_ancla_commit_integration.py` (nuevo): tras `unlink U`, `verificar_commit_event_confirmado`
   con `M`+`E` solos (§A55).
@@ -845,7 +883,7 @@ W7/W9; W6 introduce y testea los producers aisladamente.
 - `tests/test_producer_create.py` (nuevo): `CREATE_BACKED` target planificado ausente ⇒ `NOT_APPLIED`;
   exacto ⇒ `APPLIED` + `ConfirmedPrefix`; cabecera de otra campaña ⇒ `INVALID`; sin `sesion_id` en la
   cabecera. §§A47/A62.
-- `tests/test_producer_crash.py` (nuevo, subprocess): corte entre INTENT y efecto en cada stream.
+- `tests/test_producer_crash.py` (nuevo, vía el harness externo de W0b, sin `subprocess` directo): corte entre INTENT y efecto en cada stream.
 
 **Invariantes del kernel implementadas.** NK4 (producers de operación), NK6.2, NK7.3, NK8.4
 (`CONTROL_NUEVA`/`TOOL` apéndices), NK11.4-ter, N1, N2, N9, N16, N20.
@@ -908,7 +946,7 @@ a `N`).
 - `tests/test_mutabilidad_efectos_reales.py` (nuevo): `modifica=[]` con efecto real ⇒ mutante (§A61).
 - `tests/test_auditoria_writers_directos.py` (nuevo): audita por AST que **todos** los writers reales
   (incl. `consecuencia`/`exploracion`/`escena`) pasan por el plan; ningún writer oculto (NK4.7-quater).
-- `tests/test_tool_plan_crash.py` (nuevo, subprocess): crash entre calls.
+- `tests/test_tool_plan_crash.py` (nuevo, vía el harness externo de W0b, sin `subprocess` directo): crash entre calls.
 
 **Invariantes del kernel implementadas.** NK4.7-bis, NK4.7-ter, NK4.7-quater, NK12.2 f-quater, N35, N39,
 C-4/C-5/C-6/C-7.
@@ -1098,7 +1136,7 @@ del turno (W4-W7) que ya sabe manejar cada etapa.
 - `tests/test_bucle_control_nueva.py` (nuevo): crea sesión objetivo; `M.sesion_id` = objetivo; frontera
   medida. §A4/A19.
 - `tests/test_bucle_control_cierre.py` (nuevo): 2 entradas `N` + resumidor; `turno_base`.
-- `tests/test_bucle_crash_stages.py` (nuevo, subprocess): **kill tras cada etapa lógica** (FASE 0,
+- `tests/test_bucle_crash_stages.py` (nuevo, vía el harness externo de W0b, sin `subprocess` directo): **kill tras cada etapa lógica** (FASE 0,
   BEGIN, user persistido, DM generation, cada tool, assistant persistido, COMPLETE, PREPARE, commit,
   unlink) ⇒ recuperación determinista; `NORMAL` con `S.user` y sin `S.assistant` ⇒ fase `PRODUCIENDO`,
   **no** COMMIT. §A25/A37/M2.
@@ -1157,7 +1195,7 @@ startup (ese es W11; el hook sólo invoca este módulo ya existente).
 **Cambios de tests.**
 - `tests/test_bitacora_proyeccion.py` (nuevo): determinismo (2× ⇒ bytes idénticos); stale/ausente ⇒
   regenera; no altera clasificaciones (§A35); `N` manda. §A35/M30.
-- `tests/test_bitacora_crash.py` (nuevo, subprocess): crash alrededor de la regeneración; el siguiente
+- `tests/test_bitacora_crash.py` (nuevo, vía el harness externo de W0b, sin `subprocess` directo): crash alrededor de la regeneración; el siguiente
   arranque la detecta y regenera.
 
 **Invariantes del kernel implementadas.** NK8.4bis, N29.
@@ -1219,7 +1257,7 @@ escalón 8 usa `regenerar_bitacora` **ya existente** (W10).
   (§§A43/A50/K12/M31); `M` ausente sin `U` ⇒ clase B ⇒ `DELEGADO_R1_06`; clase A ⇒ bootstrap.
 - `tests/test_bootstrap_abort.py` (nuevo): bootstrap abortado antes de crear la sesión; re-BEGIN; testigo
   no se rompe a sí mismo.
-- `tests/test_arranque_crash.py` (nuevo, subprocess): crash en cada escalón.
+- `tests/test_arranque_crash.py` (nuevo, vía el harness externo de W0b, sin `subprocess` directo): crash en cada escalón.
 
 **Invariantes del kernel implementadas.** NK11.2, NK11.2-bis (incl. escalón 8), NK11.3, NK8.3
 (completo), NK14 (bootstrap), N14, N22, N32.
@@ -1304,8 +1342,10 @@ camino nuevo ya existe (W9/W8b).
 
 ### W13 — END-TO-END CRASH MATRIX
 
-**Objetivo.** Matriz end-to-end de crash con subprocess/hard-kill real, cubriendo las filas de NK14.
-Sin mocks donde el filesystem real sea la propiedad bajo test.
+**Objetivo.** Matriz end-to-end de crash con proceso real/hard-kill, cubriendo las filas de NK14.
+Sin mocks donde el filesystem real sea la propiedad bajo test. **Reutiliza el MISMO harness externo
+de W0b** (`scripts/r1_05/crash_harness.py`): **no** se crea un segundo harness, y los tests de
+`tests/**` **no** usan `subprocess` directo (I-3 intacta).
 
 **Precondiciones.** W12.
 
@@ -1314,13 +1354,14 @@ Sin mocks donde el filesystem real sea la propiedad bajo test.
   NORMAL en cada fase; **exact physical APPEND then crash**; CREATE; dos tool calls; domain
   mutation/result pending; PREPARE; M-before-C; after-C; TARGET-before-unlink; cross-campaign
   rejection; corrupted prefix; unexplained tail; clean-abort; bootstrap con otra campaña existente.
+  Consume `scripts.r1_05.crash_harness` por import.
 
 **Cambios productivos.** Ninguno (sólo tests).
 
 **Cambios de tests.** Sí, la matriz.
 
 **Invariantes del kernel implementadas.** Verifica NK14 completo, N10, N15, N16, N25, N31, N37, N38,
-NK13.
+NK13. **Preserva I-3.**
 
 **Crash windows introducidas.** Se **verifican** las ya introducidas.
 
@@ -1335,12 +1376,14 @@ NK13.
 pytest -q
 ruff check .
 mypy src/dm_agent
+python scripts/check_linea_base.py
 ```
 **Commit sugerido.**
 ```
-test: matriz end-to-end de crash/recovery con subprocess real (NK14)
+test: matriz end-to-end de crash/recovery con proceso real (NK14)
 
-Verifica cada frontera atómica del kernel con terminación real del proceso.
+Verifica cada frontera atómica del kernel con terminación real del proceso,
+reutilizando el harness externo de W0b (sin subprocess en tests/**, I-3).
 
 Refs: #R1-05
 ```
@@ -1405,7 +1448,7 @@ Resumen (comandos reales; verificado en `Makefile`/`pyproject.toml`):
 |---|---|---|---|---|
 | W0a-W0b | `pytest -q` | `ruff check .` | — | harness selfcheck |
 | W1a-W3 | `pytest -q` | `ruff check .` | `mypy src/dm_agent` | matrices K-A |
-| W4-W12 | `pytest -q` | `ruff check .` | `mypy src/dm_agent` | crash subprocess |
+| W4-W12 | `pytest -q` | `ruff check .` | `mypy src/dm_agent` | crash vía harness externo (W0b) |
 | W13 | `pytest -q` | `ruff check .` | `mypy src/dm_agent` | `-x` matriz |
 | W14 | `pytest -q` | `ruff check .` | `mypy src/dm_agent` | `check_perfil`, `check_linea_base` |
 
@@ -1426,10 +1469,12 @@ Cinco niveles, del más puro al más real:
    `sha256` de prefijo, comparación exacta.
 3. **integration** (`tests/test_coordinador_*.py`, `test_commit_*.py`, `test_bucle_*.py`,
    `test_producer_*.py`): coordinador + R0-03 + writers reales sobre `tmp_path`.
-4. **subprocess crash** (`tests/test_*_crash*.py`, `test_e2e_crash_matrix.py`): proceso hijo que corta
-   (`os._exit`/`SIGKILL`) en un punto marcado por variable de entorno; se mide el **disco** resultante
-   (bytes, `.tmp` residuales, exclusividad, orden de `fsync` con spy en el hijo). Es el nivel que
-   demuestra bytes/fsync/publicación ante terminación abrupta; no se sustituye con mocks.
+4. **proceso real / hard-kill** (`tests/test_*_crash*.py`, `test_e2e_crash_matrix.py`): proceso hijo que
+   corta (`os._exit`/`SIGKILL`) en un punto marcado; se mide el **disco** resultante (bytes, `.tmp`
+   residuales, exclusividad, orden de `fsync` con spy en el hijo). Es el nivel que demuestra
+   bytes/fsync/publicación ante terminación abrupta; no se sustituye con mocks. **La orquestación de
+   procesos vive en `scripts/r1_05/crash_harness.py` (W0b), FUERA de `tests/**`**; los tests de
+   `tests/**` la **consumen** por import y **no** usan `subprocess` directo (I-3 intacta).
 5. **end-to-end product smoke** (`tests/test_bucle_*.py`, `test_e2e_crash_matrix.py`): turno completo,
    arranque, bootstrap.
 
