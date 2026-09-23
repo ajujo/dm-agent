@@ -36,24 +36,16 @@ _SRC = Path(__file__).resolve().parents[1] / "src" / "dm_agent"
 #: que lo introduce (W1a/W1b schemas, W3 validar_U/clasificadores, W4 coordinator,
 #: W8b capacidad, etc.).
 SIMBOLOS_R1_05_AUSENTES = (
-    # W1b — `U` y efectos durables
-    "TurnoPendiente",
-    "turno_pendiente",
-    "EfectoPersistido",
-    "effect_seq",
-    "fase_ejecucion",
-    "FaseEjecucion",
-    "replay_envelope",
-    # W3 — ancla e identidad (`ConfirmedPrefix` salió en W1a, que lo introdujo)
+    # W3 — ancla e identidad
+    # (`ConfirmedPrefix` salió en W1a; `TurnoPendiente`, `turno_pendiente`,
+    # `EfectoPersistido`, `effect_seq`, `fase_ejecucion`, `FaseEjecucion`,
+    # `replay_envelope`, `TestigoStorage` y `clasificacion_storage` salieron en W1b)
     "NAMESPACE_R1_05",
     # W3 / W4 — validación, clasificación, recovery
     "validar_U",
     "atribuir_tail",
-    # W1b / W2b — testigo de storage
-    "TestigoStorage",
+    # W2b — inventario y clasificación de storage
     "inventario_productivo",
-    # W2b — clasificación de storage
-    "clasificacion_storage",
     # W8a / W8b — FASE 0 y capacidad
     "validar_argumentos_herramienta",
 )

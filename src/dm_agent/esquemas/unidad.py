@@ -17,11 +17,13 @@ verificación física de prefijos pertenece a `validar_y_leer_prefijo_confirmado
 
 from __future__ import annotations
 
-from typing import Annotated, Literal
+from enum import StrEnum
+from typing import Annotated, Any, Literal
 
 from pydantic import BaseModel, ConfigDict, Field, model_validator
 
 from dm_agent.esquemas.comun import CadenaNoVacia
+from dm_agent.esquemas.evento import Evento
 
 #: Roles de una frontera appendable (NK1.3). Vocabulario CERRADO.
 RolFrontera = Literal["sesion_predecesora", "sesion_objetivo", "narrativa", "eventos"]
@@ -360,3 +362,579 @@ ExpectedAfterState = Annotated[
     | AfterStateCreatedArtifact,
     Field(discriminator="discriminator"),
 ]
+
+
+# =========================================================================== #
+# W1b — protocolo de unidad pendiente (`U`): representación pura
+#
+# Todo lo anterior (W1a) son tipos de frontera/prueba/binding. Aquí se añaden la
+# unidad `TurnoPendiente`, los efectos persistidos, las pruebas por clase, las
+# operaciones, el tool batch y el testigo de storage. **Sin producers**: ninguna
+# ruta escribe `U`; las primitivas durables viven en W2a y el coordinador en W4.
+# =========================================================================== #
+
+#: Allowlist NORMATIVA de writers que pueden declarar residuo R1-05-104
+#: (NK1.11-bis). El kernel la fija **vacía**: ningún APPEND real del árbol deja
+#: de poder sellar sus bytes con una ruta R1-05 disponible.
+RESIDUE104_ALLOWED_WRITERS: frozenset[str] = frozenset()
+
+#: Modo de replay de un sobre (NK1.7). Discriminante cerrado.
+ModoReplay = Literal["REPLAYABLE", "RESIDUO_NO_REPLAYABLE_R1_05_104"]
+
+#: Clase de un efecto (NK1.5). Discriminante cerrado.
+ClaseEfecto = Literal["EVENT_BACKED", "APPEND_BACKED", "CREATE_BACKED"]
+
+#: Tipo de unidad (NK1.4). Discriminante cerrado.
+TipoUnidad = Literal["NORMAL", "TOOL", "CONTROL_NUEVA", "CONTROL_CIERRE", "CONTROL_BOOTSTRAP"]
+
+#: `effect_kind` del sobre (NK1.7). Vocabulario cerrado.
+EffectKind = Literal["operacion", "transicion_de_dominio", "transicion_de_escena"]
+
+#: Tipo de commit por clase de unidad (NK1.10). Tabla autoritativa única.
+TIPO_COMMIT_POR_CLASE: dict[str, str] = {
+    "NORMAL": "turno_confirmado",
+    "TOOL": "turno_confirmado",
+    "CONTROL_NUEVA": "sesion_activada",
+    "CONTROL_CIERRE": "turno_confirmado",
+    "CONTROL_BOOTSTRAP": "estado_inicializado",
+}
+
+#: Las TRES claves de preparación que `CLASE-A` **omite** y `CLASE-B` **presenta**
+#: (R1-05-K1.3 regla 1). La omisión es selectiva y explícita: **nunca** se usa
+#: `exclude_none` recursivo (regla 5), que destruiría los nullable legítimos.
+CLAVES_PREPARACION: tuple[str, ...] = (
+    "commit_event",
+    "commit_event_orden",
+    "commit_target_sha256",
+)
+
+
+class FaseEjecucion(StrEnum):
+    """Fases legales del progreso durable de `U` (NK3-ter). Enum CERRADO y global.
+
+    Sólo `COMPLETA` es terminal. Qué fases son legales depende del `tipo_unidad`
+    (tabla NK3-ter); la transición runtime pertenece al coordinador (W4).
+    """
+
+    PREPARANDO = "PREPARANDO"
+    TOOL_PLAN = "TOOL_PLAN"
+    PRODUCIENDO = "PRODUCIENDO"
+    EN_ESPERA_DE_TOOL = "EN_ESPERA_DE_TOOL"
+    PRODUCIENDO_CIERRE = "PRODUCIENDO_CIERRE"
+    CREANDO_OBJETIVO = "CREANDO_OBJETIVO"
+    COMPLETA = "COMPLETA"
+
+
+#: Fases legales por tipo de unidad (NK3-ter): fase inicial y transiciones. El
+#: schema comprueba **pertenencia** (una fase que el tipo no declara es `INVALID`);
+#: la secuencia de transición la impone el coordinador.
+FASES_POR_TIPO: dict[str, frozenset[FaseEjecucion]] = {
+    "NORMAL": frozenset(
+        {
+            FaseEjecucion.PREPARANDO,
+            FaseEjecucion.PRODUCIENDO,
+            FaseEjecucion.EN_ESPERA_DE_TOOL,
+            FaseEjecucion.TOOL_PLAN,
+            FaseEjecucion.COMPLETA,
+        }
+    ),
+    "TOOL": frozenset(
+        {
+            FaseEjecucion.PREPARANDO,
+            FaseEjecucion.TOOL_PLAN,
+            FaseEjecucion.PRODUCIENDO,
+            FaseEjecucion.COMPLETA,
+        }
+    ),
+    "CONTROL_NUEVA": frozenset({FaseEjecucion.CREANDO_OBJETIVO, FaseEjecucion.COMPLETA}),
+    "CONTROL_CIERRE": frozenset({FaseEjecucion.PRODUCIENDO_CIERRE, FaseEjecucion.COMPLETA}),
+    "CONTROL_BOOTSTRAP": frozenset({FaseEjecucion.CREANDO_OBJETIVO, FaseEjecucion.COMPLETA}),
+}
+
+#: Set CERRADO de tipos elegibles para aborto limpio (NK13). Requieren testigo de
+#: storage (NK8.5). `CONTROL_BOOTSTRAP` **no** es clean-abortable (aunque sí lleva
+#: testigo: lo usa el predicado de storage nuevo).
+TIPOS_CON_TESTIGO: frozenset[str] = frozenset({"TOOL", "CONTROL_CIERRE", "CONTROL_BOOTSTRAP"})
+
+
+class EstadoEfecto(StrEnum):
+    """Enum PRODUCTIVO y CERRADO del estado de un efecto (NK1.5).
+
+    `APPEND_BACKED` es una **clase**, no un estado: el literal legado `"APPEND"`
+    no existe aquí y su presencia en un payload ⇒ `INVALID`.
+    """
+
+    INTENT = "INTENT"
+    APPLIED = "APPLIED"
+    NOT_APPLIED = "NOT_APPLIED"
+    UNDECIDABLE = "UNDECIDABLE"
+
+
+class PruebaEvento(BaseModel):
+    """Prueba de un efecto `EVENT_BACKED` (NK1.5-bis).
+
+    La **lista** de eventos es necesaria (una transición puede narrar dos hechos):
+    envuelve **exactamente** los eventos esperados, no vacía, con `id`s únicos.
+    `replay_envelope.evento_id` sella el **primero**.
+    """
+
+    model_config = ConfigDict(extra="forbid")
+
+    eventos: list[Evento] = Field(min_length=1)
+
+    @model_validator(mode="after")
+    def _validar_ids(self) -> PruebaEvento:
+        """Lista no vacía y con `id`s únicos (NK1.5-bis regla 1)."""
+        ids = [ev.id for ev in self.eventos]
+        if len(set(ids)) != len(ids):
+            raise ValueError(f"PruebaEvento con ids repetidos: {ids} (NK1.5-bis)")
+        return self
+
+
+class PruebaAppendReplayable(BaseModel):
+    """`PruebaAppend` FORMA A: prueba replayable con bytes exactos (NK1.6)."""
+
+    model_config = ConfigDict(extra="forbid")
+
+    artefacto: CadenaNoVacia
+    offset_inicial: int = Field(ge=0)
+    bytes_len: int = Field(ge=0)
+    payload_sha256: CadenaNoVacia
+    offset_final_esperado: int = Field(ge=0)
+    bytes_canonicos_hex: CadenaNoVacia
+
+    @model_validator(mode="after")
+    def _validar_igualdades(self) -> PruebaAppendReplayable:
+        """Igualdades por construcción (NK1.6): `offset_final == inicial + bytes_len`.
+
+        `bytes_len == len(bytes_canonicos)` y `payload_sha256 == sha256(...)` se
+        derivan del hex y el kernel las comprueba en la validación estricta de
+        `U` (W3); aquí se
+        comprueba la aritmética estructural comprobable en memoria.
+        """
+        if self.offset_final_esperado != self.offset_inicial + self.bytes_len:
+            raise ValueError(
+                "PruebaAppendReplayable: offset_final_esperado != offset_inicial + bytes_len "
+                "(NK1.6)"
+            )
+        return self
+
+
+class PruebaAppendResiduo104(BaseModel):
+    """`PruebaAppend` FORMA B: residuo deliberado R1-05-104, sin bytes (NK1.6).
+
+    Sólo evidencia lo que puede conocerse antes del efecto; **no** pretende tener
+    los bytes. Legal **únicamente** bajo `modo_replay == RESIDUO_NO_REPLAYABLE_R1_05_104`
+    y `clase == APPEND_BACKED` (NK1.11).
+    """
+
+    model_config = ConfigDict(extra="forbid")
+
+    artefacto: CadenaNoVacia
+    offset_inicial: int = Field(ge=0)
+
+
+#: `PruebaAppend`: unión por **forma** de las dos variantes de NK1.6. El
+#: discriminante real es `replay_envelope.modo_replay` (NK1.6 regla 1); la
+#: coherencia forma⇔modo la impone `EfectoPersistido`.
+PruebaAppend = PruebaAppendReplayable | PruebaAppendResiduo104
+
+
+class PruebaCreate(BaseModel):
+    """Prueba de un efecto `CREATE_BACKED` (NK1.5). Forma real del header."""
+
+    model_config = ConfigDict(extra="forbid")
+
+    ruta: CadenaNoVacia
+    id_esperado: CadenaNoVacia
+    contenido_sha256: CadenaNoVacia
+    cabecera_bytes_hex: str
+
+
+#: `PruebaEfecto`: unión DISCRIMINADA por el `clase` del efecto (NK1.5). Una
+#: prueba SIEMPRE presente; `clase` ⇔ tipo de prueba (NK1.5 regla 1).
+PruebaEfecto = PruebaEvento | PruebaAppend | PruebaCreate
+
+
+class ReplayEnvelope(BaseModel):
+    """Sobre autocontenido y serializado de un efecto (NK1.7).
+
+    Discriminado por `modo_replay`. Su `dueño_escritor` es una identidad TIPADA
+    (`DueñoEscritor`, W1a) y su `after_state_esperado` una unión tipada
+    (`ExpectedAfterState`, W1a): **no** un `dict` genérico ni un `str` libre.
+    """
+
+    model_config = ConfigDict(extra="forbid")
+
+    modo_replay: ModoReplay
+    dueño_escritor: DueñoEscritor
+    effect_kind: EffectKind
+    transition_kind: CadenaNoVacia
+    clase: ClaseEfecto
+    campaña_id: CadenaNoVacia
+    turno_tx_id: CadenaNoVacia
+    #: `op_id` o `subop_id` del dueño del efecto.
+    identidad: CadenaNoVacia
+    target_logico: CadenaNoVacia
+    #: `ArtifactRef.ruta_relativa` canónica, o `null` (`EVENT_BACKED` puede no tener).
+    target_fisico: str | None = None
+    argumentos_normalizados: dict[str, Any] = Field(default_factory=dict)
+    evento_id: str | None = None
+    payload_destino: str | None = None
+    after_state_esperado: ExpectedAfterState | None = None
+
+    @model_validator(mode="after")
+    def _validar_clase_modo(self) -> ReplayEnvelope:
+        """Coherencia clase ⇔ modo_replay y campos obligatorios por clase (NK1.7/NK1.6).
+
+        - `EVENT_BACKED`/`CREATE_BACKED` con `modo_replay == RESIDUO…` ⇒ `INVALID`
+          (NK1.6 regla 4);
+        - un residuo exige `evento_id == payload_destino == after_state_esperado == null`
+          (NK1.7).
+        """
+        if self.clase in ("EVENT_BACKED", "CREATE_BACKED") and (
+            self.modo_replay == "RESIDUO_NO_REPLAYABLE_R1_05_104"
+        ):
+            raise ValueError(
+                f"clase {self.clase} no admite modo RESIDUO (sólo APPEND_BACKED, NK1.6 regla 4)"
+            )
+        if self.modo_replay == "RESIDUO_NO_REPLAYABLE_R1_05_104" and (
+            self.evento_id is not None
+            or self.payload_destino is not None
+            or self.after_state_esperado is not None
+        ):
+            raise ValueError(
+                "un residuo exige evento_id == payload_destino == after_state_esperado == null "
+                "(NK1.7)"
+            )
+        return self
+
+
+class EfectoPersistido(BaseModel):
+    """Única representación serializada de un efecto durable (NK1.5).
+
+    `clase` es el discriminante; `prueba` casa **exactamente** con él;
+    `replay_envelope` está **siempre** presente (nunca `null`).
+    """
+
+    model_config = ConfigDict(extra="forbid")
+
+    clase: ClaseEfecto
+    estado: EstadoEfecto
+    #: Orden TOTAL de efectos de la unidad (NK1.5-bis-2): único, contiguo desde 0,
+    #: derivado de `effects_enrolled` en el instante anterior a la publicación.
+    effect_seq: int = Field(ge=0)
+    prueba: PruebaEfecto
+    replay_envelope: ReplayEnvelope
+    #: Rutas RELATIVAS tocadas (diagnóstico / verificación cruzada).
+    artefactos: list[str] = Field(default_factory=list)
+    #: Sólo `escena.transicionar`.
+    escena_origen: str | None = None
+    #: Sólo `escena.transicionar` (autoridad del destino, NK9.5).
+    escena_destino_normalizada: str | None = None
+
+    @model_validator(mode="after")
+    def _validar_clase_prueba(self) -> EfectoPersistido:
+        """`clase` ⇔ tipo de `prueba` (NK1.5 regla 1) y forma⇔modo del append (NK1.6).
+
+        - `EVENT_BACKED` ⇒ `PruebaEvento`;
+        - `APPEND_BACKED` ⇒ `PruebaAppend` (FORMA A ⇔ `REPLAYABLE`, FORMA B ⇔ residuo);
+        - `CREATE_BACKED` ⇒ `PruebaCreate`.
+        """
+        prueba = self.prueba
+        if self.clase == "EVENT_BACKED":
+            if not isinstance(prueba, PruebaEvento):
+                raise ValueError("EVENT_BACKED exige PruebaEvento (NK1.5 regla 1)")
+        elif self.clase == "CREATE_BACKED":
+            if not isinstance(prueba, PruebaCreate):
+                raise ValueError("CREATE_BACKED exige PruebaCreate (NK1.5 regla 1)")
+        else:  # APPEND_BACKED
+            if isinstance(prueba, PruebaEvento | PruebaCreate):
+                raise ValueError("APPEND_BACKED exige PruebaAppend (NK1.5 regla 1)")
+            if isinstance(prueba, PruebaAppendReplayable) and (
+                self.replay_envelope.modo_replay != "REPLAYABLE"
+            ):
+                raise ValueError(
+                    "PruebaAppend FORMA A exige modo_replay == REPLAYABLE (NK1.6 regla 2)"
+                )
+            if isinstance(prueba, PruebaAppendResiduo104) and (
+                self.replay_envelope.modo_replay != "RESIDUO_NO_REPLAYABLE_R1_05_104"
+            ):
+                raise ValueError(
+                    "PruebaAppend FORMA B exige modo_replay == RESIDUO… (NK1.6 regla 3)"
+                )
+        return self
+
+
+class Operacion(BaseModel):
+    """Contenedora pura o dueña de UN efecto (NK1.8).
+
+    `efecto is None` ⇒ contenedora pura (sin prueba/clase/estado propios); presente
+    ⇒ dueña de **exactamente un** efecto, modelado **dentro** de `efecto`.
+    """
+
+    model_config = ConfigDict(extra="forbid")
+
+    op_id: CadenaNoVacia
+    operation_seq: int = Field(ge=0)
+    nombre: CadenaNoVacia
+    efecto: EfectoPersistido | None = None
+
+
+class Suboperacion(BaseModel):
+    """Representa UN efecto concreto de una operación (NK1.9)."""
+
+    model_config = ConfigDict(extra="forbid")
+
+    subop_id: CadenaNoVacia
+    subop_seq: int = Field(ge=0)
+    #: `op_id` que la contiene (relación sólo de pertenencia y orden).
+    op_padre: CadenaNoVacia
+    nombre: CadenaNoVacia
+    #: Efecto completo desde su inscripción (nunca contenedora pura).
+    efecto: EfectoPersistido
+
+
+class Invocacion(BaseModel):
+    """Una tool call de una respuesta del LLM, ordenada por ordinal (NK4.7-bis)."""
+
+    model_config = ConfigDict(extra="forbid")
+
+    ordinal: int = Field(ge=0)
+    invocation_id: CadenaNoVacia
+    model_tool_call_id: str | None = None
+    tool_name: CadenaNoVacia
+    args_canonicos: dict[str, Any] = Field(default_factory=dict)
+
+
+class LLMToolBatch(BaseModel):
+    """Receta durable de UNA respuesta del LLM con `tool_calls` (NK4.7-bis).
+
+    Vive **dentro** de `U` (`U.tool_batch`); **no** es exclusivo de `tipo_unidad`
+    `TOOL`. La lista es durable e inmutable: prohibido reconstruirla regenerando el
+    LLM (regla 1).
+    """
+
+    model_config = ConfigDict(extra="forbid")
+
+    batch_id: CadenaNoVacia
+    response_identity: CadenaNoVacia
+    invocaciones: list[Invocacion] = Field(default_factory=list)
+
+    @model_validator(mode="after")
+    def _validar_ordinales(self) -> LLMToolBatch:
+        """Ordinales contiguos desde `0` y sin invocaciones duplicadas (NK4.7-bis).
+
+        Los `ordinal` son la posición en la respuesta (base 0, contiguos). Un
+        `invocation_id` repetido ⇒ `INVALID`.
+        """
+        ordinales = [inv.ordinal for inv in self.invocaciones]
+        if ordinales != list(range(len(ordinales))):
+            raise ValueError(
+                f"LLMToolBatch con ordinales no contiguos desde 0: {ordinales} (NK4.7-bis)"
+            )
+        ids = [inv.invocation_id for inv in self.invocaciones]
+        if len(set(ids)) != len(ids):
+            raise ValueError(f"LLMToolBatch con invocation_id repetidos: {ids} (NK4.7-bis)")
+        return self
+
+
+class ToolInvocationPlan(BaseModel):
+    """Plan de UNA invocación, publicado antes de su primer efecto físico (NK4.7-bis).
+
+    `U.tool_plans` es append-only. `mutante` se deriva de los efectos REALES
+    (NK4.7-quater), no de `modifica[]`.
+    """
+
+    model_config = ConfigDict(extra="forbid")
+
+    invocation_id: CadenaNoVacia
+    ordinal: int = Field(ge=0)
+    tool: CadenaNoVacia
+    args_canonicos: dict[str, Any] = Field(default_factory=dict)
+    mutante: bool
+    #: `effect_seq` de cada efecto de dominio previsto y de los appends pre-sellados.
+    efectos_previstos: list[int] = Field(default_factory=list)
+    effect_seq_base: int = Field(ge=0)
+    #: Envolvente canónica del `S.tool_result` a persistir (JSON canónico).
+    tool_result_canonico: dict[str, Any] = Field(default_factory=dict)
+    tool_result_effect_seq: int = Field(ge=0)
+    append_tool_call: EfectoPersistido
+    append_tool_result: EfectoPersistido
+
+
+class EntradaInventario(BaseModel):
+    """Entrada del inventario productivo capturado en el BEGIN (NK8.5)."""
+
+    model_config = ConfigDict(extra="forbid")
+
+    ruta_rel: CadenaNoVacia
+    kind: KindArtefacto
+    id_logico: CadenaNoVacia
+    campaña_id: str | None = None
+    clase_artefacto: Literal["fichero_por_id", "agregado", "stream", "sesion", "directorio"]
+    existe: bool
+    bytes: int = Field(ge=0)
+    #: OBLIGATORIA para artefactos existentes (NK8.5).
+    sha256: str | None = None
+    sha256_cabecera: str | None = None
+    frontera_confirmada: int | None = Field(ge=0, default=None)
+    forma: str | None = None
+    autoritativa: bool
+
+    @model_validator(mode="after")
+    def _validar_sha256_existente(self) -> EntradaInventario:
+        """`sha256` obligatoria para artefactos existentes (NK8.5).
+
+        La misma longitud no basta: dos contenidos de igual tamaño divergen en
+        huella ⇒ `ROTO`. Un artefacto existente sin `sha256` es inexpresable.
+        """
+        if self.existe and self.sha256 is None:
+            raise ValueError(
+                f"EntradaInventario existente sin sha256 ({self.ruta_rel}): obligatoria (NK8.5)"
+            )
+        return self
+
+
+class TestigoStorage(BaseModel):
+    """Evidencia durable del estado inicial del storage en el BEGIN (NK8.5).
+
+    Se captura para `TOOL`/`CONTROL_CIERRE`/`CONTROL_BOOTSTRAP`. Es **inmutable**
+    desde el BEGIN. Su `inventario` es el **único** mapa productivo (no hay lista
+    competidora).
+    """
+
+    model_config = ConfigDict(extra="forbid")
+
+    version_schema: int = 1
+    campaña_id: CadenaNoVacia
+    tipo_unidad: TipoUnidad
+    medida_en_begin: MedidaEnBegin
+    layout: dict[str, str]
+    artefactos_de_protocolo: list[str] = Field(default_factory=list)
+    operacion: dict[str, str] = Field(default_factory=dict)
+
+
+class MedidaEnBegin(BaseModel):
+    """Medida del storage en el BEGIN que el testigo sella (NK8.5)."""
+
+    model_config = ConfigDict(extra="forbid")
+
+    M_path: CadenaNoVacia
+    M_ausente: bool
+    #: Inventario productivo del scope EXACTO (único mapa productivo, NK8.5).
+    inventario: list[EntradaInventario] = Field(default_factory=list)
+    sesion_autoritativa: EntradaInventario | None = None
+    fronteras_confirmadas: FronterasConfirmadasTestigo
+
+
+class FronterasConfirmadasTestigo(BaseModel):
+    """Fronteras confirmadas que el BEGIN autoriza por artefacto (NK8.5)."""
+
+    model_config = ConfigDict(extra="forbid")
+
+    evento_tail: str | None = None
+    sesion_bytes: int | None = Field(ge=0, default=None)
+    narrativa_bytes: int | None = Field(ge=0, default=None)
+
+
+class TurnoPendiente(BaseModel):
+    """Unidad pendiente `U` (NK1.4): representación pura.
+
+    Modela **una** unidad todavía no confirmada. Partición discriminada `CLASE-A`/
+    `CLASE-B` por la **presencia** de las tres claves de preparación
+    (`commit_event`, `commit_event_orden`, `commit_target_sha256`), no por su valor
+    (R1-05-K1.3). La omisión es selectiva y explícita; **nunca** `exclude_none`
+    recursivo. El tipo de unidad y la fase legal se comprueban estructuralmente.
+    """
+
+    model_config = ConfigDict(extra="forbid")
+
+    version_schema: int = 1
+    #: Identidad de la UNIDAD (uuid4 hex), distinta del contador `M.turno` (NK1.10).
+    turno_tx_id: CadenaNoVacia
+    tipo_unidad: TipoUnidad
+    campaña_id: CadenaNoVacia
+    sesion_predecesora_id: str | None = None
+    sesion_objetivo_id: str | None = None
+    turno_base: int = Field(ge=0)
+    prueba_manifest: PruebaManifest
+    fronteras_iniciales: FronterasIniciales
+    sesion_predecesora_frontier: SessionFrontier | None = None
+    sesion_objetivo_frontier: SessionFrontier | None = None
+    fase_ejecucion: FaseEjecucion
+    clasificacion_storage: TestigoStorage | None = None
+    operaciones: list[Operacion] = Field(default_factory=list)
+    suboperaciones: list[Suboperacion] = Field(default_factory=list)
+    effects_enrolled: int = Field(ge=0, default=0)
+    #: `len(suboperaciones) - 1` si hay subops, `0` si no (NK1.4). Condicional.
+    commit_event_orden: int | None = None
+    #: Envolvente completa del `Evento` de commit. Condicional (sólo `CLASE-B`).
+    commit_event: dict[str, Any] | None = None
+    commit_target_sha256: str | None = None
+    tool_batch: LLMToolBatch | None = None
+    tool_plans: list[ToolInvocationPlan] = Field(default_factory=list)
+    estado: Literal["abierta"] = "abierta"
+
+    @model_validator(mode="after")
+    def _validar_clase_ab(self) -> TurnoPendiente:
+        """Partición `CLASE-A`/`CLASE-B` por PRESENCIA de las tres claves (K1.3).
+
+        - `CLASE-A`: las tres claves **ausentes** (no presentes con `null`).
+        - `CLASE-B`: las tres **presentes**, completas y coherentes.
+        - una o dos presentes ⇒ `INVALID`; `null` explícito ⇒ presencia ⇒ `INVALID`.
+        """
+        presentes = {clave for clave in CLAVES_PREPARACION if clave in self.model_fields_set}
+        if not presentes:
+            return self  # CLASE-A
+        if presentes != set(CLAVES_PREPARACION):
+            raise ValueError(
+                f"CLASE-B es todo-o-nada; claves presentes: {sorted(presentes)} (K1.3 regla 2)"
+            )
+        if self.commit_event is None or self.commit_target_sha256 is None:
+            raise ValueError("CLASE-B exige las tres claves con valor no nulo (K1.3 regla 1)")
+        return self
+
+    @model_validator(mode="after")
+    def _validar_fase_por_tipo(self) -> TurnoPendiente:
+        """La fase debe pertenecer al conjunto legal del tipo (NK3-ter regla 1)."""
+        legales = FASES_POR_TIPO[str(self.tipo_unidad)]
+        if self.fase_ejecucion not in legales:
+            raise ValueError(
+                f"fase {self.fase_ejecucion} ilegal para tipo_unidad {self.tipo_unidad} (NK3-ter)"
+            )
+        return self
+
+    @model_validator(mode="after")
+    def _validar_effect_seq(self) -> TurnoPendiente:
+        """`effect_seq` único y contiguo sobre TODOS los efectos (NK1.5-bis-2).
+
+        Operaciones y suboperaciones comparten el dominio: los `effect_seq` deben
+        ser exactamente `0..effects_enrolled-1`, sin huecos ni duplicados. Sólo se
+        comprueba la **representación** (el productor lo garantiza).
+        """
+        seqs = [op.efecto.effect_seq for op in self.operaciones if op.efecto is not None]
+        seqs += [sub.efecto.effect_seq for sub in self.suboperaciones]
+        esperado = list(range(self.effects_enrolled))
+        if sorted(seqs) != esperado:
+            raise ValueError(
+                f"effect_seq no contiguo/único: {sorted(seqs)} != {esperado} (NK1.5-bis-2 regla 3)"
+            )
+        return self
+
+
+def serializar_turno_pendiente(u: TurnoPendiente) -> dict[str, Any]:
+    """Serializa `U` con la omisión **selectiva y explícita** de las claves de preparación.
+
+    Regla R1-05-K1.3: en `CLASE-A` las tres claves (`commit_event`,
+    `commit_event_orden`, `commit_target_sha256`) **no existen** en el JSON; en
+    `CLASE-B` están **las tres**. Se hace un *dump* completo y se elimina la
+    **tupla exacta**, **nunca** `exclude_none` recursivo (que borraría los nullable
+    legítimos). El resultado es round-trip exacto con `TurnoPendiente.model_validate`.
+    """
+    datos = u.model_dump()
+    en_clase_a = all(clave not in u.model_fields_set for clave in CLAVES_PREPARACION)
+    if en_clase_a:
+        for clave in CLAVES_PREPARACION:
+            datos.pop(clave, None)
+    return datos
