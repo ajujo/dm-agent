@@ -370,6 +370,101 @@ def estado_partida(**over: Any) -> EstadoPartida:
     return EstadoPartida(**base)
 
 
+def testigo_minimo_desde_inventario(
+    *, tipo_unidad: str, campaña_id: str = CAMPAÑA, inventario: list[Any]
+) -> TestigoStorage:
+    """`TestigoStorage` cuyo `inventario` son las entradas del disco (W4).
+
+    A diferencia de `testigo_minimo` (inventario vacío), este helper sella el mapa
+    **exacto** capturado por `inventario_productivo`, como hace el BEGIN real. Se usa
+    para los tests de clean-abort que necesitan un baseline fiel al disco.
+    """
+    return TestigoStorage(
+        campaña_id=campaña_id,
+        tipo_unidad=tipo_unidad,  # type: ignore[arg-type]
+        medida_en_begin=MedidaEnBegin(
+            M_path=f"campañas/{campaña_id}/estado_partida.json",
+            M_ausente=tipo_unidad == "CONTROL_BOOTSTRAP",
+            inventario=inventario,
+            fronteras_confirmadas=FronterasConfirmadasTestigo(),
+        ),
+        layout={
+            "M_path": f"campañas/{campaña_id}/estado_partida.json",
+            "E_path": f"campañas/{campaña_id}/eventos.jsonl",
+            "S_path": RUTA_S,
+            "N_path": f"campañas/{campaña_id}/narrativa/entradas.jsonl",
+        },
+        operacion={"tool": "turno.confirmar", "tipo_evento": "turno_confirmado"},
+    )
+
+
+def u_con_testigo_y_efecto(
+    *,
+    tipo_unidad: str,
+    campaña_id: str = CAMPAÑA,
+    testigo: TestigoStorage | None,
+    efecto: EfectoPersistido | None,
+    sesion: str = SID,
+) -> TurnoPendiente:
+    """`U` CLASE-A mínima con testigo y (opcional) un único efecto en operación (W4).
+
+    La clase y la fase inicial se toman de NK3-ter; las roles de sesión se ajustan a
+    la clase (rotación vs no rotación). Sirve a los tests de aborto limpio, donde lo
+    relevante es el tipo, el testigo y el estado de los efectos.
+    """
+    from dm_agent.esquemas.unidad import FASES_POR_TIPO
+
+    rotacion = tipo_unidad in ("CONTROL_NUEVA", "CONTROL_BOOTSTRAP")
+    pre_id = None if tipo_unidad == "CONTROL_BOOTSTRAP" else sesion
+    obj_id = sesion
+    fr_pre = None if pre_id is None else frontera(session_id=pre_id, rol="sesion_predecesora")
+    fr_obj = None if rotacion else frontera(session_id=obj_id, rol="sesion_objetivo")
+    ops: list[Operacion] = []
+    enrolled = 0
+    if efecto is not None:
+        ops.append(Operacion(op_id="op:0", operation_seq=0, nombre="x", efecto=efecto))
+        enrolled = 1
+    fase = min(FASES_POR_TIPO[tipo_unidad], key=lambda f: 0)
+    # La fase inicial es la primera del conjunto legal del tipo (NK3-ter).
+    inicial = {
+        "NORMAL": FaseEjecucion.PREPARANDO,
+        "TOOL": FaseEjecucion.PREPARANDO,
+        "CONTROL_NUEVA": FaseEjecucion.CREANDO_OBJETIVO,
+        "CONTROL_CIERRE": FaseEjecucion.PRODUCIENDO_CIERRE,
+        "CONTROL_BOOTSTRAP": FaseEjecucion.CREANDO_OBJETIVO,
+    }[tipo_unidad]
+    del fase
+    manifiesto_u = (
+        PruebaManifest(existia=False, sha256=sha256(b""))
+        if tipo_unidad == "CONTROL_BOOTSTRAP"
+        else manifiesto(pre_id)
+    )
+    # Re-estampa el sobre del efecto con la identidad de ESTA U (los helpers W3 usan
+    # `tx_w3`; la `U` de W4 usa `tx_w4`). Es una fixture: el binding real lo garantiza el
+    # productor (N18).
+    if efecto is not None:
+        efecto.replay_envelope.turno_tx_id = "tx_w4"
+        efecto.replay_envelope.campaña_id = campaña_id
+    return TurnoPendiente(
+        turno_tx_id="tx_w4",
+        tipo_unidad=tipo_unidad,  # type: ignore[arg-type]
+        campaña_id=campaña_id,
+        sesion_predecesora_id=pre_id,
+        sesion_objetivo_id=obj_id,
+        turno_base=0,
+        prueba_manifest=manifiesto_u,
+        fronteras_iniciales=FronterasIniciales(
+            evento_tail=None, sesion_predecesora=fr_pre, narrativa_bytes=None
+        ),
+        sesion_predecesora_frontier=fr_pre,
+        sesion_objetivo_frontier=fr_obj,
+        fase_ejecucion=inicial,
+        clasificacion_storage=testigo,
+        operaciones=ops,
+        effects_enrolled=enrolled,
+    )
+
+
 __all__ = [
     "CAMPAÑA",
     "RUTA_N",
@@ -386,6 +481,8 @@ __all__ = [
     "sha256",
     "sobre",
     "testigo_minimo",
+    "testigo_minimo_desde_inventario",
     "u_bootstrap",
+    "u_con_testigo_y_efecto",
     "u_normal",
 ]
