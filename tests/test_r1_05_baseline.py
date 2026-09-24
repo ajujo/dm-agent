@@ -44,8 +44,6 @@ SIMBOLOS_R1_05_AUSENTES = (
     # W3 / W4 — validación, clasificación, recovery
     "validar_U",
     "atribuir_tail",
-    # W2b — inventario y clasificación de storage
-    "inventario_productivo",
     # W8a / W8b — FASE 0 y capacidad
     "validar_argumentos_herramienta",
 )
