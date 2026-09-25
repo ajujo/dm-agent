@@ -113,6 +113,23 @@ def _efectos_append_replayable_sobre(
     return seleccion
 
 
+def _es_prueba_replayable(e: EfectoPersistido) -> PruebaAppendReplayable:
+    """`PruebaAppendReplayable` del efecto, o `AssertionError` (invariante del filtro)."""
+    prueba = e.prueba
+    assert isinstance(prueba, PruebaAppendReplayable)
+    return prueba
+
+
+def _offset_final_esperado(e: EfectoPersistido) -> int:
+    """`offset_final_esperado` del append replayable (geometría de la atribución)."""
+    return _es_prueba_replayable(e).offset_final_esperado
+
+
+def _offset_inicial(e: EfectoPersistido) -> int:
+    """`offset_inicial` del append replayable (geometría de la atribución)."""
+    return _es_prueba_replayable(e).offset_inicial
+
+
 def atribuir_tail(
     u: TurnoPendiente,
     artifact: bytes,
@@ -126,6 +143,15 @@ def atribuir_tail(
     frontier.prefix_sha256`), los bytes `[F:P]` del artifact, los efectos PENDING de
     esa `U` sobre ese artifact y el orden global `effect_seq`. Si el prefijo no
     verifica, el gate es **externo** (NK1.3): no se llama a esta función.
+
+    **Selección GEOMÉTRICA de participantes (W6-C-01).** La frontera `F` representa
+    bytes ya cubiertos: un `APPEND` cuyo `offset_final_esperado <= F` está
+    **enteramente** antes o en `F` y **no participa** de la atribución del tail
+    `E[F:]`. La regla es geométrica, **no** de estado: no se filtra por
+    `estado != APPLIED` (un `APPLIED` con rango cubierto se omite; un efecto —APPLIED
+    o no— cuyo rango **invade** `F` por la izquierda, `offset_inicial < F <
+    offset_final_esperado`, es una inconsistencia y **falla cerrado**, jamás se
+    oculta).
 
     Args:
         u: la unidad cuyos efectos se adjudican.
@@ -147,7 +173,23 @@ def atribuir_tail(
             motivo=f"P={p} < F={f}: truncación, fallo de integridad (NK11.4-bis B)",
         )
 
-    efectos = _efectos_append_replayable_sobre(u, artifact_ref)
+    todos = _efectos_append_replayable_sobre(u, artifact_ref)
+    # Sólo puede reclamar bytes del tail [F:] quien termina DESPUÉS de F.
+    efectos = [e for e in todos if _offset_final_esperado(e) > f]
+    # Un efecto que empieza antes de F y termina después la INVADE: inconsistencia
+    # (la frontera confirmada corta su rango). Fail-closed, nunca omitido.
+    invasores = [e for e in efectos if _offset_inicial(e) < f]
+    if invasores:
+        mapa_invasion = {e.effect_seq: Clasificacion.UNDECIDABLE for e in efectos}
+        return ResultadoAtribucion(
+            estado=EstadoAtribucion.PARCIAL,
+            mapa=mapa_invasion,
+            cursor=f,
+            motivo=(
+                "un APPEND invade la frontera F (offset_inicial < F < offset_final): "
+                "inconsistencia, fail-closed (NK11.4-bis B)"
+            ),
+        )
 
     if p == f:
         # No hay cola pendiente: todos los efectos pendientes del artifact -> NOT_APPLIED.

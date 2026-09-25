@@ -293,3 +293,147 @@ def test_tail_posterior_tras_commit_no_se_confunde():
     u = _u_con_efectos(e)
     r = atribuir_tail(u, PREFIJO + seg + b"cola_de_otra_u\n", F, artifact_ref=fx.RUTA_S)
     assert r.estado is EstadoAtribucion.PARCIAL
+
+
+# --------------------------------------------------------------------------- #
+# W6-C-01 — APPENDS históricos APPLIED totalmente cubiertos por F no participan
+# del tail [F:]. Corrección geométrica (offset_final_esperado <= F).
+# --------------------------------------------------------------------------- #
+
+
+def test_historico_applied_antes_de_f_no_reclama_el_tail():
+    """Un APPEND APPLIED con `offset_final_esperado <= F` no compite por E[F:].
+
+    Reproducción directa de W6-C-01: e1 (APPLIED, [1:F]) + e2 (pendiente, [F:F+|A2|]).
+    Pre-fix e1 intenta reclamar A2 desde F y produce UNDECIDABLE; post-fix e1 se omite
+    geométricamente y e2 ⇒ APPLIED.
+    """
+    s1 = b"123456789\n"  # 9 bytes, ocupa [1:10]
+    f = len(s1) + 1  # 10
+    prefijo = b"0" + s1  # 10 bytes
+    a2 = b"hola\n"
+    e1 = fx.efecto_append(effect_seq=0, bytes_canonicos=s1, offset_inicial=1, estado="APPLIED")
+    e2 = fx.efecto_append(effect_seq=1, bytes_canonicos=a2, offset_inicial=f, identidad="op:1")
+    u = _u_con_efectos(e1, e2)
+    r = atribuir_tail(u, prefijo + a2, f, artifact_ref=fx.RUTA_S)
+    assert r.clasificacion_de(1) is Clasificacion.APPLIED, r.motivo
+    assert r.estado is EstadoAtribucion.COMPLETA
+
+
+def test_historico_applied_exactamente_en_f_no_consume_tail():
+    """`offset_final_esperado == F` ⇒ totalmente cubierto: no consume E[F:] (item 6)."""
+    s1 = b"abcdefgh\n"  # 9 bytes, [1:10]
+    f = 10
+    prefijo = b"0" + s1
+    a2 = b"tail\n"
+    e1 = fx.efecto_append(effect_seq=0, bytes_canonicos=s1, offset_inicial=1, estado="APPLIED")
+    e2 = fx.efecto_append(effect_seq=1, bytes_canonicos=a2, offset_inicial=f, identidad="op:1")
+    u = _u_con_efectos(e1, e2)
+    r = atribuir_tail(u, prefijo + a2, f, artifact_ref=fx.RUTA_S)
+    assert r.clasificacion_de(1) is Clasificacion.APPLIED
+    assert r.cursor == len(prefijo) + len(a2)
+
+
+def test_historico_applied_estrictamente_antes_de_f():
+    """`offset_final_esperado < F` ⇒ fuera de la atribución (item 7)."""
+    s1 = b"abc\n"  # [0:4)
+    f = 10
+    prefijo = s1 + b"xxxxxx"  # 10 bytes
+    a2 = b"zz\n"
+    e1 = fx.efecto_append(effect_seq=0, bytes_canonicos=s1, offset_inicial=0, estado="APPLIED")
+    e2 = fx.efecto_append(effect_seq=1, bytes_canonicos=a2, offset_inicial=f, identidad="op:1")
+    u = _u_con_efectos(e1, e2)
+    r = atribuir_tail(u, prefijo + a2, f, artifact_ref=fx.RUTA_S)
+    assert r.clasificacion_de(1) is Clasificacion.APPLIED
+
+
+def test_tres_appends_dos_applied_historicos_y_uno_pendiente():
+    """Dos históricos APPLIED cubiertos por F + un tercero pendiente (item 4)."""
+    s1, s2 = b"aa\n", b"bbbb\n"
+    a3 = b"ccc\n"
+    f = len(s1) + len(s2)
+    prefijo = s1 + s2
+    e1 = fx.efecto_append(effect_seq=0, bytes_canonicos=s1, offset_inicial=0, estado="APPLIED")
+    e2 = fx.efecto_append(
+        effect_seq=1, bytes_canonicos=s2, offset_inicial=len(s1), estado="APPLIED", identidad="op:1"
+    )
+    e3 = fx.efecto_append(effect_seq=2, bytes_canonicos=a3, offset_inicial=f, identidad="op:2")
+    u = _u_con_efectos(e1, e2, e3)
+    r = atribuir_tail(u, prefijo + a3, f, artifact_ref=fx.RUTA_S)
+    assert r.clasificacion_de(2) is Clasificacion.APPLIED, r.motivo
+
+
+def test_applied_que_invade_la_frontera_no_se_oculta():
+    """Un APPLIED con `offset_inicial < F < offset_final` (invade F) NO se omite por estado.
+
+    Debe producir fail-closed (item 5): no puede desaparecer silenciosamente ni declarar
+    APPLIED al pendiente.
+    """
+    prefijo = b"x" * 10
+    e1 = fx.efecto_append(
+        effect_seq=0,
+        bytes_canonicos=b"y" * 10,  # rango [5,15): invade F=10
+        offset_inicial=5,
+        estado="APPLIED",
+    )
+    e2 = fx.efecto_append(
+        effect_seq=1, bytes_canonicos=b"tail\n", offset_inicial=10, identidad="op:1"
+    )
+    u = _u_con_efectos(e1, e2)
+    r = atribuir_tail(u, prefijo + b"tail\n", 10, artifact_ref=fx.RUTA_S)
+    assert r.clasificacion_de(0) is not Clasificacion.APPLIED
+    assert r.clasificacion_de(1) is not Clasificacion.APPLIED
+    assert r.estado is not EstadoAtribucion.COMPLETA
+
+
+def test_duplicate_append_exacto_no_colapsa_en_aplicado():
+    """CRÍTICO: mismo APPEND ejecutado dos veces (`F + A + A`) ⇒ NO se colapsa en APPLIED.
+
+    El nuevo skip geométrico de históricos no puede ocultar bytes duplicados: el
+    cursor no llega a EOF ⇒ PARCIAL / UNDECIDABLE (nunca un `APPLIED` falso).
+    """
+    seg = b"hola\n"
+    e = fx.efecto_append(effect_seq=0, bytes_canonicos=seg, offset_inicial=F)
+    u = _u_con_efectos(e)
+    r = atribuir_tail(u, PREFIJO + seg + seg, F, artifact_ref=fx.RUTA_S)
+    assert r.clasificacion_de(0) is not Clasificacion.APPLIED
+    assert r.estado is EstadoAtribucion.PARCIAL
+
+
+def test_unclaimed_tail_no_se_acepta_por_skip_de_historicos():
+    """CRÍTICO: el skip de históricos NO convierte «ignorar lo anterior» en «aceptar tail ajeno»."""
+    s1 = b"123456789\n"
+    f = len(s1) + 1
+    prefijo = b"0" + s1
+    e1 = fx.efecto_append(effect_seq=0, bytes_canonicos=s1, offset_inicial=1, estado="APPLIED")
+    u = _u_con_efectos(e1, effects_enrolled=1)
+    # No hay efecto pendiente que reclame los bytes: deben seguir sin explicar.
+    r = atribuir_tail(u, prefijo + b"AJENO\n", f, artifact_ref=fx.RUTA_S)
+    assert r.estado is EstadoAtribucion.PARCIAL
+
+
+def test_wrong_bytes_same_length_no_aplicado():
+    """e2 espera A2; el tail trae B2 de igual longitud ⇒ NO APPLIED."""
+    s1 = b"123456789\n"
+    f = len(s1) + 1
+    prefijo = b"0" + s1
+    a2 = b"hola\n"
+    e1 = fx.efecto_append(effect_seq=0, bytes_canonicos=s1, offset_inicial=1, estado="APPLIED")
+    e2 = fx.efecto_append(effect_seq=1, bytes_canonicos=a2, offset_inicial=f, identidad="op:1")
+    u = _u_con_efectos(e1, e2)
+    b2 = b"XXXX\n"
+    r = atribuir_tail(u, prefijo + b2, f, artifact_ref=fx.RUTA_S)
+    assert r.clasificacion_de(1) is not Clasificacion.APPLIED
+
+
+def test_partial_append_no_se_completa_por_heuristica():
+    """e2 espera A2; el tail trae A2[:k] ⇒ fail-closed, sin completion heurística."""
+    s1 = b"123456789\n"
+    f = len(s1) + 1
+    prefijo = b"0" + s1
+    a2 = b"abcdef\n"
+    e1 = fx.efecto_append(effect_seq=0, bytes_canonicos=s1, offset_inicial=1, estado="APPLIED")
+    e2 = fx.efecto_append(effect_seq=1, bytes_canonicos=a2, offset_inicial=f, identidad="op:1")
+    u = _u_con_efectos(e1, e2)
+    r = atribuir_tail(u, prefijo + a2[:3], f, artifact_ref=fx.RUTA_S)
+    assert r.clasificacion_de(1) is not Clasificacion.APPLIED
