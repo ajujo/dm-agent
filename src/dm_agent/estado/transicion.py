@@ -52,6 +52,7 @@ from dm_agent.esquemas.aventura import Aventura, AventuraEstado, es_transicion_l
 from dm_agent.esquemas.campana import Campaña
 from dm_agent.esquemas.combate import CombateNarrativo
 from dm_agent.esquemas.entidades import EntidadBase
+from dm_agent.esquemas.estado import EstadoPartida
 from dm_agent.esquemas.evento import Evento  # noqa: F401  (re-export del esquema)
 from dm_agent.esquemas.ficha import Ficha
 from dm_agent.estado.combate import GestorCombateNarrativo
@@ -83,6 +84,11 @@ from dm_agent.memoria.entidades import GestorEntidadesNarrativas
 
 _SUBDIR_CAMPAÑAS = "campañas"
 _FICHERO_PENDIENTE = "transicion_pendiente.json"
+
+#: Nombre del fichero del manifest `M` y de su `ruta_rel` en el pendiente (`estado_partida.json`).
+#: Coincide con `_FICHERO_ESTADO` del dueño; se declara aquí para que la `ruta_rel` de la transición
+#: sea una constante nombrada (el conmutador la resuelve con la misma rama de `_ruta_del_pendiente`).
+_NOMBRE_META_ESTADO = "estado_partida.json"
 
 #: Nombre del fichero del contenedor, tal y como lo declara el **dueño** (`gestor.py`). El conmutador
 #: lo importa y no lo redeclara: la lexicografía del pendiente (`ruta_rel`) se escribe con el mismo
@@ -367,6 +373,44 @@ class GestorTransiciones:
         self._escribir_estado_ficha(campaña_id, texto, ficha.id)
         self._commit(paso, eventos_lista)
         return self.gestor.cargar_ficha(campaña_id, ficha.id)
+
+    def guardar_estado_confirmado(
+        self,
+        campaña_id: str,
+        estado: EstadoPartida,
+        eventos: Sequence[Evento],
+        *,
+        tool: str | None = None,
+    ) -> Path:
+        """Comita `M` (el punto jugable confirmado) con ≥1 evento, por R0-03 (W5/NK9/NK11.8).
+
+        Es la **única** transición R0-03 del COMMIT: escribe el `transicion_pendiente`
+        con la huella del texto de `M`, escribe `M` (paso 3, estado) y **después** apenda
+        los eventos (paso 5), en el orden real R0-03. Ese orden es exactamente el que
+        produce el estado intermedio `COMMIT_PENDIENTE` (`M == TARGET`, `C.id ∉ E`) si el
+        proceso cae entre ambos (NK9.4).
+
+        **Un solo dueño de la escritura de `M`:** el paso de estado delega en
+        `_escribir_por_texto` con el escritor `estado_partida`, que resuelve
+        `GestorEstado.escribir_estado_partida_por_texto` (primitivo atómico del dueño).
+        La tool `turno.confirmar` (NK11.8) es el llamador programático; el conmutador es
+        quien materializa la transición.
+
+        Devuelve la ruta del `M` escrito (el llamador lo relee para verificar el
+        round-trip en el COMMIT).
+        """
+        eventos_lista = self._preparar(campaña_id, eventos)
+        texto = self._validar(estado, _texto_de(estado))
+        paso = self._abrir(
+            campaña_id,
+            tool=tool or self._nombre_tool(eventos_lista, "turno.confirmar"),
+            ruta_rel=_NOMBRE_META_ESTADO,
+            huella=_huella(texto),
+            eventos=eventos_lista,
+        )
+        self._escribir_por_texto(_ESCRITORES_ESTADO, campaña_id, _NOMBRE_META_ESTADO, texto)
+        self._commit(paso, eventos_lista)
+        return self.gestor.ruta_estado_partida(campaña_id)
 
     def guardar_estado(
         self,

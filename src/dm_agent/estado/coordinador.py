@@ -29,6 +29,7 @@ de cardinalidad/llamador que el kernel exige en el propio BEGIN (NK3).
 from __future__ import annotations
 
 import hashlib
+import json
 import uuid
 from collections.abc import Callable, Mapping
 from dataclasses import dataclass
@@ -39,6 +40,7 @@ from typing import Any
 from pydantic import ValidationError
 
 from dm_agent.esquemas.estado import EstadoPartida
+from dm_agent.esquemas.evento import Evento
 from dm_agent.esquemas.unidad import (
     TIPOS_CON_TESTIGO,
     AfterStateSessionPrefix,
@@ -66,6 +68,23 @@ from dm_agent.estado.clasificacion_storage import (
     SUBDIR_SESIONES,
 )
 from dm_agent.estado.clasificadores import Clasificacion
+from dm_agent.estado.commit import (
+    ErrorCommit,
+    ErrorPrepareIlegal,
+    Preflight,
+    cobertura_contigua_eventos,
+    commit_event_de,
+    commit_event_orden,
+    construir_commit_event,
+    es_clase_b,
+    gate_completitud,
+    medir_prefijo_precommit,
+    preflight_commit,
+    recomponer_target,
+    resolver_target_para_preflight,
+    sha256_target,
+    validar_u_gate,
+)
 from dm_agent.estado.fronteras import construir_snapshot_aplicado, frontier_objetivo_esperado
 from dm_agent.estado.io import (
     actualizar_pending_atomico_durable,
@@ -155,6 +174,18 @@ class ResultadoRecovery:
     estado: EstadoRecovery
     escrituras: int = 0
     motivo: str = ""
+
+
+@dataclass(frozen=True)
+class ResultadoCommit:
+    """Resultado de `commit_unidad` (W5, NK9.2).
+
+    - `preflight`: la clasificación de `preflight_commit` (NK9.4) que decidió el cierre.
+    - `despachos`: cuántos despachos de `turno.confirmar` se hicieron (0 para `TARGET`).
+    """
+
+    preflight: Preflight
+    despachos: int = 0
 
 
 #: Ejecutor de replay inyectable (NK6.1 paso 2a). W4 **orquesta**: invoca este callable
@@ -1014,10 +1045,383 @@ class CoordinadorUnidad:
             operacion={"tool": "turno.confirmar", "tipo_evento": "turno_confirmado"},
         )
 
+    # -- W5: COMMIT (NK9/NK10) ---------------------------------------------- #
+
+    def reparar_r0_03(self) -> Any:
+        """Paso 1 del COMMIT: `reparar_transiciones(c)` (R0-03 SIEMPRE primero, NK9.1).
+
+        Reutiliza el mecanismo R0-03 existente: **no** se crea un recovery paralelo. Si
+        un `P` murió entre la escritura de estado y el append, `reparar` lo cierra por la
+        **huella** y apenda el evento desde el pendiente; la clasificación se hace
+        **después** de la reparación, desde cero. Jamás se evalúa `TARGET` antes de reparar.
+        """
+        return self._transiciones().reparar(self.campaña_id)
+
+    def _transiciones(self) -> Any:
+        """Conmutador R0-03 cableado sobre esta raíz (W5).
+
+        Se construye perezosamente y se **cachea** por instancia para no reabrir el
+        `GestorEstado` en cada llamada. El conmutador es el único escritor de `M`
+        (NK11.8): W5 no toca `estado_partida.json` por otra vía.
+        """
+        existente = getattr(self, "_transiciones_cache", None)
+        if existente is not None:
+            return existente
+        from dm_agent.estado.eventos import RegistroEventosEstado
+        from dm_agent.estado.gestor import GestorEstado
+        from dm_agent.estado.transicion import GestorTransiciones
+
+        gestor = GestorEstado(self.raiz)
+        transiciones = GestorTransiciones(gestor, RegistroEventosEstado(self.raiz))
+        gestor.cablear(transiciones)
+        self._transiciones_cache = transiciones
+        return transiciones
+
+    def _clasificar_todos_los_efectos(self, u: TurnoPendiente) -> tuple[bool, str]:
+        """Paso 2 del COMMIT: clasifica TODOS los efectos AHORA (NK9.2 paso 2).
+
+        La clasificación es la de W3 (vía ``clasificar_efecto`` de W4): la prueba manda,
+        el `estado` durable es una caché. Cualquier efecto en `INTENT`/`NOT_APPLIED`/
+        `UNDECIDABLE`/`INTEGRITY_ERROR`/`CORRUPTION` ⇒ no se prepara.
+        """
+        for efecto in _efectos_en_orden(u):
+            real = _clasificar_efecto(efecto, u, self)
+            if real is not Clasificacion.APPLIED:
+                return False, (
+                    f"efecto effect_seq={efecto.effect_seq} clasifica {real.value!r} != APPLIED "
+                    "(NK9.2 paso 2)"
+                )
+        return True, ""
+
+    def preparar_commit(
+        self,
+        u: TurnoPendiente,
+        *,
+        timestamp: str,
+        combate_activo_personaje: str | None = None,
+        fichas: list[str] | None = None,
+    ) -> TurnoPendiente:
+        """PREPARE (NK9.3): construye el `TARGET` y el `commit_event` y publica `CLASE-B`.
+
+        Orden estricto:
+
+        0. `PREPARE_LEGAL(U)` (NK6.4): completitud + todos los efectos `APPLIED`.
+        1. `TARGET := recomponer_target(U)` (NK9.5), EstadoPartida v2 COMPLETO, UNA vez.
+        2. `commit_event := construir_commit_event(U, TARGET, timestamp)` UNA vez; el `id`
+           es función pura de `(campaña_id, turno_tx_id)` y se deriva ANTES del `TARGET`
+           (SK-15): aquí `commit_id` se pasa a `recomponer_target`.
+        3. persistir en `U` (UNA escritura atómica durable): `commit_event`,
+           `commit_event_orden`, `commit_target_sha256` ⇒ `CLASE-A → CLASE-B`.
+
+        El `timestamp` se **recibe** sellado por el llamador (una vez) y se persiste en
+        `U.commit_event`: el reintento lo **lee**, nunca lo reconstruye (NK9.3).
+
+        Raises:
+            ErrorPrepareIlegal: `PREPARE_LEGAL` es falso (cero escrituras).
+            ErrorUnidadDesincronizada: el durable no coincide con `u` (autoridad W4).
+        """
+        # Paso 0: gate de completitud ANTES de construir nada.
+        legal, motivo = gate_completitud(u)
+        if not legal:
+            raise ErrorPrepareIlegal(motivo)
+        # Paso 0-bis: clasificar TODOS los efectos AHORA (la prueba manda).
+        ok_efectos, motivo_efectos = self._clasificar_todos_los_efectos(u)
+        if not ok_efectos:
+            raise ErrorPrepareIlegal(motivo_efectos)
+        # Paso 0-bis-2 (K-C2): condición (C) `validar_U` de PREPARE_LEGAL (NK6.4).
+        ok_val, motivo_val = validar_u_gate(u, self.campaña_id)
+        if not ok_val:
+            raise ErrorPrepareIlegal(motivo_val)
+        # Paso 4-bis (K-C1): COBERTURA CONTIGUA del prefijo `E[0:O]` (NK9.2 4-bis/NK7.2).
+        # Se mide `O` (= inicio del commit event) antes de construir el TARGET.
+        o_precommit = medir_prefijo_precommit(self.ruta_campaña / FICHERO_EVENTOS).offset
+        ok_cob, motivo_cob = cobertura_contigua_eventos(u, self.raiz, o=o_precommit)
+        if not ok_cob:
+            raise ErrorPrepareIlegal("COMMIT BLOQUEADO: " + motivo_cob)
+
+        # SK-15: el `id` del commit es función pura y se deriva ANTES del TARGET.
+        from dm_agent.nucleo.identidad import commit_event_id
+
+        commit_id = commit_event_id(self.campaña_id, u.turno_tx_id)
+
+        # Paso 1: TARGET (NK9.5), UNA vez.
+        target_rec = recomponer_target(
+            u,
+            self.raiz,
+            commit_id=commit_id,
+            combate_activo_personaje=combate_activo_personaje,
+            fichas=fichas,
+        )
+
+        # Paso 2: commit_event canónico UNA vez (NK9.3).
+        evento = construir_commit_event(u, target_rec.estado, timestamp=timestamp)
+
+        # Paso 3: publicar CLASE-A -> CLASE-B en UNA escritura atómica durable.
+        actual = self._cargar_actual_exigiendo(u)
+        nuevo = actual.model_copy(deep=True)
+        nuevo.commit_event = json.loads(evento.model_dump_json())
+        nuevo.commit_event_orden = commit_event_orden(actual)
+        nuevo.commit_target_sha256 = sha256_target(target_rec.estado)
+        self._publicar_unidad(nuevo, base_esperada=actual)
+        return nuevo
+
+    def recomponer_target(
+        self,
+        u: TurnoPendiente,
+        *,
+        commit_id: str,
+        combate_activo_personaje: str | None = None,
+        fichas: list[str] | None = None,
+    ) -> Any:
+        """Recompone el `TARGET` (NK9.5) — acceso público para tests y preflight."""
+        return recomponer_target(
+            u,
+            self.raiz,
+            commit_id=commit_id,
+            combate_activo_personaje=combate_activo_personaje,
+            fichas=fichas,
+        )
+
+    def preflight_commit(self, u: TurnoPendiente) -> Any:
+        """`preflight_commit(c, U)` (NK9.4) sobre el `TARGET` recomputado desde `U`.
+
+        El `TARGET` se **recomputa** (es recomputable, no se persiste; NK9.5) con el
+        `commit_id` ya persistido en `U.commit_event`, y se clasifica contra el disco
+        AHORA. Devuelve un ``Preflight``.
+        """
+        if not es_clase_b(u):
+            return Preflight.INVALID
+        evento = commit_event_de(u)
+        target_rec = resolver_target_para_preflight(u, self.raiz, commit_id=evento.id)
+        return preflight_commit(u, self.raiz, target=target_rec.estado, commit_event=evento)
+
+    def commit_unidad(
+        self,
+        u: TurnoPendiente,
+        *,
+        timestamp: str,
+        combate_activo_personaje: str | None = None,
+        fichas: list[str] | None = None,
+    ) -> ResultadoCommit:
+        """COMMIT completo de una unidad (NK9.2) — orquesta R0-03, verifica y limpia.
+
+        Orden real, sin ambigüedad (SK-15/F-08):
+
+        1. `reparar_r0_03()` (SIEMPRE primero).
+        2. gate de completitud + clasificación de todos los efectos.
+        3. si `U` es `CLASE-A` ⇒ `PREPARE` (construye TARGET + commit_event, publica
+           `CLASE-B`); si ya es `CLASE-B` (reintento) ⇒ **no** se reconstruye nada.
+        4. `preflight_commit` ⇒ PREDECESSOR / COMMIT_PENDIENTE / TARGET / INVALID.
+        5. despacho (o no) de `turno.confirmar` con el `commit_event` **persistido**.
+        6. verificar `M == TARGET`, `verificar_commit_event_confirmado(M, E)` y el binding
+           byte a byte `E[C.id] === U.commit_event`.
+        7. `unlink U` **EL ÚLTIMO** (`eliminar_pending_durable` + `fsync(dir)`).
+
+        **Idempotente:** un `TARGET` exacto ⇒ cero re-despacho; un `COMMIT_PENDIENTE` ⇒
+        se completa el append del **MISMO** evento persistido (cero reconstrucción).
+        """
+        # Paso 1: R0-03 SIEMPRE primero (NK9.1).
+        self.reparar_r0_03()
+
+        actual = self._cargar_actual_exigiendo(u)
+
+        # Paso 1-bis-2 (K-C2): condición (C) `validar_U` de PREPARE_LEGAL (NK6.4),
+        # aplicada TAMBIÉN en el camino de recovery/COMMIT_PENDIENTE: ningún path de
+        # recovery puede confirmar una unidad cuya forma `validar_U` rechaza.
+        ok_val, motivo_val = validar_u_gate(actual, self.campaña_id)
+        if not ok_val:
+            raise ErrorPrepareIlegal(motivo_val)
+
+        if not es_clase_b(actual):
+            legal, motivo = gate_completitud(actual)
+            if not legal:
+                raise ErrorPrepareIlegal(motivo)
+            ok_efectos, motivo_efectos = self._clasificar_todos_los_efectos(actual)
+            if not ok_efectos:
+                raise ErrorPrepareIlegal(motivo_efectos)
+            actual = self.preparar_commit(
+                actual,
+                timestamp=timestamp,
+                combate_activo_personaje=combate_activo_personaje,
+                fichas=fichas,
+            )
+
+        evento = commit_event_de(actual)
+        target_rec = resolver_target_para_preflight(
+            actual,
+            self.raiz,
+            commit_id=evento.id,
+            combate_activo_personaje=combate_activo_personaje,
+            fichas=fichas,
+        )
+        # Paso 4-bis (K-C1): COBERTURA CONTIGUA del prefijo `E[0:O]` (NK9.2 4-bis/NK7.2),
+        # también en el camino de recovery (COMMIT_PENDIENTE/TARGET). `O` es el offset
+        # persistido del TARGET (resuelto por `resolver_target_para_preflight`).
+        o_precommit = target_rec.estado.eventos_byte_offset or 0
+        ok_cob, motivo_cob = cobertura_contigua_eventos(actual, self.raiz, o=o_precommit)
+        if not ok_cob:
+            raise ErrorPrepareIlegal("COMMIT BLOQUEADO: " + motivo_cob)
+
+        estado_preflight = preflight_commit(
+            actual, self.raiz, target=target_rec.estado, commit_event=evento
+        )
+
+        despachos = 0
+        if estado_preflight is Preflight.INVALID:
+            raise ErrorCommit("preflight INVALID: RECOVERY_REQUIRED (cero escrituras, NK9.4)")
+        if estado_preflight is Preflight.PREDECESSOR:
+            # Un despacho con el evento persistido (cero reconstrucción).
+            self._despachar_confirmar(target_rec.estado, evento)
+            despachos = 1
+        elif estado_preflight is Preflight.COMMIT_PENDIENTE:
+            # Completar el append del MISMO evento persistido (orden R0-03).
+            self._completar_commit_pendiente(actual, evento)
+            despachos = 1
+        # TARGET ⇒ cero despacho (no-op verificado, NK9.7).
+
+        # Paso 6: verificación EXACTA contra el disco.
+        self._verificar_commit(actual, target_rec.estado, evento)
+
+        # Paso 7: unlink U EL ÚLTIMO (idempotente, NK9.7).
+        eliminar_pending_durable(self.ruta_pending)
+        return ResultadoCommit(preflight=estado_preflight, despachos=despachos)
+
+    def _despachar_confirmar(self, target: EstadoPartida, evento: Evento) -> None:
+        """Despacho del PREDECESSOR: una llamada a `turno.confirmar` vía R0-03 (NK11.8).
+
+        La tool se instancia/importa **directamente** (no vía `RegistroHerramientas`):
+        la vía programática interna que W8b hará inalcanzable desde `/tool`/LLM.
+        """
+        from dm_agent.herramientas.turno import TurnoConfirmar
+
+        tool = TurnoConfirmar(self._transiciones())
+        resultado = tool.ejecutar(
+            None,
+            campaña_id=self.campaña_id,
+            target=target,
+            eventos=[evento],
+            tipo_unidad=str(self.leer_unidad().tipo_unidad),
+            turno_tx_id=self.leer_unidad().turno_tx_id,
+        )
+        if not resultado.ok:
+            raise ErrorCommit(f"turno.confirmar falló: {resultado.errores} (NK11.8)")
+
+    def _completar_commit_pendiente(self, u: TurnoPendiente, evento: Evento) -> None:
+        """COMMIT_PENDIENTE: R0-03 completa el append del MISMO evento persistido.
+
+        El orden real R0-03 escribió `M` **antes** del evento; si el proceso cayó entre
+        ambos, `M == TARGET` y `E` termina en `O` con `C.id ∉ E`. Se completa por la
+        **misma** maquinaria R0-03 (`registrar_evento` de la reparación), con el evento
+        **persistido** en `U.commit_event`: **cero** reconstrucción, cero nuevo
+        `id`/`timestamp` (NK9.4/NK9.7).
+
+        **No duplicate commit event:** antes de apendar se re-observa `E`; si el evento
+        canónico YA está exactamente en `O`, no se añade de nuevo.
+        """
+        if self._evento_ya_en_o(u, evento):
+            return
+        self._transiciones().registrar_evento(self.campaña_id, evento)
+
+    def _evento_ya_en_o(self, u: TurnoPendiente, evento: Evento) -> bool:
+        """¿El commit event canónico YA está exactamente en `O`? (anti-duplicado)."""
+        ruta_e = self.ruta_campaña / FICHERO_EVENTOS
+        datos = ruta_e.read_bytes() if ruta_e.exists() else b""
+        objetivo = resolver_target_para_preflight(
+            u, self.raiz, commit_id=evento.id
+        ).estado.eventos_byte_offset
+        if objetivo is None or objetivo > len(datos):
+            return False
+        if objetivo > 0 and datos[objetivo - 1 : objetivo] != b"\n":
+            return False
+        fin = datos.find(b"\n", objetivo)
+        if fin == -1:
+            return False
+        linea = datos[objetivo : fin + 1]
+        return linea.rstrip(b"\n") == evento.model_dump_json().encode("utf-8")
+
+    def _verificar_commit(self, u: TurnoPendiente, target: EstadoPartida, evento: Evento) -> None:
+        """Paso 9: verificación EXACTA (NK9.2 paso 9).
+
+        - `M` cargado == `TARGET` (round-trip, TODOS los campos canónicos);
+        - `verificar_commit_event_confirmado(M, E)` (W3, NK1.3 r.1-bis);
+        - `E[commit_event.id] === U.commit_event` byte a byte (mientras `U` existe);
+        - `len(S)`/`len(N)` == los confirmados.
+        """
+        from dm_agent.estado.ancla_commit import verificar_commit_event_confirmado
+
+        ruta_m = self.ruta_campaña / FICHERO_ESTADO
+        if not ruta_m.is_file():
+            raise ErrorCommit("M no existe tras el despacho del COMMIT (NK9.2 paso 9)")
+        m = EstadoPartida.model_validate_json(ruta_m.read_text(encoding="utf-8"))
+        if m.model_dump() != target.model_dump():
+            raise ErrorCommit(
+                "M cargado != TARGET (round-trip, NK9.2 paso 9): el commit no dejó el "
+                "punto confirmado esperado"
+            )
+        ruta_e = self.ruta_campaña / FICHERO_EVENTOS
+        e_bytes = ruta_e.read_bytes() if ruta_e.exists() else b""
+        ancla = verificar_commit_event_confirmado(m, e_bytes)
+        if not ancla.ok:
+            raise ErrorCommit(f"verificar_commit_event_confirmado ROTO: {ancla.motivo}")
+        if not _evento_byte_a_byte_en_e(u, e_bytes, evento):
+            raise ErrorCommit("E[commit_event.id] !== U.commit_event byte a byte (NK9.4 TARGET)")
+        if not _longitudes_confirmadas_ok(u, target, self.raiz):
+            raise ErrorCommit("len(S)/len(N) != confirmados (NK9.2 paso 9)")
+
 
 # --------------------------------------------------------------------------- #
 # Helpers de serialización y de efectos (puros)
 # --------------------------------------------------------------------------- #
+
+
+# --------------------------------------------------------------------------- #
+# Helpers W5 del COMMIT (puros)
+# --------------------------------------------------------------------------- #
+
+
+def _efectos_en_orden(u: TurnoPendiente) -> list[EfectoPersistido]:
+    """Todos los efectos de `U` en orden `effect_seq` (NK1.5-bis-2)."""
+    efectos = [op.efecto for op in u.operaciones if op.efecto is not None]
+    efectos += [sub.efecto for sub in u.suboperaciones]
+    efectos.sort(key=lambda e: e.effect_seq)
+    return efectos
+
+
+def _evento_byte_a_byte_en_e(u: TurnoPendiente, e_bytes: bytes, evento: Evento) -> bool:
+    """¿El registro de `E` con `evento.id` es byte a byte igual a `U.commit_event`?
+
+    Binding fuerte mientras `U` existe (NK9.4 TARGET). La representación canónica de `E`
+    es `Evento.model_dump_json()`; se compara contra los bytes físicos de la línea.
+    """
+    esperado = evento.model_dump_json().encode("utf-8")
+    inicio = 0
+    while inicio < len(e_bytes):
+        fin = e_bytes.find(b"\n", inicio)
+        if fin == -1:
+            fin = len(e_bytes)
+        linea = e_bytes[inicio:fin]
+        try:
+            crudo = json.loads(linea.decode("utf-8"))
+        except (json.JSONDecodeError, UnicodeDecodeError):
+            inicio = fin + 1
+            continue
+        if isinstance(crudo, dict) and crudo.get("id") == evento.id:
+            return linea == esperado
+        inicio = fin + 1
+    return False
+
+
+def _longitudes_confirmadas_ok(u: TurnoPendiente, target: EstadoPartida, raiz: Path) -> bool:
+    """`len(S)`/`len(N)` == los confirmados por el `TARGET` (NK9.2 paso 9)."""
+    if target.sesion_id is None:
+        return False
+    ruta_s = raiz / SUBDIR_SESIONES / f"{target.sesion_id}.jsonl"
+    datos_s = ruta_s.read_bytes() if ruta_s.exists() else b""
+    if len(datos_s) != target.sesion_bytes_confirmados:
+        return False
+    ruta_n = raiz / SUBDIR_CAMPAÑAS / u.campaña_id / "narrativa" / "entradas.jsonl"
+    datos_n = ruta_n.read_bytes() if ruta_n.exists() else b""
+    return len(datos_n) == target.narrativa_bytes_confirmados
 
 
 def _serializar(u: TurnoPendiente) -> str:
