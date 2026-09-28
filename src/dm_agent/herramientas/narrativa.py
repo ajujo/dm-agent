@@ -66,6 +66,17 @@ class _ToolNarrativaRegistrar(_ToolNarrativaBase):
             return ResultadoHerramienta(
                 ok=False, errores=["faltan 'campaña_id', 'tipo' y/o 'contenido'"]
             )
+        if tipo == "transicion_escena":
+            # NK9.5/K1.10: `transicion_escena` es un apéndice estructurado con
+            # `tags[1]` = destino normalizado; lo produce `escena.transicionar` y **no**
+            # se registra por la vía narrativa genérica (perdería el binding del destino).
+            return ResultadoHerramienta(
+                ok=False,
+                errores=[
+                    "'transicion_escena' no se registra con 'narrativa.registrar': usa "
+                    "'escena.transicionar' (NK9.5/K1.10)"
+                ],
+            )
         extra = {
             k: args[k] for k in _CAMPOS_ENTRADA if k in args and k not in ("tipo", "contenido")
         }

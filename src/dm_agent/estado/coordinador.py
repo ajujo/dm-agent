@@ -42,7 +42,11 @@ from pydantic import ValidationError
 from dm_agent.esquemas.estado import EstadoPartida
 from dm_agent.esquemas.evento import Evento
 from dm_agent.esquemas.unidad import (
+    TIPO_COMMIT_POR_CLASE,
     TIPOS_CON_TESTIGO,
+    AfterStateCreatedArtifact,
+    AfterStateEventSet,
+    AfterStateNarrativaPrefix,
     AfterStateSessionPrefix,
     DueñoEscritor,
     EfectoPersistido,
@@ -51,6 +55,8 @@ from dm_agent.esquemas.unidad import (
     FronterasIniciales,
     MedidaEnBegin,
     Operacion,
+    PruebaAppendReplayable,
+    PruebaCreate,
     PruebaManifest,
     ReplayEnvelope,
     RepresentacionManifest,
@@ -196,6 +202,152 @@ class ResultadoCommit:
 EjecutorReplay = Callable[[EfectoPersistido], None]
 
 
+@dataclass(frozen=True)
+class EfectoPreparado:
+    """Handle de un efecto ya **inscrito durablemente** como `INTENT` (W6).
+
+    Devuelto por los productores W6 (`preparar_s_*`/`preparar_n`/`preparar_evento`/
+    `preparar_create`). Es la frontera explícita entre **PREPARAR** (INTENT durable, NK4.6)
+    y **EJECUTAR** (efecto físico): `ejecutar_efecto` y `publicar_efecto` consumen este
+    handle y **derivan** el efecto del `U` durable por `effect_seq` (nunca de un intent
+    reconstruido libremente).
+
+    Los campos `clase`/`writer_family` permiten **verificar** que el efecto durable es el
+    que el handle cree ejecutar (fail-closed ante binding roto).
+    """
+
+    effect_seq: int
+    clase: str
+    writer_family: str
+
+
+#: Escritores FÍSICOS por familia (vocabulario CERRADO, NK1.7-bis). Un writer fuera de
+#: esta tabla es error de configuración/spec (fail-closed), nunca un no-op silencioso.
+_FAMILIAS_FISICAS: frozenset[str] = frozenset(
+    {
+        "Sesion",
+        "GestorMemoriaNarrativa.registrar_entrada",
+        "RegistroEventosEstado",
+        "crear_sesion_estricta",
+    }
+)
+
+
+def ejecutar_efecto_fisico(efecto: EfectoPersistido, raiz: Path, campaña_id: str) -> None:
+    """Productor físico ÚNICO de un efecto (W6): normal y replay comparten esta función.
+
+    Deriva **todo** del registro durable (el efecto), nunca de RAM:
+
+    - `APPEND_BACKED`: escribe **exactamente** `payload_destino` con el writer de la
+      familia (`Sesion` o `GestorMemoriaNarrativa.registrar_entrada`); verifica el binding
+      `payload_destino == bytes_canonicos_hex` (NK1.5-ter) antes de tocar disco.
+    - `EVENT_BACKED`: apenda cada evento con `RegistroEventosEstado`, usando los bytes
+      sellados en `after_state_esperado` (EVENT_SET) cuando están disponibles; el mismo
+      `id` con distinto payload es `EventoDivergente` (no se corrige).
+    - `CREATE_BACKED`: `Sesion.crear_estricta` con `O_EXCL` y los bytes de la cabecera
+      sellados (sin reapertura).
+
+    El **retorno** no decide nada: la adjudicación (W2b/W3) y la publicación `APPLIED`
+    (W4) son posteriores y externas a esta función.
+
+    Raises:
+        ErrorProductorUnidad: clase/familia desconocida, binding de bytes roto, o el
+            writer real falla (p. ej. `ErrorCreacionSesion`/`EventoDivergente`).
+    """
+    familia = str(efecto.replay_envelope.dueño_escritor.writer_family)
+    if familia not in _FAMILIAS_FISICAS:  # pragma: no cover - vocabulario cerrado
+        raise ErrorProductorUnidad(f"familia de writer desconocida {familia!r} (fail-closed)")
+
+    if efecto.clase == "APPEND_BACKED":
+        prueba = efecto.prueba
+        if not isinstance(prueba, PruebaAppendReplayable):
+            raise ErrorProductorUnidad(
+                "APPEND_BACKED exige PruebaAppendReplayable para ejecutarse (NK1.6)"
+            )
+        payload = efecto.replay_envelope.payload_destino
+        if payload is None:
+            raise ErrorProductorUnidad("APPEND_BACKED sin payload_destino (NK1.7-bis)")
+        datos = bytes.fromhex(payload)
+        if datos != bytes.fromhex(prueba.bytes_canonicos_hex):
+            raise ErrorProductorUnidad(
+                "payload_destino != bytes_canonicos_hex: dos autoridades de bytes que "
+                "discrepan (NK1.5-ter, fail-closed)"
+            )
+        ruta = raiz / prueba.artefacto
+        if familia == "Sesion":
+            from dm_agent.persistencia.sesion import Sesion
+
+            Sesion(ruta).escribir_bytes_exactos(datos)
+        elif familia == "GestorMemoriaNarrativa.registrar_entrada":
+            from dm_agent.memoria.narrativa import GestorMemoriaNarrativa
+
+            GestorMemoriaNarrativa(raiz).escribir_bytes_entrada(ruta, datos)
+        else:  # pragma: no cover - familia APPEND no-Sesion/N
+            raise ErrorProductorUnidad(
+                f"familia {familia!r} no es un writer APPEND real (fail-closed)"
+            )
+        return
+
+    if efecto.clase == "EVENT_BACKED":
+        if familia != "RegistroEventosEstado":
+            raise ErrorProductorUnidad(
+                f"EVENT_BACKED con familia {familia!r} != RegistroEventosEstado (fail-closed)"
+            )
+        from dm_agent.estado.eventos import RegistroEventosEstado
+
+        registro = RegistroEventosEstado(raiz)
+        prueba = efecto.prueba
+        assert hasattr(prueba, "eventos")
+        after = efecto.replay_envelope.after_state_esperado
+        sellados = list(after.eventos_esperados) if isinstance(after, AfterStateEventSet) else []
+        for indice, evento in enumerate(prueba.eventos):
+            if indice < len(sellados):
+                datos = (sellados[indice] + "\n").encode("utf-8")
+            else:  # pragma: no cover - EVENT_SET canónico siempre lo aporta
+                datos = registro.bytes_de_evento(evento)
+            registro.escribir_bytes_evento(campaña_id, evento, datos)
+        return
+
+    if efecto.clase == "CREATE_BACKED":
+        if familia != "crear_sesion_estricta":
+            raise ErrorProductorUnidad(
+                f"CREATE_BACKED con familia {familia!r} != crear_sesion_estricta (fail-closed)"
+            )
+        prueba = efecto.prueba
+        assert isinstance(prueba, PruebaCreate)
+        from dm_agent.persistencia.sesion import Sesion
+
+        Sesion.crear_estricta(
+            raiz / SUBDIR_SESIONES,
+            id=prueba.id_esperado,
+            campaña_id=campaña_id,
+            bytes_cabecera=bytes.fromhex(prueba.cabecera_bytes_hex),
+        )
+        return
+
+    raise ErrorProductorUnidad(  # pragma: no cover - clase cerrada
+        f"clase de efecto desconocida {efecto.clase!r} (fail-closed)"
+    )
+
+
+class EjecutorReplayReal:
+    """`EjecutorReplay` productivo W6: dispatcha al **mismo** productor físico.
+
+    Es un adaptador fino (sin estado global, sin singleton): el coordinador lo recibe por
+    **inyección explícita** (`CoordinadorUnidad(..., ejecutor_replay=…)`). Tanto el camino
+    normal (`CoordinadorUnidad.ejecutar_efecto`) como la recuperación (`recover_effect`)
+    llaman a `ejecutar_efecto_fisico` sobre el **mismo** efecto durable, de modo que sus
+    efectos físicos son idénticos por construcción.
+    """
+
+    def __init__(self, raiz: Path | str, campaña_id: str) -> None:
+        self.raiz = Path(raiz)
+        self.campaña_id = campaña_id
+
+    def __call__(self, efecto: EfectoPersistido) -> None:
+        ejecutar_efecto_fisico(efecto, self.raiz, self.campaña_id)
+
+
 class ContextoUnidad:
     """Contexto transaccional de la unidad (NK4.6): `ctx.tx`.
 
@@ -272,11 +424,18 @@ class ContextoUnidad:
         after_state: Any | None = None,
         escena_origen: str | None = None,
         escena_destino_normalizada: str | None = None,
+        writer_family: str | None = None,
     ) -> str:
         """Productor A (NK4.3): una `Operacion` dueña de UN efecto.
 
         Deriva `op_id`, `operation_seq` y `effect_seq` internamente; construye el sobre
         con esa identidad y publica `U` en **una** escritura atómica. Devuelve `op_id`.
+
+        `writer_family` permite resolver el dueño real cuando la clase no basta (p. ej.
+        un `APPEND_BACKED` sobre `N`, cuya familia es
+        `GestorMemoriaNarrativa.registrar_entrada`, no `Sesion`): W6 lo usa para no
+        contaminar el vocabulario cerrado de familias. Si es `None`, se usa el default de
+        la clase.
         """
         u = self._leer()
         base = u.model_copy(deep=True)
@@ -292,6 +451,7 @@ class ContextoUnidad:
             after_state=after_state,
             escena_origen=escena_origen,
             escena_destino_normalizada=escena_destino_normalizada,
+            writer_family=writer_family,
         )
         u.operaciones.append(
             Operacion(
@@ -318,6 +478,7 @@ class ContextoUnidad:
         after_state: Any | None = None,
         escena_origen: str | None = None,
         escena_destino_normalizada: str | None = None,
+        writer_family: str | None = None,
     ) -> str:
         """Productor B (NK4.2): una `Suboperacion` con efecto completo.
 
@@ -344,6 +505,7 @@ class ContextoUnidad:
             after_state=after_state,
             escena_origen=escena_origen,
             escena_destino_normalizada=escena_destino_normalizada,
+            writer_family=writer_family,
         )
         u.suboperaciones.append(
             Suboperacion(
@@ -515,14 +677,16 @@ class ContextoUnidad:
         after_state: Any | None,
         escena_origen: str | None,
         escena_destino_normalizada: str | None,
+        writer_family: str | None = None,
     ) -> EfectoPersistido:
         prueba_final = _prueba_de_clase(clase, prueba=prueba, eventos=eventos)
         datos = dict(datos_replay or {})
         after_state_final = _after_state_final(after_state, datos, identidad)
+        familia = writer_family or _FAMILIA_POR_CLASE[clase]
         sobre = ReplayEnvelope(
             modo_replay=_modo_por_clase(clase, datos),  # type: ignore[arg-type]
             dueño_escritor=DueñoEscritor(
-                writer_family=_FAMILIA_POR_CLASE[clase],  # type: ignore[arg-type]
+                writer_family=familia,  # type: ignore[arg-type]
                 schema_version=1,
             ),
             effect_kind=datos.get("effect_kind", "operacion"),
@@ -1044,6 +1208,446 @@ class CoordinadorUnidad:
             },
             operacion={"tool": "turno.confirmar", "tipo_evento": "turno_confirmado"},
         )
+
+    # -- W6: productores S / N / E / CREATE (INTENT → efecto → APPLIED) ----- #
+
+    def _ctx(self) -> ContextoUnidad:
+        """Contexto transaccional vigente (W6 exige BEGIN/JOIN previo, NK4.6 regla 6)."""
+        if self._contexto is None:
+            raise ErrorProgramacionUnidad(
+                "W6 exige un contexto de unidad (BEGIN/JOIN) antes de preparar efectos"
+            )
+        return self._contexto
+
+    def _handle_de(self, identidad: str) -> EfectoPreparado:
+        """Handle del efecto durable con esa identidad (`op_id`/`subop_id`).
+
+        Lee el `U` durable (no un intent en RAM): la identidad del dueño es la que el
+        productor acaba de derivar. Unión entre PREPARE y EXECUTE.
+        """
+        u = self.leer_unidad()
+        for dueno in list(u.operaciones) + list(u.suboperaciones):
+            efecto = dueno.efecto
+            if efecto is not None and efecto.replay_envelope.identidad == identidad:
+                return EfectoPreparado(
+                    effect_seq=efecto.effect_seq,
+                    clase=efecto.clase,
+                    writer_family=str(efecto.replay_envelope.dueño_escritor.writer_family),
+                )
+        raise ErrorProductorUnidad(f"no se encontró el efecto preparado {identidad!r} (W6)")
+
+    def _efecto_y_verificar(
+        self, preparado: EfectoPreparado
+    ) -> tuple[TurnoPendiente, EfectoPersistido]:
+        """Carga el `U` durable y verifica que el handle casa con el efecto (fail-closed)."""
+        u = self.leer_unidad()
+        efecto = _efecto_por_seq(u, preparado.effect_seq)
+        familia = str(efecto.replay_envelope.dueño_escritor.writer_family)
+        if efecto.clase != preparado.clase or familia != preparado.writer_family:
+            raise ErrorProductorUnidad(
+                f"handle {preparado.clase}/{preparado.writer_family!r} no casa con el efecto "
+                f"durable {efecto.clase}/{familia!r} (fail-closed, W6)"
+            )
+        return u, efecto
+
+    def _base_offset(self, u: TurnoPendiente, artefacto: str, disco: int) -> int:
+        """Offset inicial de un nuevo append SOBRE `artefacto` (autoridad del prefijo).
+
+        Es el máximo entre la longitud física observada y el `offset_final_esperado` de los
+        `APPEND_BACKED` REPLAYABLE ya inscritos en esta `U` sobre el mismo artefacto. En el
+        camino canónico (cada append ejecutado/publicado antes del siguiente) ese máximo es
+        la longitud física. Un valor **mayor** que la longitud física significa que el nuevo
+        intent dependería de bytes aún no materializados: `_preparar_append` lo rechaza
+        (W6-m-02, NK8.4 secuencial).
+        """
+        base = disco
+        for efecto in _efectos_en_orden(u):
+            if efecto.clase != "APPEND_BACKED":
+                continue
+            if not isinstance(efecto.prueba, PruebaAppendReplayable):
+                continue
+            if efecto.prueba.artefacto == artefacto:
+                base = max(base, efecto.prueba.offset_final_esperado)
+        return base
+
+    def _preparar_append(
+        self,
+        *,
+        clase_artefacto: str,
+        registro: dict[str, Any] | None,
+        entrada: Any | None,
+        timestamp: str | None,
+        session_id: str | None,
+        nombre: str,
+        target_logico: str,
+        transition_kind: str,
+        writer_family: str,
+        after_state_factory: Any,
+        session_frontier_id: str | None,
+    ) -> EfectoPreparado:
+        """Núcleo común de los productores APPEND de W6 (S y N), sin semántica duplicada.
+
+        Sella los bytes **antes** del efecto, calcula el `after_state` (SESSION_PREFIX o
+        NARRATIVA_PREFIX) y publica el `INTENT` durable con el writer family resuelto.
+        """
+        ctx = self._ctx()
+        u = self.leer_unidad()
+        if clase_artefacto == "S":
+            sid = session_id or ctx.sesion_objetivo_id
+            if sid is None:
+                raise ErrorProductorUnidad("S append sin sesión objetivo (NK7.1)")
+            artefacto = f"{SUBDIR_SESIONES}/{sid}.jsonl"
+            ruta = self.raiz / artefacto
+            from dm_agent.persistencia.sesion import Sesion
+
+            datos_disco = ruta.read_bytes() if ruta.exists() else b""
+            assert registro is not None
+            registro.setdefault("timestamp", timestamp)
+            bytes_a = Sesion(ruta).bytes_de_registro(registro)
+            rol_frontier = "sesion_objetivo"
+            id_frontier = sid
+        else:
+            c = self.campaña_id
+            artefacto = f"{SUBDIR_CAMPAÑAS}/{c}/narrativa/entradas.jsonl"
+            ruta = self.raiz / artefacto
+            from dm_agent.memoria.narrativa import GestorMemoriaNarrativa
+
+            datos_disco = ruta.read_bytes() if ruta.exists() else b""
+            assert entrada is not None
+            bytes_a = GestorMemoriaNarrativa(self.raiz).bytes_de_entrada(entrada)
+            rol_frontier = "narrativa"
+            id_frontier = session_frontier_id or f"narrativa:{c}"
+        offset_inicial = self._base_offset(u, artefacto, len(datos_disco))
+        # W6-m-02: un APPEND sólo puede sellarse contra un prefijo que EXISTE físicamente.
+        # Si el offset inicial anticipa bytes aún no materializados de un APPEND anterior
+        # pendiente, el `after_state` (SESSION_PREFIX/NARRATIVA_PREFIX) sería un oráculo
+        # imposible. NK8.4 es secuencial (prepare→execute→publish→siguiente prepare):
+        # fail-closed en PREPARE, sin publicar un segundo INTENT ni escribir nada.
+        if offset_inicial > len(datos_disco):
+            raise ErrorPrepareIlegal(
+                f"APPEND sobre {artefacto!r} con offset_inicial={offset_inicial} > longitud "
+                f"física {len(datos_disco)}: el after_state dependería de bytes futuros de un "
+                "APPEND anterior aún no materializado (NK8.4 prepare→execute→publish; "
+                "fail-closed, W6-m-02)"
+            )
+        prefijo = datos_disco[:offset_inicial]
+        fin = offset_inicial + len(bytes_a)
+        prefijo_resultante = prefijo + bytes_a
+        fr = SessionFrontier(
+            session_id=id_frontier,
+            ruta_relativa=artefacto,
+            byte_offset=fin,
+            prefix_sha256=hashlib.sha256(prefijo_resultante).hexdigest(),
+            sha256_cabecera=_sha256_cabecera(datos_disco),
+            identidad=id_frontier,
+            rol=rol_frontier,  # type: ignore[arg-type]
+        )
+        after = after_state_factory(identidad=id_frontier, frontera=fr)
+        op_id = ctx.preparar_operacion_efecto(
+            nombre,
+            clase="APPEND_BACKED",
+            prueba=_prueba_append_replayable(
+                artefacto=artefacto, offset_inicial=offset_inicial, bytes_canonicos=bytes_a
+            ),
+            datos_replay={
+                "payload_destino": bytes_a.hex(),
+                "target_logico": target_logico,
+                "transition_kind": transition_kind,
+            },
+            after_state=after,
+            artefactos=[artefacto],
+            writer_family=writer_family,
+        )
+        return self._handle_de(op_id)
+
+    def preparar_s_user(
+        self,
+        content: str,
+        *,
+        timestamp: str,
+        session_id: str | None = None,
+        nombre: str = "S.user",
+    ) -> EfectoPreparado:
+        """Prepara el append `S.user` con bytes sellados antes del efecto (W6)."""
+        return self._preparar_append(
+            clase_artefacto="S",
+            registro={"tipo": "user", "content": content},
+            entrada=None,
+            timestamp=timestamp,
+            session_id=session_id,
+            nombre=nombre,
+            target_logico="sesion",
+            transition_kind="sesion",
+            writer_family="Sesion",
+            after_state_factory=lambda *, identidad, frontera: AfterStateSessionPrefix(
+                writer_family="Sesion", identidad=identidad, frontera_esperada=frontera
+            ),
+            session_frontier_id=None,
+        )
+
+    def preparar_s_assistant(
+        self,
+        content: str,
+        *,
+        timestamp: str,
+        session_id: str | None = None,
+        nombre: str = "S.assistant",
+    ) -> EfectoPreparado:
+        """Prepara el append `S.assistant` (cierre de `NORMAL`) (W6)."""
+        return self._preparar_append(
+            clase_artefacto="S",
+            registro={"tipo": "assistant", "content": content},
+            entrada=None,
+            timestamp=timestamp,
+            session_id=session_id,
+            nombre=nombre,
+            target_logico="sesion",
+            transition_kind="sesion",
+            writer_family="Sesion",
+            after_state_factory=lambda *, identidad, frontera: AfterStateSessionPrefix(
+                writer_family="Sesion", identidad=identidad, frontera_esperada=frontera
+            ),
+            session_frontier_id=None,
+        )
+
+    def preparar_s_tool_call(
+        self,
+        nombre_api: str,
+        argumentos: dict[str, Any],
+        *,
+        timestamp: str,
+        session_id: str | None = None,
+        nombre: str = "S.tool_call",
+    ) -> EfectoPreparado:
+        """Prepara el append `S.tool_call` (W6)."""
+        return self._preparar_append(
+            clase_artefacto="S",
+            registro={"tipo": "tool_call", "nombre_api": nombre_api, "argumentos": argumentos},
+            entrada=None,
+            timestamp=timestamp,
+            session_id=session_id,
+            nombre=nombre,
+            target_logico="sesion",
+            transition_kind="sesion",
+            writer_family="Sesion",
+            after_state_factory=lambda *, identidad, frontera: AfterStateSessionPrefix(
+                writer_family="Sesion", identidad=identidad, frontera_esperada=frontera
+            ),
+            session_frontier_id=None,
+        )
+
+    def preparar_s_tool_result(
+        self,
+        nombre_api: str,
+        resultado: dict[str, Any],
+        *,
+        ok: bool = True,
+        timestamp: str,
+        session_id: str | None = None,
+        nombre: str = "S.tool_result",
+    ) -> EfectoPreparado:
+        """Prepara el append `S.tool_result` (W6)."""
+        return self._preparar_append(
+            clase_artefacto="S",
+            registro={
+                "tipo": "tool_result",
+                "nombre_api": nombre_api,
+                "ok": ok,
+                "resultado": resultado,
+            },
+            entrada=None,
+            timestamp=timestamp,
+            session_id=session_id,
+            nombre=nombre,
+            target_logico="sesion",
+            transition_kind="sesion",
+            writer_family="Sesion",
+            after_state_factory=lambda *, identidad, frontera: AfterStateSessionPrefix(
+                writer_family="Sesion", identidad=identidad, frontera_esperada=frontera
+            ),
+            session_frontier_id=None,
+        )
+
+    def preparar_n(self, entrada: Any, *, nombre: str = "n.registrar") -> EfectoPreparado:
+        """Prepara el append de una `EntradaNarrativa` a `N` (W6).
+
+        Familia resuelta: `GestorMemoriaNarrativa.registrar_entrada`. **No** escribe
+        `bitacora.md` (proyección derivada, W10).
+        """
+        return self._preparar_append(
+            clase_artefacto="N",
+            registro=None,
+            entrada=entrada,
+            timestamp=None,
+            session_id=None,
+            nombre=nombre,
+            target_logico=f"narrativa:{self.campaña_id}",
+            transition_kind="narrativa",
+            writer_family="GestorMemoriaNarrativa.registrar_entrada",
+            after_state_factory=lambda *, identidad, frontera: AfterStateNarrativaPrefix(
+                writer_family="GestorMemoriaNarrativa.registrar_entrada",
+                identidad=identidad,
+                frontera_esperada=frontera,
+            ),
+            session_frontier_id=entrada.sesion_id,
+        )
+
+    def preparar_evento(
+        self,
+        eventos: list[Evento],
+        *,
+        nombre: str = "evento.registrar",
+        op_id: str | None = None,
+    ) -> EfectoPreparado:
+        """Prepara un efecto `EVENT_BACKED` general (W6) dentro de una contenedora.
+
+        El `EVENT_BACKED` es una **suboperación** (NK8.4: una transición de dominio por
+        subop). El productor general **rechaza** el evento canónico de commit `C`
+        (reservado a W5, NK9.3): ni su `id` (`commit_event_id`), ni su `tipo`. Así la vía
+        general no puede duplicar el lifecycle de W5 ni saltarse R0-03.
+        """
+        ctx = self._ctx()
+        u = self.leer_unidad()
+        from dm_agent.nucleo.identidad import commit_event_id
+
+        commit_id = commit_event_id(self.campaña_id, u.turno_tx_id)
+        commit_tipo = TIPO_COMMIT_POR_CLASE[str(u.tipo_unidad)]
+        for evento in eventos:
+            if evento.id == commit_id or evento.tipo == commit_tipo:
+                raise ErrorProductorUnidad(
+                    "el evento de commit canónico C está reservado a W5 (turno.confirmar/R0-03); "
+                    "el productor general E no lo escribe (NK9.3)"
+                )
+        artefacto = f"{SUBDIR_CAMPAÑAS}/{self.campaña_id}/{FICHERO_EVENTOS}"
+        after = AfterStateEventSet(
+            writer_family="RegistroEventosEstado",
+            identidad="evento",
+            eventos_esperados=[evento.model_dump_json() for evento in eventos],
+        )
+        contenedora = op_id or ctx.preparar_operacion_contenedora(nombre, artefactos=[artefacto])
+        subop_id = ctx.preparar_suboperacion(
+            contenedora,
+            clase="EVENT_BACKED",
+            nombre=nombre,
+            eventos=list(eventos),
+            datos_replay={"target_logico": "evento"},
+            after_state=after,
+            artefactos=[artefacto],
+            writer_family="RegistroEventosEstado",
+        )
+        return self._handle_de(subop_id)
+
+    def preparar_create(
+        self,
+        *,
+        ruta: str,
+        id_esperado: str,
+        timestamp: str,
+        nombre: str = "sesion.crear",
+        bytes_cabecera: bytes | None = None,
+    ) -> EfectoPreparado:
+        """Prepara la `CREATE_BACKED` de la sesión objetivo (W6, NK8.4/NK11.4-ter).
+
+        - binding de identidad: `id_esperado == stem(ruta) == U.sesion_objetivo_id`;
+        - binding de campaña: la cabecera decodifica con `campaña_id == U.campaña_id`;
+        - la cabecera **no** porta `sesion_id` (el id se liga por `stem(ruta)`);
+        - `bytes_cabecera` sellados antes del efecto; la ejecución los escribe **exactos**
+          con `O_EXCL`.
+        """
+        ctx = self._ctx()
+        u = self.leer_unidad()
+        ruta_canonica = f"{SUBDIR_SESIONES}/{id_esperado}.jsonl"
+        if ruta != ruta_canonica:
+            raise ErrorProductorUnidad(
+                f"ruta CREATE {ruta!r} != canónica {ruta_canonica!r}: la ruta del sobre debe ser "
+                "el ArtifactRef exacto, sin resolución por cwd/basename (NK11.4-ter)"
+            )
+        if Path(ruta).stem != id_esperado:
+            raise ErrorProductorUnidad(
+                f"id_esperado {id_esperado!r} != stem(ruta) {Path(ruta).stem!r} (NK11.4-ter)"
+            )
+        if u.sesion_objetivo_id != id_esperado:
+            raise ErrorProductorUnidad(
+                f"id_esperado {id_esperado!r} != U.sesion_objetivo_id {u.sesion_objetivo_id!r} "
+                "(NK11.4-ter)"
+            )
+        from dm_agent.persistencia.sesion import _bytes_apertura
+
+        if bytes_cabecera is None:
+            bytes_cabecera = _bytes_apertura(self.campaña_id, timestamp)
+        else:
+            try:
+                decodificada = json.loads(bytes_cabecera.decode("utf-8"))
+            except (ValueError, UnicodeDecodeError) as exc:
+                raise ErrorProductorUnidad(
+                    "la cabecera CREATE no decodifica como JSON (INVALID, NK11.4-ter)"
+                ) from exc
+            if (
+                not isinstance(decodificada, dict)
+                or decodificada.get("tipo") != "sesion"
+                or decodificada.get("campaña_id") != self.campaña_id
+            ):
+                raise ErrorProductorUnidad(
+                    "cabecera de otra campaña/tipo: INVALID antes del sellado, cero escrituras "
+                    "(NK11.4-ter)"
+                )
+        prueba = PruebaCreate(
+            ruta=ruta,
+            id_esperado=id_esperado,
+            contenido_sha256=hashlib.sha256(bytes_cabecera).hexdigest(),
+            cabecera_bytes_hex=bytes_cabecera.hex(),
+        )
+        after = AfterStateCreatedArtifact(
+            writer_family="crear_sesion_estricta",
+            identidad=id_esperado,
+            ruta=ruta,
+            id_esperado=id_esperado,
+            contenido_sha256=prueba.contenido_sha256,
+            cabecera_bytes_hex=prueba.cabecera_bytes_hex,
+        )
+        op_id = ctx.preparar_operacion_efecto(
+            nombre,
+            clase="CREATE_BACKED",
+            prueba=prueba,
+            datos_replay={
+                "payload_destino": bytes_cabecera.hex(),
+                "target_logico": f"sesion:{id_esperado}",
+                "transition_kind": "create",
+            },
+            after_state=after,
+            artefactos=[ruta],
+            writer_family="crear_sesion_estricta",
+        )
+        return self._handle_de(op_id)
+
+    def ejecutar_efecto(self, preparado: EfectoPreparado) -> None:
+        """EJECUTA el efecto físico sellado (W6). Compartido con el replay.
+
+        El retorno de los writers **no** decide nada: la adjudicación y la publicación son
+        posteriores (`publicar_efecto`).
+        """
+        _, efecto = self._efecto_y_verificar(preparado)
+        ejecutar_efecto_fisico(efecto, self.raiz, self.campaña_id)
+
+    def publicar_efecto(self, preparado: EfectoPreparado) -> TurnoPendiente:
+        """OBSERVA, ADJUDICA (W3) y PUBLICA `APPLIED`+frontera (W4) en una escritura.
+
+        Si el disco no demuestra `APPLIED`, **no** publica: fail-closed (el retorno del
+        writer nunca es autoridad).
+        """
+        u, efecto = self._efecto_y_verificar(preparado)
+        real = _clasificar_efecto(efecto, u, self)
+        if real is not Clasificacion.APPLIED:
+            raise ErrorPublicacionUnidad(
+                f"el efecto {preparado.effect_seq} no publica APPLIED: la re-adjudicación da "
+                f"{real.value!r} (fail-closed, W6/NK7.3)"
+            )
+        return self.publicar_efecto_aplicado(u, preparado.effect_seq, real)
+
+    def producir_efecto(self, preparado: EfectoPreparado) -> TurnoPendiente:
+        """Camino normal completo W6: ejecutar el efecto físico y publicar `APPLIED`."""
+        self.ejecutar_efecto(preparado)
+        return self.publicar_efecto(preparado)
 
     # -- W5: COMMIT (NK9/NK10) ---------------------------------------------- #
 

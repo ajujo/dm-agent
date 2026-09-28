@@ -70,6 +70,30 @@ class GestorMemoriaNarrativa:
 
         return ruta_entradas
 
+    def bytes_de_entrada(self, entrada: EntradaNarrativa) -> bytes:
+        """Bytes **canónicos** de una entrada de narrativa (renderer del dueño real).
+
+        Es exactamente el renderer de `registrar_entrada`: `entrada.model_dump_json() +
+        "\n"` codificado en UTF-8. El productor W6 sella **estos** bytes antes del efecto y
+        la ejecución los escribe **exactos** (sin normalizar newlines/espacios ni
+        re-serializar).
+        """
+        return (entrada.model_dump_json() + "\n").encode("utf-8")
+
+    def escribir_bytes_entrada(self, ruta: Path | str, datos: bytes) -> Path:
+        """Añade a `entradas.jsonl` **exactamente** `datos`, de forma durable (W6).
+
+        Reutiliza la primitiva durable existente (`_append_linea_duradera`), sin inventar un
+        segundo escritor. **No** escribe `bitacora.md`: esa proyección es derivada y no
+        autoritativa (NK8.4bis); su (re)generación pertenece a W10, fuera de W6.
+        """
+        from dm_agent.estado.io import _append_linea_duradera
+
+        ruta = Path(ruta)
+        ruta.parent.mkdir(parents=True, exist_ok=True)
+        _append_linea_duradera(ruta, datos.decode("utf-8"))
+        return ruta
+
     # -- Lectura ---------------------------------------------------------------
 
     def listar_entradas(self, campaña_id: str, limite: int = 20) -> list[EntradaNarrativa]:

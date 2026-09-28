@@ -59,6 +59,38 @@ class RegistroEventosEstado:
         _append_linea_duradera(ruta, evento.model_dump_json())
         return ruta
 
+    def bytes_de_evento(self, evento: Evento) -> bytes:
+        """Bytes **canónicos** de un evento (renderer del dueño real `E`).
+
+        Es exactamente el renderer de `registrar`: `evento.model_dump_json() + "\n"`
+        codificado en UTF-8. El productor W6 sella **estos** bytes antes del efecto.
+        """
+        return (evento.model_dump_json() + "\n").encode("utf-8")
+
+    def escribir_bytes_evento(
+        self, campaña_id: str, evento: Evento, datos: bytes
+    ) -> tuple[Path, bool]:
+        """Añade a `E` **exactamente** `datos`, con deduplicación por `id` (W6).
+
+        - `id` ausente ⇒ append durable de `datos` (los bytes sellados) ⇒ `(ruta, True)`;
+        - `id` presente con el MISMO contenido ⇒ **no** escribe ⇒ `(ruta, False)`;
+        - `id` presente con OTRO contenido ⇒ `EventoDivergente` (append-only, I-6).
+
+        La comparación es por contenido semántico (`model_dump_json`): el mismo `id` con
+        payload distinto **nunca** se corrige ni se duplica (fail-closed).
+        """
+        ruta = self.ruta_eventos(campaña_id)
+        previo = self.buscar_por_id(campaña_id, evento.id)
+        if previo is not None:
+            if previo.model_dump_json() == evento.model_dump_json():
+                return ruta, False
+            raise EventoDivergente(
+                f"el evento {evento.id!r} ya está en {ruta} con otro contenido; no se duplica "
+                "ni se corrige el log (append-only, I-6). Revisión manual del evento en conflicto"
+            )
+        _append_linea_duradera(ruta, datos.decode("utf-8"))
+        return ruta, True
+
     def contiene_id(self, campaña_id: str, evento_id: str) -> bool:
         """¿Está ya `evento_id` en el log de la campaña? (I-5, anti-duplicado).
 

@@ -34,6 +34,25 @@ def _ahora() -> str:
     return datetime.now(UTC).isoformat()
 
 
+def _bytes_apertura(campaña_id: str, timestamp: str) -> bytes:
+    """Bytes **canónicos** del registro de apertura de sesión (D-13/NK11.4-ter).
+
+    Es el renderer ÚNICO de la cabecera: `json.dumps` compacto con `ensure_ascii=False`,
+    en el MISMO orden de claves que `Sesion.crear` (`tipo`, `campaña_id`, `timestamp`),
+    terminado en `\n`. La cabecera **no** porta `sesion_id` (el id se liga por
+    `stem(ruta)`, NK11.4-ter).
+
+    Un productor W6 sella estos bytes ANTES del efecto y los escribe **exactos**:
+    cualquier segundo renderer que divergiera sería un defecto (bytes sellados ≠ bytes
+    escritos).
+    """
+    cabecera = json.dumps(
+        {"tipo": "sesion", "campaña_id": campaña_id, "timestamp": timestamp},
+        ensure_ascii=False,
+    )
+    return (cabecera + "\n").encode("utf-8")
+
+
 def _recorta(texto: str, limite: int) -> str:
     texto = " ".join(str(texto).split())
     return texto if len(texto) <= limite else texto[: limite - 1].rstrip() + "…"
@@ -150,6 +169,16 @@ def _escribir_todo(descriptor: int, datos: bytes) -> None:
         escritos += n
 
 
+class ErrorCreacionSesion(Exception):
+    """La creación estricta (`CREATE_BACKED`) encontró una ruta con contenido ajeno (NK11.4-ter).
+
+    `Sesion.crear_estricta` usa `O_CREAT|O_EXCL` **sin rama de reapertura**. Si la ruta ya
+    existe, se lee su contenido y se compara con los bytes de la prueba: igual ⇒ es la
+    **misma** creación (`APPLIED`, idempotente); distinto ⇒ este error, fail-stop, **cero
+    escrituras**. Prohibido reabrir, inventar otro id o seleccionar por `mtime`.
+    """
+
+
 class ErrorSesionInvalida(Exception):
     """El registro de apertura (D-13) de una sesión **existe pero es corrupto**.
 
@@ -231,15 +260,93 @@ class Sesion:
             return cls(ruta)
         try:
             if campaña_id is not None:
-                cabecera = json.dumps(
-                    {"tipo": "sesion", "campaña_id": campaña_id, "timestamp": _ahora()},
-                    ensure_ascii=False,
-                )
-                _escribir_todo(descriptor, (cabecera + "\n").encode("utf-8"))
+                _escribir_todo(descriptor, _bytes_apertura(campaña_id, _ahora()))
                 os.fsync(descriptor)
         finally:
             os.close(descriptor)
         return cls(ruta)
+
+    @classmethod
+    def crear_estricta(
+        cls,
+        dir_sesiones: Path,
+        *,
+        id: str,
+        campaña_id: str,
+        bytes_cabecera: bytes,
+    ) -> Sesion:
+        """Crea la sesión `id` con **bytes EXACTOS** y exclusividad (NK8.4/NK11.4-ter).
+
+        Es el productor físico de un `CREATE_BACKED`:
+
+        - `O_CREAT|O_EXCL` (sin TOCTOU, sin rama de reapertura);
+        - escribe `bytes_cabecera` **tal cual** (los bytes sellados en la `PruebaCreate`),
+          sin re-serializar;
+        - `fsync` del fichero **y** del directorio;
+        - si la ruta ya existe: lee su contenido y lo compara con `bytes_cabecera`;
+          igual ⇒ devuelve la sesión (la MISMA creación, `APPLIED`); distinto ⇒
+          `ErrorCreacionSesion` (fail-stop, cero escrituras). **Nunca** reabre.
+
+        Args:
+            dir_sesiones: Directorio que contiene los `.jsonl`.
+            id: Id planificado de la sesión (= `stem(ruta)`).
+            campaña_id: Campaña vinculada (solo informativo aquí: el binding de cabecera lo
+                verificó el productor antes de sellar).
+            bytes_cabecera: Bytes exactos de la cabecera a crear.
+
+        Returns:
+            La `Sesion` correspondiente a la ruta.
+
+        Raises:
+            ErrorCreacionSesion: La ruta existe con contenido distinto.
+        """
+        del campaña_id  # binding validado por el productor antes de sellar (NK11.4-ter)
+        dir_sesiones = Path(dir_sesiones)
+        dir_sesiones.mkdir(parents=True, exist_ok=True)
+        ruta = dir_sesiones / f"{id}.jsonl"
+        try:
+            descriptor = os.open(str(ruta), os.O_WRONLY | os.O_CREAT | os.O_EXCL, 0o644)
+        except FileExistsError as exc:
+            existente = ruta.read_bytes()
+            if existente == bytes_cabecera:
+                return cls(ruta)
+            raise ErrorCreacionSesion(
+                f"la ruta {ruta} ya existe con contenido distinto al de la prueba CREATE_BACKED "
+                f"({len(existente)} bytes != {len(bytes_cabecera)}): no se reabre ni se "
+                "sobrescribe (fail-stop, NK11.4-ter)"
+            ) from exc
+        try:
+            _escribir_todo(descriptor, bytes_cabecera)
+            os.fsync(descriptor)
+        finally:
+            os.close(descriptor)
+        from dm_agent.estado.io import fsync_dir
+
+        fsync_dir(ruta.parent)
+        return cls(ruta)
+
+    def bytes_de_registro(self, registro: dict[str, Any]) -> bytes:
+        """Bytes **canónicos** de un registro de sesión (renderer único de `S`).
+
+        Replica `Sesion._append`: `json.dumps(registro, ensure_ascii=False) + "\n"`. El
+        productor construye el registro (con `timestamp` explícito, en el MISMO orden de
+        claves del writer real) y sella **estos** bytes; la ejecución escribe **estos**
+        bytes con `escribir_bytes_exactos` (sin una segunda serialización).
+        """
+        return (json.dumps(registro, ensure_ascii=False) + "\n").encode("utf-8")
+
+    def escribir_bytes_exactos(self, datos: bytes) -> None:
+        """Añade a la sesión **exactamente** `datos`, de forma durable (W6).
+
+        Reutiliza la primitiva durable ya existente (`_append_linea_duradera`, con
+        `flush`+`fsync`): no se inventa un segundo escritor. No re-serializa: el contrato es
+        `bytes escritos == bytes sellados`.
+        """
+        from dm_agent.estado.io import _append_linea_duradera
+
+        self.ruta.parent.mkdir(parents=True, exist_ok=True)
+        _append_linea_duradera(self.ruta, datos.decode("utf-8"))
+        self._historial_cache = None
 
     def campaña_de_apertura(self) -> str | None:
         """Campaña del registro de apertura (D-13), o `None` si la sesión no lo trae.
