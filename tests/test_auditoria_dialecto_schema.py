@@ -194,20 +194,24 @@ def test_seam_fase0_del_registro_no_despacha_ni_ejecuta() -> None:
                 )
 
 
-def test_w8a_no_introduce_semantica_de_capacidad_w8b() -> None:
-    """W8a no añade PUBLIC/INTERNAL/capability/binding (eso es W8b, NK11.1 bloque B/C)."""
-    for ruta in (_VALIDACION, _REGISTRO):
-        texto = ruta.read_text(encoding="utf-8")
-        for termino in (
-            "capacidad",
-            "INTERNAL",
-            "PUBLIC",
-            "HerramientaNoAccesible",
-            "binding_campana",
-        ):
-            assert termino not in texto, (
-                f"{ruta.name} contiene {termino!r}: la capacidad/binding es W8b, no W8a"
-            )
+def test_w8b_introduce_capacidad_y_gate() -> None:
+    """W8b introduce capacidad/gate en `registro.py`; `validacion_schema.py` sigue puro.
+
+    El validador de W8a (bloque A) no conoce capacidad ni binding: el gate y el binding
+    viven en el borde de despacho (`registro.py`), no en el validador (NK11.5).
+    """
+    terminos = ("capacidad", "INTERNAL", "PUBLIC", "HerramientaNoAccesible", "binding_campana")
+    registro = _REGISTRO.read_text(encoding="utf-8")
+    for termino in terminos:
+        assert termino in registro, (
+            f"registro.py no contiene {termino!r}: W8b debe introducir la capacidad/gate"
+        )
+    validacion = _VALIDACION.read_text(encoding="utf-8")
+    for termino in terminos:
+        assert termino not in validacion, (
+            f"validacion_schema.py contiene {termino!r}: el validador W8a es puro y no "
+            "conoce capacidad/binding (NK11.5)"
+        )
 
 
 def test_seam_fase0_del_registro_usa_el_validador_autoritativo() -> None:

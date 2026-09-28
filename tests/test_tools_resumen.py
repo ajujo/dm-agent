@@ -27,6 +27,8 @@ def entorno(tmp_path):
     memoria = GestorMemoriaNarrativa(tmp_path)
     resumidor = ResumidorNarrativo(FakeCliente(), memoria)
     reg = RegistroHerramientas()
+    # Autoridad de campaña del runtime (W8b) para el binding de despacho.
+    reg.campaña_autoridad = CAMP
     for tool in crear_tools_resumen(resumidor):
         reg.registrar(tool)
     return reg, memoria

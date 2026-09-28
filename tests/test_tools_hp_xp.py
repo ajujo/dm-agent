@@ -52,6 +52,8 @@ def entorno(tmp_path):
     gestor = GestorEstado(tmp_path)
     eventos = RegistroEventosEstado(tmp_path)
     reg = RegistroHerramientas()
+    # Autoridad de campaña del runtime (W8b) para el binding de despacho.
+    reg.campaña_autoridad = CAMP
     for tool in crear_tools_ficha(gestor, eventos):
         reg.registrar(tool)
     for tool in crear_tools_hp_xp(gestor, eventos):
@@ -1063,6 +1065,8 @@ def test_f582_descanso_existe_y_registrado(tmp_path):
     gestor = GestorEstado(tmp_path)
     eventos = RegistroEventosEstado(tmp_path)
     reg = RegistroHerramientas()
+    # Autoridad de campaña del runtime (W8b) para el binding de despacho.
+    reg.campaña_autoridad = CAMP
     for tool in crear_tools_hp_xp(gestor, eventos):
         reg.registrar(tool)
     assert "hp_xp.aplicar_descanso" in reg._herramientas

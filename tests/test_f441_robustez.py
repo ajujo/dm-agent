@@ -201,6 +201,10 @@ def _crear_si_mock(
     dir_sesiones = tmp_path / "sesiones"
 
     registro = RegistroHerramientas()
+
+    # Autoridad de campaña del runtime (W8b) para el binding de despacho.
+
+    registro.campaña_autoridad = CAMP
     registro.registrar(crear_tool_dados())
     for tool in crear_tools_ficha(gestor, registro_eventos):
         registro.registrar(tool)

@@ -40,6 +40,8 @@ def _ficha_dict(pid="pj_tyr", **overrides):
 def registro(tmp_path):
     gestor = GestorEstado(tmp_path)
     reg = RegistroHerramientas()
+    # Autoridad de campaña del runtime (W8b) para el binding de despacho.
+    reg.campaña_autoridad = CAMP
     registro_eventos = RegistroEventosEstado(tmp_path)
     for tool in crear_tools_ficha(gestor, registro_eventos):
         reg.registrar(tool)

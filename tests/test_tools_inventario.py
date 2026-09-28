@@ -52,6 +52,8 @@ def entorno(tmp_path):
     gestor = GestorEstado(tmp_path)
     eventos = RegistroEventosEstado(tmp_path)
     reg = RegistroHerramientas()
+    # Autoridad de campaña del runtime (W8b) para el binding de despacho.
+    reg.campaña_autoridad = CAMP
     for tool in crear_tools_inventario(gestor, eventos):
         reg.registrar(tool)
     return reg, eventos, gestor

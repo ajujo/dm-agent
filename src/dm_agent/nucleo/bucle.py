@@ -53,6 +53,7 @@ from dm_agent.herramientas.narrativa import crear_tools_narrativa
 from dm_agent.herramientas.registro import HerramientaNoRegistrada, RegistroHerramientas
 from dm_agent.herramientas.resumen import crear_tools_resumen
 from dm_agent.herramientas.sesion import crear_tools_sesion
+from dm_agent.herramientas.turno import TurnoConfirmar
 from dm_agent.llm.cliente import ClienteLLM, ErrorLLM
 from dm_agent.memoria.cierre_sesion import CierreSesionNarrativa, ErrorCierre
 from dm_agent.memoria.contexto import ConstructorContextoMemoria
@@ -169,6 +170,11 @@ def _crear_registro(
     registro.registrar(crear_tool_exploracion(memoria_narrativa, gestor))
     registro.registrar(crear_tool_tirada_habilidad(memoria_narrativa, gestor))
     registro.registrar(crear_tool_transicionar(memoria_narrativa, gestor))
+    if transiciones is not None:
+        # NK11.8/I-W13: la ÚNICA tool INTERNAL de R1-05 se registra en W8b, ya con el gate
+        # presente (`dispatch_api` EXTERNAL la rechaza y `esquemas_disponibles` la omite).
+        # Su USO programático desde el bucle es W9; aquí sólo se registra.
+        registro.registrar(TurnoConfirmar(transiciones))
     return registro
 
 
@@ -341,6 +347,10 @@ class SesionInteractiva:
         # (todos piden `str`); sin ella, cada lectura posterior sería `str | None`.
         assert resultado.campaña_id is not None
         self.campaña_id: str = resultado.campaña_id
+        # Autoridad de campaña del runtime para el binding de despacho (NK11.6/W8b): la
+        # fija el borde desde código de confianza, nunca del payload. Los call-sites del
+        # bucle que despachan con `ctx=None` quedan así ligados a esta campaña.
+        self.registro.campaña_autoridad = self.campaña_id
 
         # Reparación al arranque (I-4). Una caída entre escribir el estado y appender su
         # evento deja `transicion_pendiente.json`; si nadie lo mira, la campaña queda con

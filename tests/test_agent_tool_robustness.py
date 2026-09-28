@@ -31,7 +31,17 @@ class _ToolContador:
     def __init__(self, nombre: str) -> None:
         self.nombre = nombre
         self.descripcion = f"tool de prueba: {nombre}"
-        self.schema = {"type": "object", "properties": {}, "additionalProperties": False}
+        self.schema = {
+            "type": "object",
+            "properties": {
+                "campaña_id": {"type": "string"},
+                "combate_id": {"type": "string"},
+                "enemigo_id": {"type": "string"},
+                "reaccion_id": {"type": "string"},
+                "decision": {"type": "string"},
+            },
+            "additionalProperties": False,
+        }
         self.requiere: list[str] = []
         self.modifica: list[str] = []
         self.contador = 0
@@ -66,6 +76,9 @@ def _tc(id_, nombre_api, argumentos):
 
 def _registro(*nombres_internos):
     registro = RegistroHerramientas()
+    # Autoridad de campaña del runtime (W8b): el borde la fija desde código de confianza
+    # para el binding de despacho.
+    registro.campaña_autoridad = "campana_tyr"
     tools = {}
     for nombre in nombres_internos:
         tool = _ToolContador(nombre)
@@ -545,7 +558,7 @@ def test_respuesta_vacia_tras_tool_produce_fallback_enriquecido(tmp_path):
                     _tc(
                         "call-1",
                         "combate_atacar_enemigo",
-                        {"campaña_id": "campana_demo", "combate_id": "combate_1"},
+                        {"campaña_id": "campana_tyr", "combate_id": "combate_1"},
                     )
                 ]
             ),

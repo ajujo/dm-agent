@@ -24,11 +24,19 @@ import re
 import unicodedata
 from typing import Any
 
-from dm_agent.herramientas.base import Herramienta, ResultadoHerramienta
+from dm_agent.herramientas.base import (
+    CAPACIDAD_EXTERNAL,
+    CAPACIDAD_INTERNAL,
+    CAPACIDAD_PUBLIC,
+    Herramienta,
+    ResultadoHerramienta,
+    capacidad_de,
+)
 from dm_agent.herramientas.validacion_schema import (
     ResultadoValidacion,
     validar_argumentos_herramienta,
 )
+from dm_agent.nucleo.binding_campana import validar_binding_de_despacho
 
 # Nombre interno: segmentos de "palabra" (incl. letras Unicode del dominio en
 # español, p. ej. `daño`, `campaña`) separados por puntos. `\w` con patrones str
@@ -60,6 +68,14 @@ class ColisionNombreApi(ValueError):
     pass
 
 
+class HerramientaNoAccesible(PermissionError):
+    """Una tool `INTERNAL` no es invocable por un borde externo (NK11.1 bloque B).
+
+    El gate la levanta **antes** de validar schema y **antes** de `ejecutar`: el rechazo
+    es cero escrituras y cero efectos (NK11.1/NK11.8).
+    """
+
+
 def nombre_interno_a_api(nombre: str) -> str:
     """Convierte un nombre interno (`dados.tirar`, `hp_xp.aplicar_daño`) a un
     nombre API seguro para endpoints OpenAI-compatible (`dados_tirar`,
@@ -86,6 +102,10 @@ class RegistroHerramientas:
         # nombre_api -> nombre_interno
         self._api_a_interno: dict[str, str] = {}
         self._esquemas_cache: list[dict] | None = None
+        #: Autoridad de campaña del **runtime** (R1-04) para el binding (NK11.6). La fija
+        #: el borde de arranque desde código de confianza; **nunca** se lee del payload ni
+        #: de `args`. Es el fallback cuando el `ctx` no aporta `tx`/campaña resuelta.
+        self.campaña_autoridad: str | None = None
 
     def registrar(self, h: Herramienta) -> None:
         if h.nombre in self._herramientas:
@@ -149,15 +169,74 @@ class RegistroHerramientas:
         return h.ejecutar(ctx, **args)
 
     def dispatch_api(self, nombre_api: str, ctx: Any, **args: Any) -> ResultadoHerramienta:
-        """Despacha usando el nombre API que envía el LLM (`dados_tirar`)."""
-        interno = self.nombre_api_a_interno(nombre_api)
-        return self.dispatch(interno, ctx, **args)
+        """Borde de despacho **EXTERNAL** (NK11.1).
+
+        La capacidad solicitada es **estructuralmente** `EXTERNAL`: no existe ningún
+        parámetro de capacidad/selector de autorización en esta firma, así que ningún
+        `**args` de payload puede enlazarse a un privilegio. Una clave `capacidad` del
+        payload es un argumento de la tool como cualquier otro: la valida el schema o la
+        rechaza (nunca autoriza).
+
+        Orden normativo (NK11.1 / JOIN-FASE-0): lookup → capacidad (bloque B) → schema
+        (bloque A, el **mismo** validador de W8a) → binding de campaña (bloque C) →
+        precondición/ejecución (bloque D/E, vía `dispatch`). El gate de capacidad precede
+        a todo: una tool `INTERNAL` se rechaza con `HerramientaNoAccesible` **sin**
+        ejecutar, sin escribir y sin validar schema.
+
+        La resolución acepta **los dos vocabularios** (nombre API `turno_confirmar` y
+        nombre interno `turno.confirmar`) por el mismo registro: el gate cubre a la tool,
+        no a una forma concreta de nombrarla (NK11.1).
+        """
+        return self._despachar(nombre_api, ctx, CAPACIDAD_EXTERNAL, args)
+
+    def dispatch_interno(self, nombre: str, ctx: Any, **args: Any) -> ResultadoHerramienta:
+        """Seam programática **INTERNAL** para código de confianza (NK11.8).
+
+        La capacidad solicitada es **estructuralmente** `INTERNAL` y está hardcodeada
+        aquí: no hay parámetro que el payload pueda controlar. Sólo el código interno de
+        confianza (el coordinador) debe llamar a este método; un borde externo usa
+        `dispatch_api`. El payload jamás selecciona este método: lo selecciona el
+        *call-site*.
+        """
+        return self._despachar(nombre, ctx, CAPACIDAD_INTERNAL, args)
+
+    def _despachar(
+        self, nombre: str, ctx: Any, capacidad: str, args: dict[str, Any]
+    ) -> ResultadoHerramienta:
+        """Implementación común con la capacidad **ya decidida por control flow**.
+
+        `args` llega como diccionario (no como `**kwargs`) para que ninguna clave del
+        payload pueda enlazarse a un parámetro de autorización.
+        """
+        h = self.resolver(nombre)
+        if capacidad != CAPACIDAD_INTERNAL and capacidad_de(h) != CAPACIDAD_PUBLIC:
+            raise HerramientaNoAccesible(
+                f"la herramienta {h.nombre!r} es {capacidad_de(h)} y no es invocable desde "
+                "una entrada externa (NK11.1 bloque B)"
+            )
+        validacion = validar_argumentos_herramienta(h, args)
+        if not validacion.ok:
+            return ResultadoHerramienta(ok=False, errores=[validacion.mensaje()])
+        binding = validar_binding_de_despacho(
+            args,
+            ctx,
+            requiere_autoridad=capacidad_de(h) == CAPACIDAD_INTERNAL,
+            autoridad_registro=self.campaña_autoridad,
+        )
+        if not binding.ok:
+            return ResultadoHerramienta(ok=False, errores=[binding.mensaje()])
+        return self.dispatch(h.nombre, ctx, **args)
 
     def esquemas_disponibles(self, ctx: Any) -> list[dict]:
         if self._esquemas_cache is not None:
             return self._esquemas_cache
         salida: list[dict] = []
         for h in self._herramientas.values():
+            # `esquemas_disponibles` es el vocabulario EXTERNO: omite las INTERNAL
+            # (NK11.1/NK11.8). El filtro es por capacidad declarada, nunca por una lista
+            # de nombres de tools a ocultar.
+            if capacidad_de(h) != CAPACIDAD_PUBLIC:
+                continue
             ok, _ = h.disponible(ctx)
             if not ok:
                 continue

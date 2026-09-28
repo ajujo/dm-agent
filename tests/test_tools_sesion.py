@@ -31,6 +31,8 @@ def _entorno(tmp_path):
     cierre = CierreSesionNarrativa(FakeCliente(), memoria)
     dir_sesiones = tmp_path / "sesiones"
     reg = RegistroHerramientas()
+    # Autoridad de campaña del runtime (W8b) para el binding de despacho.
+    reg.campaña_autoridad = CAMP
     for tool in crear_tools_sesion(cierre, dir_sesiones):
         reg.registrar(tool)
     return reg, memoria, dir_sesiones
@@ -52,10 +54,12 @@ def test_cerrar_texto_dispatch(tmp_path):
 
 
 def test_cerrar_texto_dispatch_api(tmp_path):
-    reg, memoria, _ = _entorno(tmp_path)
+    reg, memoria, dir_sesiones = _entorno(tmp_path)
+    # El claim `sesion_id` debe estar ligado a la campaña (NK11.6): sesión real + dir.
+    Sesion.crear(dir_sesiones, id="m1", campaña_id=CAMP)
     res = reg.dispatch_api(
         "sesion_cerrar_texto",
-        ctx=None,
+        SimpleNamespace(dir_sesiones=dir_sesiones),
         campaña_id=CAMP,
         sesion_id="m1",
         texto="algo",

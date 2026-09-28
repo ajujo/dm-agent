@@ -13,6 +13,8 @@ CAMP = "campana_demo"
 def entorno(tmp_path):
     gestor = GestorMemoriaNarrativa(tmp_path)
     reg = RegistroHerramientas()
+    # Autoridad de campaña del runtime (W8b) para el binding de despacho.
+    reg.campaña_autoridad = CAMP
     for tool in crear_tools_narrativa(gestor):
         reg.registrar(tool)
     return reg, gestor

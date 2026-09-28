@@ -124,7 +124,14 @@ class _ToolFake:
     def __init__(self, nombre: str, *, ok: bool = True) -> None:
         self.nombre = nombre
         self.descripcion = f"tool de prueba: {nombre}"
-        self.schema = {"type": "object", "properties": {}, "additionalProperties": False}
+        self.schema = {
+            "type": "object",
+            "properties": {
+                "campaña_id": {"type": "string"},
+                "personaje_id": {"type": "string"},
+            },
+            "additionalProperties": False,
+        }
         self.requiere: list[str] = []
         self.modifica: list[str] = []
         self.ok = ok
@@ -178,6 +185,7 @@ def test_ejecutar_tool_manual_invoca_dispatch_api_con_argumentos_correctos(tmp_p
     registro = RegistroHerramientas()
     tool = _ToolFake("ficha.leer")
     registro.registrar(tool)
+    registro.campaña_autoridad = "campana_tyr"
     sesion = Sesion.crear(tmp_path / "sesiones", id="s-tool-1")
     ctx = _CtxFakeTool(registro, sesion)
 
@@ -284,6 +292,9 @@ class _CtxFakeComandos:
         self.combate = combate
         self.campaña_id = campaña_id
         self.sesion = sesion
+        # Autoridad de campaña del runtime (W8b): el borde la fija desde código de
+        # confianza para el binding de despacho.
+        self.registro.campaña_autoridad = campaña_id
 
     def _inferir_personaje_id(self):
         """Versión mínima para tests: solo combate activo (F4.4.1)."""

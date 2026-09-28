@@ -18,6 +18,8 @@ def entorno(tmp_path):
     # construye uno y no se mira.
     eventos = RegistroEventosEstado(tmp_path)
     reg = RegistroHerramientas()
+    # Autoridad de campaña del runtime (W8b) para el binding de despacho.
+    reg.campaña_autoridad = CAMP
     for tool in crear_tools_entidades(gestor, eventos):
         reg.registrar(tool)
     return reg, gestor

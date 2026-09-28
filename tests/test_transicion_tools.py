@@ -140,6 +140,10 @@ def storage(tmp_path):
     gestor.transiciones = transiciones  # delegado del escritor de fichas
 
     reg = RegistroHerramientas()
+
+    # Autoridad de campaña del runtime (W8b) para el binding de despacho.
+
+    reg.campaña_autoridad = CAMP
     registro_eventos = RegistroEventosEstado(tmp_path)
     for tool in crear_tools_ficha(gestor, registro_eventos, transiciones=transiciones):
         reg.registrar(tool)
