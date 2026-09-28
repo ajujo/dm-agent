@@ -25,6 +25,10 @@ import unicodedata
 from typing import Any
 
 from dm_agent.herramientas.base import Herramienta, ResultadoHerramienta
+from dm_agent.herramientas.validacion_schema import (
+    ResultadoValidacion,
+    validar_argumentos_herramienta,
+)
 
 # Nombre interno: segmentos de "palabra" (incl. letras Unicode del dominio en
 # español, p. ej. `daño`, `campaña`) separados por puntos. `\w` con patrones str
@@ -110,9 +114,34 @@ class RegistroHerramientas:
             raise HerramientaNoRegistrada(nombre_api)
         return self._api_a_interno[nombre_api]
 
+    def resolver(self, nombre: str) -> Herramienta:
+        """Resuelve por nombre **interno** o **API**, exacto y sin alias.
+
+        Es la resolución read-only que consume la FASE 0 (bloque A): no despacha,
+        no ejecuta y no implementa el gate de exposición (eso es W8b). Un nombre
+        desconocido es fail-closed (`HerramientaNoRegistrada`), nunca fuzzy.
+        """
+        if nombre in self._herramientas:
+            return self._herramientas[nombre]
+        interno = self.nombre_api_a_interno(nombre)  # desconocido -> HerramientaNoRegistrada
+        return self._herramientas[interno]
+
+    def validar_argumentos(self, nombre: str, args: Any) -> ResultadoValidacion:
+        """Seam read-only de FASE 0: resuelve por el **mismo** registro y valida
+        `h.schema` con el único validador autoritativo (NK11.5, bloque A).
+
+        No escribe, no altera el registro y no ejecuta la tool.
+        """
+        return validar_argumentos_herramienta(self.resolver(nombre), args)
+
     def dispatch(self, nombre_herramienta: str, ctx: Any, **args: Any) -> ResultadoHerramienta:
         # Parámetro `nombre_herramienta` (no `nombre`) para no colisionar con
         # tools que aceptan un argumento `nombre` (p. ej. `entidad.guardar_*`).
+        #
+        # W8a NO valida schema aquí: la integración del validador en el despacho
+        # productivo y el gate de exposición llegan juntos en W8b (PLAN §W8a rollback:
+        # «sin consumidor productivo hasta W8b/W9»). W8a sólo expone el seam read-only
+        # `resolver`/`validar_argumentos`.
         h = self.obtener(nombre_herramienta)
         ok, motivo = h.disponible(ctx)
         if not ok:

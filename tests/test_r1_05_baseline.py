@@ -24,8 +24,6 @@ from __future__ import annotations
 
 from pathlib import Path
 
-import pytest
-
 #: Raíz del paquete de producto, relativa a este fichero (`tests/`).
 _SRC = Path(__file__).resolve().parents[1] / "src" / "dm_agent"
 
@@ -35,10 +33,11 @@ _SRC = Path(__file__).resolve().parents[1] / "src" / "dm_agent"
 #: árbol en el HEAD de W0a. Cada nombre se retira del inventario en la wave del PLAN
 #: que lo introduce (W1a/W1b schemas, W3 validar_U/clasificadores, W4 coordinator,
 #: W8b capacidad, etc.).
-SIMBOLOS_R1_05_AUSENTES = (
-    # W8a / W8b — FASE 0 y capacidad
-    "validar_argumentos_herramienta",
-)
+#:
+#: Retiradas registradas:
+#:   - «validar_argumentos_herramienta» -> retirado en W8a (2026-09-23): el validador
+#:     puro se introduce en `src/dm_agent/herramientas/validacion_schema.py` (NK11.5).
+SIMBOLOS_R1_05_AUSENTES = ()
 
 
 def _ficheros_fuente() -> list[Path]:
@@ -63,19 +62,20 @@ def _buscar_en_src(simbolo: str) -> list[str]:
     return coincidencias
 
 
-@pytest.mark.parametrize("simbolo", SIMBOLOS_R1_05_AUSENTES)
-def test_simbolo_r1_05_todavia_ausente_en_el_arbol(simbolo: str) -> None:
-    """Cada símbolo del kernel R1-05 sigue ausente de `src/` al abrir la fase.
+def test_simbolo_r1_05_todavia_ausente_en_el_arbol() -> None:
+    """Cada símbolo pendiente del kernel R1-05 sigue ausente de `src/`.
 
     Cuando la wave que introduce el símbolo se implemente, esta entrada se retira del
     inventario (no se "actualiza" la aserción a `True`): el test es el registro de lo
-    que aún **no** existe.
+    que aún **no** existe. Tras W8a el inventario queda vacío (el único símbolo
+    pendiente era `validar_argumentos_herramienta`, introducido por esta wave).
     """
-    encontrados = _buscar_en_src(simbolo)
-    assert encontrados == [], (
-        f"{simbolo!r} ya aparece en src/ antes de su wave: {encontrados}. "
-        "El baseline de W0a ha dejado de describir el árbol."
-    )
+    for simbolo in SIMBOLOS_R1_05_AUSENTES:
+        encontrados = _buscar_en_src(simbolo)
+        assert encontrados == [], (
+            f"{simbolo!r} ya aparece en src/ antes de su wave: {encontrados}. "
+            "El baseline de W0a ha dejado de describir el árbol."
+        )
 
 
 def test_el_paquete_de_producto_existe() -> None:
