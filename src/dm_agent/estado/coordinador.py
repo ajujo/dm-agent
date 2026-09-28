@@ -53,6 +53,8 @@ from dm_agent.esquemas.unidad import (
     FaseEjecucion,
     FronterasConfirmadasTestigo,
     FronterasIniciales,
+    Invocacion,
+    LLMToolBatch,
     MedidaEnBegin,
     Operacion,
     PruebaAppendReplayable,
@@ -63,6 +65,7 @@ from dm_agent.esquemas.unidad import (
     SessionFrontier,
     Suboperacion,
     TestigoStorage,
+    ToolInvocationPlan,
     TurnoPendiente,
     serializar_turno_pendiente,
 )
@@ -97,6 +100,12 @@ from dm_agent.estado.io import (
     crear_pending_durable_exclusivo,
     eliminar_pending_durable,
     longitud_fisica,
+)
+from dm_agent.estado.planificacion import (
+    ContextoPlanificacion,
+    ErrorPlanificacionUnidad,
+    PlanInvocacion,
+    RegistroPlanificadores,
 )
 
 #: Familia de escritor por clase de efecto (NK1.7-bis). Vocabulario CERRADO.
@@ -654,6 +663,374 @@ class ContextoUnidad:
                 return
         raise ErrorProductorUnidad(f"no existe dueño con identidad {identidad!r} (marcar)")
 
+    # -- W7: planificación durable de tool calls (NK4.7-bis) ----------------- #
+
+    def construir_efecto_s(
+        self,
+        registro: dict[str, Any],
+        *,
+        effect_seq: int,
+        identidad: str,
+        timestamp: str,
+        session_id: str | None = None,
+        nombre: str = "S.tool_call",
+        argumentos_normalizados: dict[str, Any] | None = None,
+    ) -> EfectoPersistido:
+        """Construye (SIN inscribir) el efecto `APPEND_BACKED` de un registro `S`.
+
+        `identidad` es la del dueño (para los appends de una invocación, su
+        `invocation_id`): **liga** el efecto a la receta durable del plan (NK4.7-bis
+        regla 7). El guard de prefijo futuro es el **mismo** de W6 (`_calcular_append`).
+        """
+        artefacto, bytes_a, offset_inicial, after = self._co._calcular_append(
+            clase_artefacto="S",
+            registro=dict(registro),
+            entrada=None,
+            timestamp=timestamp,
+            session_id=session_id,
+            after_state_factory=lambda *, identidad, frontera: AfterStateSessionPrefix(
+                writer_family="Sesion", identidad=identidad, frontera_esperada=frontera
+            ),
+            session_frontier_id=None,
+        )
+        return self._construir_efecto(
+            identidad=identidad,
+            effect_seq=effect_seq,
+            clase="APPEND_BACKED",
+            eventos=None,
+            prueba=_prueba_append_replayable(
+                artefacto=artefacto, offset_inicial=offset_inicial, bytes_canonicos=bytes_a
+            ),
+            datos_replay={
+                "payload_destino": bytes_a.hex(),
+                "target_logico": "sesion",
+                "transition_kind": "sesion",
+                "argumentos_normalizados": dict(argumentos_normalizados or {}),
+            },
+            artefactos=[artefacto],
+            after_state=after,
+            escena_origen=None,
+            escena_destino_normalizada=None,
+            writer_family="Sesion",
+        )
+
+    def construir_efecto_n(
+        self,
+        entrada: Any,
+        *,
+        effect_seq: int,
+        identidad: str,
+        nombre: str = "n.registrar",
+        argumentos_normalizados: dict[str, Any] | None = None,
+    ) -> EfectoPersistido:
+        """Construye (SIN inscribir) el `APPEND_BACKED` de dominio de una `N` (W7)."""
+        artefacto, bytes_a, offset_inicial, after = self._co._calcular_append(
+            clase_artefacto="N",
+            registro=None,
+            entrada=entrada,
+            timestamp=None,
+            session_id=None,
+            after_state_factory=lambda *, identidad, frontera: AfterStateNarrativaPrefix(
+                writer_family="GestorMemoriaNarrativa.registrar_entrada",
+                identidad=identidad,
+                frontera_esperada=frontera,
+            ),
+            session_frontier_id=entrada.sesion_id,
+        )
+        return self._construir_efecto(
+            identidad=identidad,
+            effect_seq=effect_seq,
+            clase="APPEND_BACKED",
+            eventos=None,
+            prueba=_prueba_append_replayable(
+                artefacto=artefacto, offset_inicial=offset_inicial, bytes_canonicos=bytes_a
+            ),
+            datos_replay={
+                "payload_destino": bytes_a.hex(),
+                "target_logico": f"narrativa:{self.campaña_id}",
+                "transition_kind": "narrativa",
+                "argumentos_normalizados": dict(argumentos_normalizados or {}),
+            },
+            artefactos=[artefacto],
+            after_state=after,
+            escena_origen=None,
+            escena_destino_normalizada=None,
+            writer_family="GestorMemoriaNarrativa.registrar_entrada",
+        )
+
+    def publicar_invocacion_planificada(
+        self, inv: Invocacion, plan: PlanInvocacion
+    ) -> TurnoPendiente:
+        """PUBLICA el `ToolInvocationPlan` de UNA invocación en UNA escritura atómica.
+
+        Semántica (NK4.7-bis / adjudicación W7 de prefijo futuro):
+
+        - inscribe como `INTENT` el `S.tool_call` de la invocación (primer append de la
+          invocación sobre `S`; su offset se sella contra el prefijo FÍSICO actual);
+        - inscribe como `INTENT` los efectos de DOMINIO (`N`), que viven en un stream
+          distinto de `S` y por tanto no anticipan bytes de `S`;
+        - **no** inscribe el `S.tool_result`: queda como **receta** pre-sellada en el plan
+          (con `after_state=None`) y se inscribe **sólo** después de que el `S.tool_call`
+          esté `APPLIED` (`ejecutar_invocacion`). Así **nunca** hay dos `INTENT` APPEND
+          simultáneos sobre el mismo stream (NO PREFIX FUTURE, W6-m-02);
+        - el plan es append-only: misma invocación + mismo contenido ⇒ idempotente; mismo
+          `invocation_id` con contenido distinto ⇒ fail-closed, sin sobrescribir.
+        """
+        base = self._leer()
+        batch = base.tool_batch
+        if batch is None:
+            raise ErrorPlanificacionUnidad(
+                "no hay `U.tool_batch`: no se puede publicar un plan huérfano (NK4.7-bis)"
+            )
+        inv_durable = {i.invocation_id: i for i in batch.invocaciones}
+        if inv.invocation_id not in inv_durable:
+            raise ErrorPlanificacionUnidad(
+                f"la invocación {inv.invocation_id!r} no pertenece al batch durable "
+                "(fail-closed, NK4.7-bis)"
+            )
+        ref = inv_durable[inv.invocation_id]
+        if (
+            ref.ordinal != inv.ordinal
+            or ref.tool_name != inv.tool_name
+            or ref.args_canonicos != inv.args_canonicos
+        ):
+            raise ErrorPlanificacionUnidad(
+                "binding de invocación divergente del batch durable (fail-closed, NK4.7-bis)"
+            )
+        if plan.tool != inv.tool_name or plan.args_canonicos != inv.args_canonicos:
+            raise ErrorPlanificacionUnidad(
+                "el plan no casa con la invocación (tool/args divergentes, fail-closed)"
+            )
+        if plan.eventos:
+            raise ErrorPlanificacionUnidad(
+                "W7 sólo planifica efectos de dominio APPEND_BACKED sobre N; un `Evento` "
+                "de dominio requiere su propia receta y se difiere (boundary W8/W9)"
+            )
+        if len(plan.entradas_n) > 1:
+            raise ErrorPlanificacionUnidad(
+                "W7 soporta a lo sumo UN efecto de dominio APPEND_BACKED por invocación "
+                "(las tools reales producen uno); más de uno exigiría sellar offsets "
+                "encadenados del mismo stream (boundary W8/W9, NO PREFIX FUTURE)"
+            )
+
+        existente = next((p for p in base.tool_plans if p.invocation_id == inv.invocation_id), None)
+        if existente is not None:
+            if _mismo_plan_semantico(existente, inv, plan, base=base, raiz=self._co.raiz):
+                return base
+            raise ErrorPlanificacionUnidad(
+                f"ya existe un plan para {inv.invocation_id!r} con contenido distinto: "
+                "`tool_plans` es append-only, no se sobrescribe (fail-closed, NK4.7-bis)"
+            )
+        if inv.ordinal != len(base.tool_plans):
+            raise ErrorPlanificacionUnidad(
+                f"`tool_plans` sólo admite ordinales contiguos desde 0: se pidió el "
+                f"ordinal {inv.ordinal} con {len(base.tool_plans)} planes publicados "
+                "(fail-closed, NK4.7-bis)"
+            )
+
+        nuevo_plan = self._construir_tool_invocation_plan(inv, plan, base)
+
+        u = base.model_copy(deep=True)
+        # 1) `S.tool_call` (INTENT): el PRIMER append de la invocación.
+        u.operaciones.append(
+            Operacion(
+                op_id=f"tool_call:{inv.invocation_id}",
+                operation_seq=len(u.operaciones),
+                nombre="S.tool_call",
+                efecto=nuevo_plan.append_tool_call.model_copy(deep=True),
+            )
+        )
+        u.effects_enrolled += 1
+        # 2) efecto(s) de DOMINIO (INTENT), en su propio stream.
+        if plan.entradas_n:
+            contenedora = Operacion(
+                op_id=f"tool:{inv.invocation_id}",
+                operation_seq=len(u.operaciones),
+                nombre="tool.dominio",
+                efecto=None,
+            )
+            u.operaciones.append(contenedora)
+            entrada = plan.entradas_n[0]
+            subop_id = f"{self.turno_tx_id}:{len(u.suboperaciones)}"
+            efecto_n = self.construir_efecto_n(
+                entrada,
+                effect_seq=u.effects_enrolled,
+                identidad=subop_id,
+                argumentos_normalizados={
+                    "invocation_id": inv.invocation_id,
+                    "model_tool_call_id": inv.model_tool_call_id,
+                },
+            )
+            u.suboperaciones.append(
+                Suboperacion(
+                    subop_id=subop_id,
+                    subop_seq=len(u.suboperaciones),
+                    op_padre=contenedora.op_id,
+                    nombre="n.registrar",
+                    efecto=efecto_n,
+                )
+            )
+            u.effects_enrolled += 1
+        # 3) el plan append-only.
+        u.tool_plans.append(nuevo_plan)
+        self._publicar(u, base_esperada=base)
+        return u
+
+    def _construir_tool_invocation_plan(
+        self, inv: Invocacion, plan: PlanInvocacion, base: TurnoPendiente
+    ) -> ToolInvocationPlan:
+        """Construye el `ToolInvocationPlan` (receta pura) contra `base` (W7).
+
+        `effect_seq_base` = `effects_enrolled` al sellar. `append_tool_call` es el efecto
+        `S.tool_call` en `effect_seq_base` (se inscribe al publicar). `append_tool_result`
+        es una **receta** en `effect_seq_base + 1 + n_dominio` con `after_state=None`: su
+        `after_state` físico se sella al inscribirlo, ya `APPLIED` el `S.tool_call`.
+        """
+        base_seq = base.effects_enrolled
+        n_dominio = len(plan.entradas_n)
+        op_call = f"tool_call:{inv.invocation_id}"
+        efecto_call = self.construir_efecto_s(
+            {
+                "tipo": "tool_call",
+                "nombre_api": inv.tool_name,
+                "argumentos": dict(inv.args_canonicos),
+            },
+            effect_seq=base_seq,
+            identidad=op_call,
+            timestamp=plan.timestamp,
+            nombre="S.tool_call",
+            argumentos_normalizados={
+                "invocation_id": inv.invocation_id,
+                "model_tool_call_id": inv.model_tool_call_id,
+            },
+        )
+        efecto_result = self._receta_tool_result(
+            inv,
+            plan,
+            base_seq + 1 + n_dominio,
+            offset_inicial=_offset_final_de_append(efecto_call),
+        )
+        return ToolInvocationPlan(
+            invocation_id=inv.invocation_id,
+            ordinal=inv.ordinal,
+            tool=inv.tool_name,
+            args_canonicos=dict(inv.args_canonicos),
+            mutante=plan.mutante,
+            efectos_previstos=list(range(base_seq + 1, base_seq + 1 + n_dominio)),
+            effect_seq_base=base_seq,
+            tool_result_canonico={
+                "ok": plan.ok,
+                "resultado": dict(plan.tool_result_canonico),
+                "timestamp": plan.timestamp,
+            },
+            tool_result_effect_seq=base_seq + 1 + n_dominio,
+            append_tool_call=efecto_call,
+            append_tool_result=efecto_result,
+        )
+
+    def _receta_tool_result(
+        self,
+        inv: Invocacion,
+        plan: PlanInvocacion,
+        effect_seq: int,
+        *,
+        offset_inicial: int,
+    ) -> EfectoPersistido:
+        """Receta pre-sellada del `S.tool_result` (bytes conocidos, `after_state=None`).
+
+        El offset es la **anticipación** determinista (justo tras el `S.tool_call` sellado);
+        el `after_state` físico se sella al inscribirlo. No es un `INTENT` durable y por
+        tanto no crea un prefijo futuro (NO PREFIX FUTURE / NO VIRTUAL STREAM, W7).
+        """
+        sid = self.sesion_objetivo_id
+        if sid is None:
+            raise ErrorPlanificacionUnidad("S.tool_result sin sesión objetivo (NK7.1)")
+        from dm_agent.persistencia.sesion import Sesion
+
+        artefacto = f"{SUBDIR_SESIONES}/{sid}.jsonl"
+        ruta = self._co.raiz / artefacto
+        registro = {
+            "tipo": "tool_result",
+            "nombre_api": inv.tool_name,
+            "ok": plan.ok,
+            "resultado": dict(plan.tool_result_canonico),
+            "timestamp": plan.timestamp,
+        }
+        bytes_a = Sesion(ruta).bytes_de_registro(registro)
+        return self._construir_efecto(
+            identidad=f"tool_result:{inv.invocation_id}",
+            effect_seq=effect_seq,
+            clase="APPEND_BACKED",
+            eventos=None,
+            prueba=_prueba_append_replayable(
+                artefacto=artefacto, offset_inicial=offset_inicial, bytes_canonicos=bytes_a
+            ),
+            datos_replay={
+                "payload_destino": bytes_a.hex(),
+                "target_logico": "sesion",
+                "transition_kind": "sesion",
+                "argumentos_normalizados": {
+                    "invocation_id": inv.invocation_id,
+                    "model_tool_call_id": inv.model_tool_call_id,
+                },
+            },
+            artefactos=[artefacto],
+            after_state=None,
+            escena_origen=None,
+            escena_destino_normalizada=None,
+            writer_family="Sesion",
+        )
+
+    def inscribir_tool_result(self, inv: Invocacion, plan: ToolInvocationPlan) -> int:
+        """INSCRIBE el `S.tool_result` pre-sellado, ya `APPLIED` el `S.tool_call` (W7).
+
+        Sólo se invoca desde `CoordinadorUnidad.ejecutar_invocacion`/recovery, **después**
+        de que el `S.tool_call` de la invocación esté `APPLIED`: así nunca coexisten dos
+        `INTENT` APPEND sobre el mismo stream (NO PREFIX FUTURE). Sella el `after_state`
+        físico contra el prefijo real actual y exige que el `effect_seq` sea el que el plan
+        anticipó (fail-closed). Devuelve el `effect_seq` inscrito.
+        """
+        base = self._leer()
+        if base.effects_enrolled != plan.tool_result_effect_seq:
+            raise ErrorPlanificacionUnidad(
+                f"S.tool_result: effects_enrolled={base.effects_enrolled} != "
+                f"plan.tool_result_effect_seq={plan.tool_result_effect_seq} (fail-closed, W7)"
+            )
+        envolvente = plan.tool_result_canonico
+        efecto = self.construir_efecto_s(
+            {
+                "tipo": "tool_result",
+                "nombre_api": inv.tool_name,
+                "ok": bool(envolvente.get("ok", True)),
+                "resultado": dict(envolvente.get("resultado", {})),
+            },
+            effect_seq=base.effects_enrolled,
+            identidad=f"tool_result:{inv.invocation_id}",
+            timestamp=str(envolvente.get("timestamp", "")),
+            nombre="S.tool_result",
+            argumentos_normalizados={
+                "invocation_id": inv.invocation_id,
+                "model_tool_call_id": inv.model_tool_call_id,
+            },
+        )
+        if efecto.prueba != plan.append_tool_result.prueba:
+            raise ErrorPlanificacionUnidad(
+                "el `S.tool_result` real diverge de la receta pre-sellada del plan "
+                "(bytes/offset), fail-closed (NK4.7-bis regla 4)"
+            )
+        u = base.model_copy(deep=True)
+        u.operaciones.append(
+            Operacion(
+                op_id=f"tool_result:{inv.invocation_id}",
+                operation_seq=len(u.operaciones),
+                nombre="S.tool_result",
+                efecto=efecto,
+            )
+        )
+        u.effects_enrolled += 1
+        self._publicar(u, base_esperada=base)
+        return efecto.effect_seq
+
     # -- internos ------------------------------------------------------------ #
 
     def _leer(self) -> TurnoPendiente:
@@ -699,6 +1076,7 @@ class ContextoUnidad:
             target_fisico=_target_fisico(prueba_final, datos),
             evento_id=_evento_id(prueba_final, datos),
             payload_destino=datos.get("payload_destino"),
+            argumentos_normalizados=dict(datos.get("argumentos_normalizados", {})),
             after_state_esperado=after_state_final,
         )
         return EfectoPersistido(
@@ -851,6 +1229,57 @@ class CoordinadorUnidad:
         self._crear_unidad_exclusiva(u)
         self._contexto = ContextoUnidad(self, turno_tx_id)
         return turno_tx_id
+
+    # -- W7: batch durable de tool calls (NK4.7-bis) ------------------------ #
+
+    def publicar_tool_batch(self, batch: LLMToolBatch) -> TurnoPendiente:
+        """PUBLICA durablemente `U.tool_batch` en UNA escritura atómica (NK4.7-bis).
+
+        - binding de identidad: `batch_id`/`invocation_id` deben ser exactamente los que
+          derivan de `(campaña_id, turno_tx_id, response_identity, ordinal)` con
+          `NAMESPACE_R1_05`; cualquier otra identidad ⇒ fail-closed;
+        - append-only: si ya hay batch, mismo contenido ⇒ idempotente (retorna el vigente),
+          contenido distinto ⇒ fail-closed sin sobrescribir;
+        - un batch **nunca** se publica después de un plan (`U.tool_plans` no vacío).
+        """
+        from dm_agent.nucleo.identidad import batch_id as _batch_id
+        from dm_agent.nucleo.identidad import invocation_id as _inv_id
+
+        actual = self.leer_unidad()
+        if not batch.invocaciones:
+            raise ErrorPlanificacionUnidad(
+                "un `LLMToolBatch` sin invocaciones no se publica: `tool_batch` es "
+                "`null`/ausente cuando la respuesta no trae `tool_calls` (NK4.7-bis)"
+            )
+        esperado_batch = _batch_id(actual.campaña_id, actual.turno_tx_id, batch.response_identity)
+        if batch.batch_id != esperado_batch:
+            raise ErrorPlanificacionUnidad(
+                f"batch_id {batch.batch_id!r} != uuid5 esperado {esperado_batch!r} "
+                "(identidad no determinista, fail-closed, NK4.7-ter)"
+            )
+        for inv in batch.invocaciones:
+            esperada = _inv_id(actual.turno_tx_id, batch.batch_id, inv.ordinal)
+            if inv.invocation_id != esperada:
+                raise ErrorPlanificacionUnidad(
+                    f"invocation_id {inv.invocation_id!r} != uuid5 esperado {esperada!r} "
+                    "(ordinal/identidad divergentes, NK4.7-ter)"
+                )
+        if actual.tool_batch is not None:
+            if actual.tool_batch.model_dump(mode="json") == batch.model_dump(mode="json"):
+                return actual
+            raise ErrorPlanificacionUnidad(
+                "ya hay un `tool_batch` durable con contenido distinto: es inmutable y "
+                "append-only, no se sobrescribe (fail-closed, NK4.7-bis regla 1)"
+            )
+        if actual.tool_plans:
+            raise ErrorPlanificacionUnidad(
+                "no se publica un batch cuando ya hay planes: el batch precede a todo plan "
+                "(fail-closed, NK4.7-bis)"
+            )
+        nuevo = actual.model_copy(deep=True)
+        nuevo.tool_batch = batch.model_copy(deep=True)
+        self._publicar_unidad(nuevo, base_esperada=actual)
+        return nuevo
 
     # -- lectura y publicación ----------------------------------------------- #
 
@@ -1270,7 +1699,7 @@ class CoordinadorUnidad:
                 base = max(base, efecto.prueba.offset_final_esperado)
         return base
 
-    def _preparar_append(
+    def _calcular_append(
         self,
         *,
         clase_artefacto: str,
@@ -1278,17 +1707,15 @@ class CoordinadorUnidad:
         entrada: Any | None,
         timestamp: str | None,
         session_id: str | None,
-        nombre: str,
-        target_logico: str,
-        transition_kind: str,
-        writer_family: str,
         after_state_factory: Any,
         session_frontier_id: str | None,
-    ) -> EfectoPreparado:
-        """Núcleo común de los productores APPEND de W6 (S y N), sin semántica duplicada.
+    ) -> tuple[str, bytes, int, Any]:
+        """Calcula los bytes y el `after_state` de UN append, SIN inscribirlo (W7).
 
-        Sella los bytes **antes** del efecto, calcula el `after_state` (SESSION_PREFIX o
-        NARRATIVA_PREFIX) y publica el `INTENT` durable con el writer family resuelto.
+        Extracción **pura** (sin publicar) del núcleo común de los productores APPEND
+        de W6 (`_preparar_append`). Ambos caminos comparten **esta** lógica para que el
+        guard de prefijo futuro (W6-m-02) no se pueda duplicar ni divergir. Devuelve
+        `(artefacto, bytes_a, offset_inicial, after_state)`.
         """
         ctx = self._ctx()
         u = self.leer_unidad()
@@ -1343,6 +1770,38 @@ class CoordinadorUnidad:
             rol=rol_frontier,  # type: ignore[arg-type]
         )
         after = after_state_factory(identidad=id_frontier, frontera=fr)
+        return artefacto, bytes_a, offset_inicial, after
+
+    def _preparar_append(
+        self,
+        *,
+        clase_artefacto: str,
+        registro: dict[str, Any] | None,
+        entrada: Any | None,
+        timestamp: str | None,
+        session_id: str | None,
+        nombre: str,
+        target_logico: str,
+        transition_kind: str,
+        writer_family: str,
+        after_state_factory: Any,
+        session_frontier_id: str | None,
+    ) -> EfectoPreparado:
+        """Núcleo común de los productores APPEND de W6 (S y N), sin semántica duplicada.
+
+        Sella los bytes **antes** del efecto, calcula el `after_state` (SESSION_PREFIX o
+        NARRATIVA_PREFIX) y publica el `INTENT` durable con el writer family resuelto.
+        """
+        ctx = self._ctx()
+        artefacto, bytes_a, offset_inicial, after = self._calcular_append(
+            clase_artefacto=clase_artefacto,
+            registro=registro,
+            entrada=entrada,
+            timestamp=timestamp,
+            session_id=session_id,
+            after_state_factory=after_state_factory,
+            session_frontier_id=session_frontier_id,
+        )
         op_id = ctx.preparar_operacion_efecto(
             nombre,
             clase="APPEND_BACKED",
@@ -1648,6 +2107,114 @@ class CoordinadorUnidad:
         """Camino normal completo W6: ejecutar el efecto físico y publicar `APPLIED`."""
         self.ejecutar_efecto(preparado)
         return self.publicar_efecto(preparado)
+
+    # -- W7: ejecución y recovery de planes de invocación ------------------- #
+
+    def _producir_por_seq(self, effect_seq: int) -> TurnoPendiente:
+        """Aplica o recupera un efecto del plan de forma IDEMPOTENTE (W7, NK4.7-bis).
+
+        Re-adjudica contra el disco **antes** de cualquier mutación física (autoridad
+        única W3/W4, ``recover_effect``): ``APPLIED`` ⇒ no escribe (si el `U` no lo
+        refleja, publica la frontera); ``NOT_APPLIED`` ⇒ replay exacto del sobre;
+        ``UNDECIDABLE``/``INTEGRITY_ERROR``/``CORRUPTION`` ⇒ fail-closed. **Nunca**
+        re-ejecuta una mutación ya ``APPLIED`` (N15/NK6.1); así un retry de
+        ``ejecutar_invocacion`` no duplica bytes.
+        """
+        res = self.recover_effect(self.leer_unidad(), effect_seq)
+        if res.estado is not EstadoRecovery.APPLIED:
+            raise ErrorPlanificacionUnidad(
+                f"el efecto {effect_seq} no queda APPLIED: {res.estado.value} "
+                f"({res.motivo}) (fail-closed, W7)"
+            )
+        return self.leer_unidad()
+
+    def ejecutar_invocacion(self, inv: Invocacion) -> TurnoPendiente:
+        """EJECUTA una invocación planificada en orden de `effect_seq` (W7).
+
+        Orden estricto (NO PREFIX FUTURE): `S.tool_call` (ya `INTENT`) → efectos de
+        dominio (`N`, ya `INTENT`) → `S.tool_result` (se inscribe **ahora**, con el
+        `S.tool_call` ya `APPLIED`). Nunca hay dos `INTENT` APPEND simultáneos sobre el
+        mismo stream.
+
+        **Idempotente**: cada efecto se re-adjudica antes de tocarse (`_producir_por_seq`),
+        y el `S.tool_result` sólo se inscribe si aún no está enclavado en su
+        `tool_result_effect_seq`. Repetir la llamada tras un éxito o tras un crash parcial
+        no escribe bytes nuevos.
+        """
+        u = self.leer_unidad()
+        plan = next((p for p in u.tool_plans if p.invocation_id == inv.invocation_id), None)
+        if plan is None:
+            raise ErrorPlanificacionUnidad(
+                f"no hay plan para la invocación {inv.invocation_id!r} (fail-closed, W7)"
+            )
+        self._producir_por_seq(plan.append_tool_call.effect_seq)
+        for seq in plan.efectos_previstos:
+            self._producir_por_seq(seq)
+        result_seq = plan.tool_result_effect_seq
+        actual = self.leer_unidad()
+        if _efecto_existe(actual, result_seq):
+            efecto = _efecto_por_seq(actual, result_seq)
+            if efecto.replay_envelope.identidad != f"tool_result:{inv.invocation_id}":
+                raise ErrorPlanificacionUnidad(
+                    f"el `effect_seq` {result_seq} del resultado está ocupado por otro "
+                    "efecto (fail-closed, W7)"
+                )
+        else:
+            self._ctx().inscribir_tool_result(inv, plan)
+        self._producir_por_seq(result_seq)
+        return self.leer_unidad()
+
+    def reanudar_invocaciones(
+        self, planificadores: RegistroPlanificadores | None = None
+    ) -> TurnoPendiente:
+        """RECOVERY de planes de tool calls sin volver a llamar al LLM (NK4.7-bis).
+
+        Pasos:
+
+        1. Re-adjudica cada efecto ya inscrito por `effect_seq` (idempotente; no re-ejecuta
+           una mutación `APPLIED`).
+        2. Para cada plan publicado cuyo `S.tool_result` aún no está inscrito, lo inscribe
+           desde la receta del plan y lo persiste.
+        3. Si se aporta un `RegistroPlanificadores` puro, **continúa** las invocaciones del
+           batch durable que aún no tienen plan, en orden de `ordinal`: planifica (sin LLM),
+           publica el plan y lo materializa. Sin registro, el paso 3 es un no-op (el batch
+           durable conserva la lista/orden para que W9 lo continúe).
+
+        Devuelve el `U` vigente. Es **idempotente**.
+        """
+        u = self.leer_unidad()
+        if u.tool_batch is None:
+            return u
+        batch = u.tool_batch
+        for efecto in sorted(_efectos_en_orden(u), key=lambda e: e.effect_seq):
+            res = self.recover_effect(self.leer_unidad(), efecto.effect_seq)
+            if res.estado is not EstadoRecovery.APPLIED:
+                return self.leer_unidad()
+        u = self.leer_unidad()
+        for plan in list(u.tool_plans):
+            if _efecto_existe(u, plan.tool_result_effect_seq):
+                continue
+            inv = next(i for i in batch.invocaciones if i.invocation_id == plan.invocation_id)
+            seq = self._ctx().inscribir_tool_result(inv, plan)
+            self._producir_por_seq(seq)
+            u = self.leer_unidad()
+        if planificadores is None:
+            return u
+        for inv in sorted(batch.invocaciones, key=lambda i: i.ordinal):
+            actual = self.leer_unidad()
+            if any(p.invocation_id == inv.invocation_id for p in actual.tool_plans):
+                continue
+            ctx_plan = ContextoPlanificacion(
+                actual.campaña_id,
+                actual.turno_tx_id,
+                actual.sesion_objetivo_id,
+                timestamp=f"r1-05:{actual.turno_tx_id}",
+            )
+            plan_inv = planificadores.planificar(ctx_plan, inv)
+            self._ctx().publicar_invocacion_planificada(inv, plan_inv)
+            self.ejecutar_invocacion(inv)
+            u = self.leer_unidad()
+        return u
 
     # -- W5: COMMIT (NK9/NK10) ---------------------------------------------- #
 
@@ -2170,6 +2737,85 @@ def _efecto_por_seq(u: TurnoPendiente, effect_seq: int) -> EfectoPersistido:
         if dueno.efecto is not None and dueno.efecto.effect_seq == effect_seq:
             return dueno.efecto
     raise ErrorProductorUnidad(f"no existe efecto con effect_seq={effect_seq} (NK7.3)")
+
+
+def _offset_final_de_append(efecto: EfectoPersistido) -> int:
+    """`offset_final_esperado` de un efecto `APPEND_BACKED` replayable (W7)."""
+    from dm_agent.esquemas.unidad import PruebaAppendReplayable
+
+    prueba = efecto.prueba
+    if not isinstance(prueba, PruebaAppendReplayable):
+        raise ErrorProductorUnidad("se esperaba PruebaAppendReplayable para el offset (W7)")
+    return prueba.offset_final_esperado
+
+
+def _efecto_existe(u: TurnoPendiente, effect_seq: int) -> bool:
+    """`True` si hay un dueño con ese `effect_seq` en `U` (W7)."""
+    for dueno in list(u.operaciones) + list(u.suboperaciones):
+        if dueno.efecto is not None and dueno.efecto.effect_seq == effect_seq:
+            return True
+    return False
+
+
+def _mismo_plan_semantico(
+    existente: ToolInvocationPlan,
+    inv: Invocacion,
+    plan: PlanInvocacion,
+    *,
+    base: TurnoPendiente,
+    raiz: Path,
+) -> bool:
+    """`True` si el plan ya publicado describe la MISMA invocación (retry idempotente).
+
+    Se compara el CONTENIDO semántico (tool, args, resultado canónico, mutabilidad,
+    `model_tool_call_id`) y el contenido de los efectos ya enclavados (bytes exactos de
+    `S.tool_call` y de los dominios `N`), y no los `effect_seq` ya fijados por la primera
+    publicación: reintentar la misma respuesta no debe duplicar ni renumerar planes, y un
+    retry con contenido distinto debe fallar-closed (NK4.7-bis, retry idempotente).
+    """
+    env = existente.tool_result_canonico
+    if not (
+        existente.tool == inv.tool_name
+        and existente.args_canonicos == inv.args_canonicos
+        and existente.mutante == plan.mutante
+        and bool(env.get("ok", True)) == plan.ok
+        and dict(env.get("resultado", {})) == dict(plan.tool_result_canonico)
+        and str(env.get("timestamp", "")) == plan.timestamp
+        and len(existente.efectos_previstos) == len(plan.entradas_n)
+    ):
+        return False
+    # `model_tool_call_id` es información load-bearing conservada (NK4.7-ter).
+    if (
+        existente.append_tool_call.replay_envelope.argumentos_normalizados.get("model_tool_call_id")
+        != inv.model_tool_call_id
+    ):
+        return False
+    prueba_call = existente.append_tool_call.prueba
+    assert isinstance(prueba_call, PruebaAppendReplayable)
+    from dm_agent.persistencia.sesion import Sesion
+
+    registro_call = {
+        "tipo": "tool_call",
+        "nombre_api": inv.tool_name,
+        "argumentos": dict(inv.args_canonicos),
+        "timestamp": plan.timestamp,
+    }
+    if (
+        prueba_call.bytes_canonicos_hex
+        != Sesion(raiz / prueba_call.artefacto).bytes_de_registro(registro_call).hex()
+    ):
+        return False
+    # Efectos de dominio ya enclavados: el contenido debe casar byte a byte con el plan.
+    from dm_agent.memoria.narrativa import GestorMemoriaNarrativa
+
+    gestor_n = GestorMemoriaNarrativa(raiz)
+    for seq, entrada in zip(existente.efectos_previstos, plan.entradas_n, strict=True):
+        efecto = _efecto_por_seq(base, seq)
+        prueba_n = efecto.prueba
+        assert isinstance(prueba_n, PruebaAppendReplayable)
+        if prueba_n.bytes_canonicos_hex != gestor_n.bytes_de_entrada(entrada).hex():
+            return False
+    return True
 
 
 def _clasificar_efecto(

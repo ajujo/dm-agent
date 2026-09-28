@@ -937,6 +937,16 @@ a `N`).
 **Todavía sin llamada productiva completa** (la integración al bucle es W9); los planes se testean vía
 `ctx.tx` inyectado.
 
+> **Split W7/W9 (clarificación de ownership, NO cambio del kernel).** En W7 viven la extracción
+> PLAN≠APPLY de las tools reales (`planificar_consecuencia`, `planificar_exploracion`,
+> `planificar_escena`, y `planificar_tirada_habilidad`), su registro en el
+> `RegistroPlanificadores` **interno**, y los tests de pureza/determinismo. Los planificadores son
+> puros: **ninguna** ejecución de negocio, **ninguna** integración con `agente.py`/`ctx.tx`, y
+> **ninguna** exigencia todavía de que todos los call sites productivos usen el coordinator. En W9
+> viven la conexión de esos planners al flujo real, `agente.py` con `ctx.tx`/JOIN, el routing del
+> APPLY por el coordinator, la migración/eliminación del bypass legacy y la auditoría (AST/runtime)
+> de que los writers productivos ya conectados pasan obligatoriamente por plan/coordinator.
+
 **Cambios de tests.**
 - `tests/test_tool_planning.py` (nuevo): `LLMToolBatch` antes de la primera call; un plan por
   invocación, append-only; `invocation_id` estable; `model_tool_call_id` conservado. §§A51/A59.
@@ -1115,6 +1125,13 @@ registrar `turno.confirmar` **con su gate ya presente (W8b)**. Integrar `CONTROL
 `CONTROL_CIERRE`. `TOOL` directo (`/tool`).
 
 **Precondiciones.** W8b. (FASE 0 + gate ya disponibles.)
+
+> **Split W7/W9 (clarificación de ownership, NO cambio del kernel).** W9 **conecta** los
+> planificadores puros extraídos en W7 al flujo productivo: `agente.py` usa `ctx.tx`/JOIN, el APPLY
+> de las tools reales pasa por el coordinator, se migra/elimina el bypass legacy de writers, y se
+> añade la auditoría (AST/runtime) de que los writers reales ya conectados pasan por el plan. La
+> extracción del cálculo puro y su registro son de W7; el routing productivo y la auditoría final de
+> writers son de W9.
 
 **Ficheros previstos.**
 - `src/dm_agent/nucleo/bucle.py` (modificar): construir el coordinador; envolver `procesar`/`responder`

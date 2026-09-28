@@ -13,11 +13,19 @@ Registra la transición en la bitácora narrativa.
 from __future__ import annotations
 
 import hashlib
+from collections.abc import Mapping
 from typing import Any
 
 from dm_agent.esquemas.ficha import Ficha
-from dm_agent.esquemas.narrativa import crear_entrada
+from dm_agent.esquemas.narrativa import EntradaNarrativa, crear_entrada
+from dm_agent.esquemas.unidad import Invocacion
 from dm_agent.estado.gestor import ErrorEstado, GestorEstado
+from dm_agent.estado.planificacion import (
+    ContextoPlanificacion,
+    PlanificadorTool,
+    PlanInvocacion,
+    plan_desde_calculo,
+)
 from dm_agent.herramientas.base import Herramienta, ResultadoHerramienta
 from dm_agent.memoria.narrativa import GestorMemoriaNarrativa
 
@@ -428,145 +436,183 @@ class _ToolTransicionarEscena:
         return True, ""
 
     def ejecutar(self, ctx: Any, **args: Any) -> ResultadoHerramienta:
-        campaña_id = args.get("campaña_id")
-        personaje_id = args.get("personaje_id")
-        destino = args.get("destino")
-        origen = args.get("origen", "")
-        ruta = args.get("ruta", "")
-        args.get("descripcion", "")  # aceptado pero no usado en v1
-        enfoque = args.get("enfoque", "normal")
-        cambia_escena = args.get("cambia_escena", True)
+        resultado, entrada = _calcular_transicionar(self.gestor_estado, args)
+        if entrada is not None:
+            self.gestor_memoria.registrar_entrada(entrada)
+        return resultado
 
-        # Validaciones
-        if not campaña_id:
-            return ResultadoHerramienta(ok=False, errores=["falta campaña_id"])
-        if not personaje_id:
-            return ResultadoHerramienta(ok=False, errores=["falta personaje_id"])
-        if not destino:
-            return ResultadoHerramienta(ok=False, errores=["falta destino"])
 
-        # Normalizar enfoque
-        if enfoque not in ENFOQUES:
-            enfoque = "normal"
+def _resultado_con_entrada(
+    **kwargs: Any,
+) -> tuple[ResultadoHerramienta, EntradaNarrativa | None]:
+    """Helper puro: un resultado de error no produce entrada narrativa."""
+    return ResultadoHerramienta(**kwargs), None
 
-        # Normalizar destino
-        destino_normalizado = normalizar_destino(destino)
 
-        # Cargar la ficha para verificar estado vital y obtener nombre
-        ficha: Ficha | None = None
-        ficha_ok = False
-        try:
-            _cargada = self.gestor_estado.cargar_ficha(campaña_id, personaje_id)
-        except ErrorEstado:
-            nombre = personaje_id
-            avisos: list[str] = [
-                f"No se encontró ficha para {personaje_id}; transición sin verificación de estado."
-            ]
-        else:
-            ficha = _cargada
-            ficha_ok = True
-            nombre = _cargada.nombre
-            # Verificar estado vital
-            if _cargada.hp_actual == 0:
-                return ResultadoHerramienta(
-                    ok=False,
-                    errores=[
-                        f"{nombre} está a 0 HP y no puede moverse con normalidad. "
-                        "Necesita curación antes de realizar transiciones."
-                    ],
-                    avisos=[
-                        "Usa hp_xp_aplicar_curacion para recuperar HP.",
-                        "Si el personaje está estabilizado, usa consecuencia_resolver_caida primero.",
-                    ],
-                )
-            avisos = []
+def _calcular_transicionar(
+    gestor_estado: GestorEstado, args: Mapping[str, Any]
+) -> tuple[ResultadoHerramienta, EntradaNarrativa | None]:
+    """Cálculo PURO (PLAN; NO escribe) de una tool real (W7)."""
+    campaña_id = args.get("campaña_id")
+    personaje_id = args.get("personaje_id")
+    destino = args.get("destino")
+    origen = args.get("origen", "")
+    ruta = args.get("ruta", "")
+    args.get("descripcion", "")  # aceptado pero no usado en v1
+    enfoque = args.get("enfoque", "normal")
+    cambia_escena = args.get("cambia_escena", True)
 
-        # Obtener escena de destino
-        escena = _seleccionar_escena(destino_normalizado)
-        opciones = _seleccionar_opciones_escena(escena, personaje_id)
+    # Validaciones
+    if not campaña_id:
+        return _resultado_con_entrada(ok=False, errores=["falta campaña_id"])
+    if not personaje_id:
+        return _resultado_con_entrada(ok=False, errores=["falta personaje_id"])
+    if not destino:
+        return _resultado_con_entrada(ok=False, errores=["falta destino"])
 
-        # Evaluar condiciones de acceso (read-only contra la Ficha)
-        if ficha_ok:
-            cond_errores, cond_avisos = _evaluar_condiciones_acceso(escena, ficha)
-            if cond_errores:
-                return ResultadoHerramienta(
-                    ok=False,
-                    errores=cond_errores,
-                    avisos=cond_avisos,
-                )
-            avisos.extend(cond_avisos)
+    # Normalizar enfoque
+    if enfoque not in ENFOQUES:
+        enfoque = "normal"
 
-        # Construir resumen
-        if not origen:
-            origen_display = "la zona actual"
-        else:
-            origen_escena = _seleccionar_escena(origen)
-            origen_display = origen_escena["nombre"]
+    # Normalizar destino
+    destino_normalizado = normalizar_destino(destino)
 
-        if ruta:
-            ruta_display = ruta.replace("_", " ")
-            resumen = f"{nombre} cruza por {ruta_display} y llega a {escena['nombre']}."
-        else:
-            resumen = f"{nombre} se traslada a {escena['nombre']}."
+    # Cargar la ficha para verificar estado vital y obtener nombre
+    ficha: Ficha | None = None
+    ficha_ok = False
+    try:
+        _cargada = gestor_estado.cargar_ficha(campaña_id, personaje_id)
+    except ErrorEstado:
+        nombre = personaje_id
+        avisos: list[str] = [
+            f"No se encontró ficha para {personaje_id}; transición sin verificación de estado."
+        ]
+    else:
+        ficha = _cargada
+        ficha_ok = True
+        nombre = _cargada.nombre
+        # Verificar estado vital
+        if _cargada.hp_actual == 0:
+            return _resultado_con_entrada(
+                ok=False,
+                errores=[
+                    f"{nombre} está a 0 HP y no puede moverse con normalidad. "
+                    "Necesita curación antes de realizar transiciones."
+                ],
+                avisos=[
+                    "Usa hp_xp_aplicar_curacion para recuperar HP.",
+                    "Si el personaje está estabilizado, usa consecuencia_resolver_caida primero.",
+                ],
+            )
+        avisos = []
 
-        # Construir datos de respuesta
-        datos: dict[str, Any] = {
-            "ok": True,
-            "personaje_id": personaje_id,
-            "origen": origen if origen else "zona_actual",
-            "destino": destino_normalizado,
-            "ruta": ruta if ruta else "",
-            "enfoque": enfoque,
-            "cambia_escena": cambia_escena,
-            "escena": {
-                "id": escena["id"],
-                "nombre": escena["nombre"],
-                "descripcion": escena["descripcion"],
-                "estado": "activa",
-                "opciones": opciones,
-                "riesgos": escena.get("riesgos", []),
-                "condiciones_de_acceso": escena.get("condiciones_de_acceso", []),
-                "efectos_de_entrada": escena.get("efectos_de_entrada", {}),
-            },
-            "resumen": resumen,
-            "ganchos": opciones[:3],
-        }
+    # Obtener escena de destino
+    escena = _seleccionar_escena(destino_normalizado)
+    opciones = _seleccionar_opciones_escena(escena, personaje_id)
 
-        # Registrar en bitácora narrativa
-        contenido = (
-            f"**Transición de escena** ({enfoque})\n\n"
-            f"{resumen}\n\n"
-            f"**Origen:** {origen_display}\n"
-            f"**Destino:** {escena['nombre']}\n"
-            f"**Descripción:** {escena['descripcion']}\n\n"
-            f"**Opciones:**\n" + "\n".join(f"- {o}" for o in opciones)
-        )
-        if escena.get("riesgos"):
-            contenido += "\n\n**Riesgos:**\n" + "\n".join(f"- {r}" for r in escena["riesgos"])
+    # Evaluar condiciones de acceso (read-only contra la Ficha)
+    if ficha_ok:
+        cond_errores, cond_avisos = _evaluar_condiciones_acceso(escena, ficha)
+        if cond_errores:
+            return _resultado_con_entrada(
+                ok=False,
+                errores=cond_errores,
+                avisos=cond_avisos,
+            )
+        avisos.extend(cond_avisos)
 
-        # Narrativa de efectos de entrada (solo en la bitácora, no en el resumen)
-        efectos = escena.get("efectos_de_entrada", {})
-        if efectos:
-            contenido += "\n\n**Efectos de entrada:**\n"
-            if efectos.get("requiere_llave"):
-                contenido += "- La entrada estaba sellada y exigió una llave.\n"
-            if efectos.get("pierde_tiempo"):
-                contenido += "- La entrada consume un tiempo apreciable.\n"
-            if efectos.get("revela_peligro"):
-                contenido += "- Algo en la zona parece acechar en silencio.\n"
+    # Construir resumen
+    if not origen:
+        origen_display = "la zona actual"
+    else:
+        origen_escena = _seleccionar_escena(origen)
+        origen_display = origen_escena["nombre"]
 
-        entrada = crear_entrada(
-            campaña_id=campaña_id,
-            tipo="transicion_escena",
-            contenido=contenido,
-            titulo=f"Transición: {nombre} — {origen_display} → {escena['nombre']}",
-            tags=["transicion", destino_normalizado, enfoque, personaje_id],
-            importancia=3,
-            origen="sistema",
-        )
-        self.gestor_memoria.registrar_entrada(entrada)
+    if ruta:
+        ruta_display = ruta.replace("_", " ")
+        resumen = f"{nombre} cruza por {ruta_display} y llega a {escena['nombre']}."
+    else:
+        resumen = f"{nombre} se traslada a {escena['nombre']}."
 
-        return ResultadoHerramienta(ok=True, datos=datos, avisos=avisos)
+    # Construir datos de respuesta
+    datos: dict[str, Any] = {
+        "ok": True,
+        "personaje_id": personaje_id,
+        "origen": origen if origen else "zona_actual",
+        "destino": destino_normalizado,
+        "ruta": ruta if ruta else "",
+        "enfoque": enfoque,
+        "cambia_escena": cambia_escena,
+        "escena": {
+            "id": escena["id"],
+            "nombre": escena["nombre"],
+            "descripcion": escena["descripcion"],
+            "estado": "activa",
+            "opciones": opciones,
+            "riesgos": escena.get("riesgos", []),
+            "condiciones_de_acceso": escena.get("condiciones_de_acceso", []),
+            "efectos_de_entrada": escena.get("efectos_de_entrada", {}),
+        },
+        "resumen": resumen,
+        "ganchos": opciones[:3],
+    }
+
+    # Registrar en bitácora narrativa
+    contenido = (
+        f"**Transición de escena** ({enfoque})\n\n"
+        f"{resumen}\n\n"
+        f"**Origen:** {origen_display}\n"
+        f"**Destino:** {escena['nombre']}\n"
+        f"**Descripción:** {escena['descripcion']}\n\n"
+        f"**Opciones:**\n" + "\n".join(f"- {o}" for o in opciones)
+    )
+    if escena.get("riesgos"):
+        contenido += "\n\n**Riesgos:**\n" + "\n".join(f"- {r}" for r in escena["riesgos"])
+
+    # Narrativa de efectos de entrada (solo en la bitácora, no en el resumen)
+    efectos = escena.get("efectos_de_entrada", {})
+    if efectos:
+        contenido += "\n\n**Efectos de entrada:**\n"
+        if efectos.get("requiere_llave"):
+            contenido += "- La entrada estaba sellada y exigió una llave.\n"
+        if efectos.get("pierde_tiempo"):
+            contenido += "- La entrada consume un tiempo apreciable.\n"
+        if efectos.get("revela_peligro"):
+            contenido += "- Algo en la zona parece acechar en silencio.\n"
+
+    entrada = crear_entrada(
+        campaña_id=campaña_id,
+        tipo="transicion_escena",
+        contenido=contenido,
+        titulo=f"Transición: {nombre} — {origen_display} → {escena['nombre']}",
+        tags=["transicion", destino_normalizado, enfoque, personaje_id],
+        importancia=3,
+        origen="sistema",
+    )
+
+    return ResultadoHerramienta(ok=True, datos=datos, avisos=avisos), entrada
+
+
+def planificar_escena(
+    gestor_estado: GestorEstado, ctx: ContextoPlanificacion, inv: Invocacion
+) -> PlanInvocacion:
+    """Planificador PURO de `escena.transicionar` (W7; no ejecuta APPLY)."""
+    resultado, entrada = _calcular_transicionar(gestor_estado, inv.args_canonicos)
+    return plan_desde_calculo(
+        tool=inv.tool_name,
+        args_canonicos=inv.args_canonicos,
+        ctx=ctx,
+        ok=resultado.ok,
+        datos=resultado.datos,
+        errores=resultado.errores,
+        entrada=entrada,
+        invocation_id=inv.invocation_id,
+    )
+
+
+def crear_planificador_escena(gestor_estado: GestorEstado) -> PlanificadorTool:
+    """Devuelve el planificador puro registrable (W7) para `escena.transicionar`."""
+    return lambda ctx, inv: planificar_escena(gestor_estado, ctx, inv)
 
 
 def crear_tool_transicionar(

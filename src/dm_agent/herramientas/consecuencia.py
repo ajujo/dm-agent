@@ -9,11 +9,19 @@ Registra la consecuencia en la bitácora narrativa y en eventos JSONL.
 
 from __future__ import annotations
 
+from collections.abc import Mapping
 from typing import Any
 
 from dm_agent.esquemas.ficha import Ficha
-from dm_agent.esquemas.narrativa import crear_entrada
+from dm_agent.esquemas.narrativa import EntradaNarrativa, crear_entrada
+from dm_agent.esquemas.unidad import Invocacion
 from dm_agent.estado.gestor import ErrorEstado, GestorEstado
+from dm_agent.estado.planificacion import (
+    ContextoPlanificacion,
+    PlanificadorTool,
+    PlanInvocacion,
+    plan_desde_calculo,
+)
 from dm_agent.herramientas.base import Herramienta, ResultadoHerramienta
 from dm_agent.herramientas.hp_xp import estado_vital as _estado_vital
 from dm_agent.memoria.narrativa import GestorMemoriaNarrativa
@@ -276,128 +284,162 @@ class _ToolResolverCaida:
         return True, ""
 
     def ejecutar(self, ctx: Any, **args: Any) -> ResultadoHerramienta:
-        campaña_id = args.get("campaña_id")
-        personaje_id = args.get("personaje_id")
+        resultado, entrada = _calcular_resolver_caida(self.gestor_estado, args)
+        if entrada is not None:
+            self.gestor_memoria.registrar_entrada(entrada)
+        return resultado
 
-        if not campaña_id or not personaje_id:
-            return ResultadoHerramienta(
-                ok=False,
-                errores=["campaña_id y personaje_id son obligatorios"],
-            )
 
-        motivo = args.get("motivo", "caída en combate")
-        severidad_raw = args.get("severidad", "moderada")
-        tipo_preferido = args.get("tipo_preferido", "auto")
+def _resultado_con_entrada(
+    **kwargs: Any,
+) -> tuple[ResultadoHerramienta, EntradaNarrativa | None]:
+    """Helper puro: un resultado de error no produce entrada narrativa."""
+    return ResultadoHerramienta(**kwargs), None
 
-        # Validar severidad
-        if severidad_raw not in SEVERIDADES:
-            return ResultadoHerramienta(
-                ok=False,
-                errores=[
-                    f"severidad inválida: {severidad_raw!r}. Opciones: {', '.join(sorted(SEVERIDADES))}"
-                ],
-            )
 
-        # Validar tipo_preferido
-        if tipo_preferido not in TIPOS_CONSECUENCIA and tipo_preferido != "auto":
-            return ResultadoHerramienta(
-                ok=False,
-                errores=[
-                    f"tipo_preferido inválido: {tipo_preferido!r}. "
-                    f"Opciones: auto, {', '.join(sorted(TIPOS_CONSECUENCIA))}"
-                ],
-            )
+def _calcular_resolver_caida(
+    gestor_estado: GestorEstado, args: Mapping[str, Any]
+) -> tuple[ResultadoHerramienta, EntradaNarrativa | None]:
+    """Cálculo PURO de `consecuencia.resolver_caida` (PLAN; NO escribe)."""
+    campaña_id = args.get("campaña_id")
+    personaje_id = args.get("personaje_id")
 
-        # Cargar la ficha para determinar el estado vital real (F5.7b.1a)
-        try:
-            ficha: Ficha = self.gestor_estado.cargar_ficha(campaña_id, personaje_id)
-        except ErrorEstado as e:
-            return ResultadoHerramienta(
-                ok=False,
-                errores=[f"No se pudo cargar la ficha de {personaje_id}: {e}"],
-            )
-
-        # Calcular estado_vital desde la ficha persistida (F5.7b.1a)
-        ev_real = _estado_vital(
-            ficha.hp_actual,
-            ficha.hp_max,
-            ficha.salvaciones_muerte_exitos,
-            ficha.salvaciones_muerte_fallos,
-            ficha.estabilizado,
+    if not campaña_id or not personaje_id:
+        return _resultado_con_entrada(
+            ok=False,
+            errores=["campaña_id y personaje_id son obligatorios"],
         )
 
-        # Consultar estado vital del personaje (override solo para tests manuales)
-        hp_actual = args.get("hp_actual", ficha.hp_actual)
-        estado_vital = args.get("estado_vital", ev_real)
-        nombre = args.get("nombre", ficha.nombre)
+    motivo = args.get("motivo", "caída en combate")
+    severidad_raw = args.get("severidad", "moderada")
+    tipo_preferido = args.get("tipo_preferido", "auto")
 
-        # Determinar tipo final
-        if tipo_preferido == "auto":
-            tipo = _seleccionar_tipo_auto(estado_vital, motivo)
-        else:
-            tipo = tipo_preferido
-
-        # Ajustar severidad según estado vital si es moderada
-        severidad = _seleccionar_severidad(estado_vital, severidad_raw)
-
-        # Obtener plantilla
-        plantilla = PLANTILLAS[tipo]
-
-        # Renderizar plantillas con nombre del personaje
-        resumen = plantilla["resumen"].format(nombre=nombre)
-        nueva_escena = plantilla["nueva_escena"].format(nombre=nombre)
-        ganchos = [g.format(nombre=nombre) for g in plantilla["ganchos"]]
-        efectos = dict(plantilla["efectos"])
-        efectos["hp_actual"] = hp_actual
-        advertencias = list(plantilla["advertencias"])
-
-        # Advertencias adicionales según estado vital
-        if estado_vital == "caido":
-            advertencias.append(
-                "El personaje está caído y aún puede requerir salvaciones de muerte."
-            )
-        elif estado_vital == "moribundo":
-            advertencias.append(
-                "El personaje está moribundo (estado crítico). La situación es grave."
-            )
-
-        # Construir resultado
-        datos: dict[str, Any] = {
-            "ok": True,
-            "personaje_id": personaje_id,
-            "estado_vital": estado_vital,
-            "hp_actual": hp_actual,
-            "tipo": tipo,
-            "severidad": severidad,
-            "resumen": resumen,
-            "nueva_escena": nueva_escena,
-            "ganchos": ganchos,
-            "efectos": efectos,
-            "advertencias": advertencias,
-        }
-
-        # Registrar en bitácora narrativa
-        contenido = (
-            f"**Consecuencia de caída** ({tipo}, {severidad})\n\n"
-            f"{resumen}\n\n"
-            f"**Nueva escena:** {nueva_escena}\n\n"
-            f"**Ganchos:**\n" + "\n".join(f"- {g}" for g in ganchos)
+    # Validar severidad
+    if severidad_raw not in SEVERIDADES:
+        return _resultado_con_entrada(
+            ok=False,
+            errores=[
+                f"severidad inválida: {severidad_raw!r}. Opciones: {', '.join(sorted(SEVERIDADES))}"
+            ],
         )
-        if advertencias:
-            contenido += "\n\n**Advertencias:**\n" + "\n".join(f"- {a}" for a in advertencias)
 
-        entrada = crear_entrada(
-            campaña_id=campaña_id,
-            tipo="consecuencia",
-            contenido=contenido,
-            titulo=f"Consecuencia: {nombre} — {tipo}",
-            tags=[tipo, severidad, "caida", personaje_id],
-            importancia=4,
-            origen="sistema",
+    # Validar tipo_preferido
+    if tipo_preferido not in TIPOS_CONSECUENCIA and tipo_preferido != "auto":
+        return _resultado_con_entrada(
+            ok=False,
+            errores=[
+                f"tipo_preferido inválido: {tipo_preferido!r}. "
+                f"Opciones: auto, {', '.join(sorted(TIPOS_CONSECUENCIA))}"
+            ],
         )
-        self.gestor_memoria.registrar_entrada(entrada)
 
-        return ResultadoHerramienta(ok=True, datos=datos)
+    # Cargar la ficha para determinar el estado vital real (F5.7b.1a)
+    try:
+        ficha: Ficha = gestor_estado.cargar_ficha(campaña_id, personaje_id)
+    except ErrorEstado as e:
+        return _resultado_con_entrada(
+            ok=False,
+            errores=[f"No se pudo cargar la ficha de {personaje_id}: {e}"],
+        )
+
+    # Calcular estado_vital desde la ficha persistida (F5.7b.1a)
+    ev_real = _estado_vital(
+        ficha.hp_actual,
+        ficha.hp_max,
+        ficha.salvaciones_muerte_exitos,
+        ficha.salvaciones_muerte_fallos,
+        ficha.estabilizado,
+    )
+
+    # Consultar estado vital del personaje (override solo para tests manuales)
+    hp_actual = args.get("hp_actual", ficha.hp_actual)
+    estado_vital = args.get("estado_vital", ev_real)
+    nombre = args.get("nombre", ficha.nombre)
+
+    # Determinar tipo final
+    if tipo_preferido == "auto":
+        tipo = _seleccionar_tipo_auto(estado_vital, motivo)
+    else:
+        tipo = tipo_preferido
+
+    # Ajustar severidad según estado vital si es moderada
+    severidad = _seleccionar_severidad(estado_vital, severidad_raw)
+
+    # Obtener plantilla
+    plantilla = PLANTILLAS[tipo]
+
+    # Renderizar plantillas con nombre del personaje
+    resumen = plantilla["resumen"].format(nombre=nombre)
+    nueva_escena = plantilla["nueva_escena"].format(nombre=nombre)
+    ganchos = [g.format(nombre=nombre) for g in plantilla["ganchos"]]
+    efectos = dict(plantilla["efectos"])
+    efectos["hp_actual"] = hp_actual
+    advertencias = list(plantilla["advertencias"])
+
+    # Advertencias adicionales según estado vital
+    if estado_vital == "caido":
+        advertencias.append("El personaje está caído y aún puede requerir salvaciones de muerte.")
+    elif estado_vital == "moribundo":
+        advertencias.append("El personaje está moribundo (estado crítico). La situación es grave.")
+
+    # Construir resultado
+    datos: dict[str, Any] = {
+        "ok": True,
+        "personaje_id": personaje_id,
+        "estado_vital": estado_vital,
+        "hp_actual": hp_actual,
+        "tipo": tipo,
+        "severidad": severidad,
+        "resumen": resumen,
+        "nueva_escena": nueva_escena,
+        "ganchos": ganchos,
+        "efectos": efectos,
+        "advertencias": advertencias,
+    }
+
+    # Registrar en bitácora narrativa
+    contenido = (
+        f"**Consecuencia de caída** ({tipo}, {severidad})\n\n"
+        f"{resumen}\n\n"
+        f"**Nueva escena:** {nueva_escena}\n\n"
+        f"**Ganchos:**\n" + "\n".join(f"- {g}" for g in ganchos)
+    )
+    if advertencias:
+        contenido += "\n\n**Advertencias:**\n" + "\n".join(f"- {a}" for a in advertencias)
+
+    entrada = crear_entrada(
+        campaña_id=campaña_id,
+        tipo="consecuencia",
+        contenido=contenido,
+        titulo=f"Consecuencia: {nombre} — {tipo}",
+        tags=[tipo, severidad, "caida", personaje_id],
+        importancia=4,
+        origen="sistema",
+    )
+
+    return ResultadoHerramienta(ok=True, datos=datos), entrada
+
+
+def planificar_consecuencia(
+    gestor_estado: GestorEstado, ctx: ContextoPlanificacion, inv: Invocacion
+) -> PlanInvocacion:
+    """Planificador PURO de `consecuencia.resolver_caida` (W7; no ejecuta APPLY)."""
+    resultado, entrada = _calcular_resolver_caida(gestor_estado, inv.args_canonicos)
+    return plan_desde_calculo(
+        tool=inv.tool_name,
+        args_canonicos=inv.args_canonicos,
+        ctx=ctx,
+        ok=resultado.ok,
+        datos=resultado.datos,
+        errores=resultado.errores,
+        entrada=entrada,
+        invocation_id=inv.invocation_id,
+    )
+
+
+def crear_planificador_consecuencia(gestor_estado: GestorEstado) -> PlanificadorTool:
+    """Devuelve el planificador puro registrable (W7) para `consecuencia.resolver_caida`."""
+    return lambda ctx, inv: planificar_consecuencia(gestor_estado, ctx, inv)
 
 
 def crear_tool_consecuencia(

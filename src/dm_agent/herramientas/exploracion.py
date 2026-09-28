@@ -16,11 +16,19 @@ Registra la acción en la bitácora narrativa.
 from __future__ import annotations
 
 import hashlib
+from collections.abc import Mapping
 from typing import Any
 
 from dm_agent.esquemas.ficha import Ficha
-from dm_agent.esquemas.narrativa import crear_entrada
+from dm_agent.esquemas.narrativa import EntradaNarrativa, crear_entrada
+from dm_agent.esquemas.unidad import Invocacion
 from dm_agent.estado.gestor import ErrorEstado, GestorEstado
+from dm_agent.estado.planificacion import (
+    ContextoPlanificacion,
+    PlanificadorTool,
+    PlanInvocacion,
+    plan_desde_calculo,
+)
 from dm_agent.herramientas.base import Herramienta, ResultadoHerramienta
 from dm_agent.herramientas.dados import tirar, tirar_desventaja, tirar_ventaja
 from dm_agent.memoria.narrativa import GestorMemoriaNarrativa
@@ -918,111 +926,140 @@ class _ToolResolverExploracion:
         return True, ""
 
     def ejecutar(self, ctx: Any, **args: Any) -> ResultadoHerramienta:
-        campaña_id = args.get("campaña_id")
-        personaje_id = args.get("personaje_id")
-        accion = args.get("accion")
+        resultado, entrada = _calcular_resolver_accion(self.gestor_estado, args)
+        if entrada is not None:
+            self.gestor_memoria.registrar_entrada(entrada)
+        return resultado
 
-        if not campaña_id or not personaje_id or not accion:
-            return ResultadoHerramienta(
-                ok=False,
-                errores=["campaña_id, personaje_id y accion son obligatorios"],
-            )
 
-        # Validar acción
-        if accion not in ACCIONES:
-            return ResultadoHerramienta(
+def _calcular_resolver_accion(
+    gestor_estado: GestorEstado, args: Mapping[str, Any]
+) -> tuple[ResultadoHerramienta, EntradaNarrativa | None]:
+    """Cálculo PURO (PLAN; NO escribe) de una tool real (W7)."""
+    campaña_id = args.get("campaña_id")
+    personaje_id = args.get("personaje_id")
+    accion = args.get("accion")
+
+    if not campaña_id or not personaje_id or not accion:
+        return _resultado_con_entrada(
+            ok=False,
+            errores=["campaña_id, personaje_id y accion son obligatorios"],
+        )
+
+    # Validar acción
+    if accion not in ACCIONES:
+        return _resultado_con_entrada(
+            ok=False,
+            errores=[f"acción no reconocida: {accion!r}. Opciones: {', '.join(sorted(ACCIONES))}"],
+        )
+
+    enfoque = args.get("enfoque", "cauto")
+    if enfoque not in ENFOQUES:
+        enfoque = "cauto"
+
+    dificultad = args.get("dificultad", "normal")
+    if dificultad not in DIFICULTADES:
+        dificultad = "normal"
+
+    descripcion = args.get("descripcion", "")
+
+    # Cargar la ficha para verificar estado vital
+    try:
+        ficha: Ficha = gestor_estado.cargar_ficha(campaña_id, personaje_id)
+    except ErrorEstado:
+        # Si no hay ficha, permitimos la exploración con advertencia
+        nombre = personaje_id
+        avisos: list[str] = [
+            f"No se encontró ficha para {personaje_id}; exploración sin verificación de estado."
+        ]
+    else:
+        nombre = ficha.nombre
+        avisos = []
+        # Verificar estado vital
+        if ficha.hp_actual == 0:
+            return _resultado_con_entrada(
                 ok=False,
                 errores=[
-                    f"acción no reconocida: {accion!r}. Opciones: {', '.join(sorted(ACCIONES))}"
+                    f"{nombre} está a 0 HP y no puede explorar con normalidad. "
+                    "Necesita curación antes de realizar acciones de exploración."
+                ],
+                avisos=[
+                    "Usa hp_xp_aplicar_curacion para recuperar HP.",
+                    "Si el personaje está estabilizado, usa consecuencia_resolver_caida primero.",
                 ],
             )
 
-        enfoque = args.get("enfoque", "cauto")
-        if enfoque not in ENFOQUES:
-            enfoque = "cauto"
+    # Seleccionar plantilla determinísticamente
+    plantilla = _seleccionar_plantilla(accion, personaje_id, enfoque)
 
-        dificultad = args.get("dificultad", "normal")
-        if dificultad not in DIFICULTADES:
-            dificultad = "normal"
+    # Renderizar plantillas con nombre del personaje
+    resumen = plantilla["resumen"].format(nombre=nombre)
+    nueva_informacion = list(plantilla["nueva_informacion"])
+    ganchos = list(plantilla["ganchos"])
+    riesgos = list(plantilla.get("riesgos", []))
+    cambia_escena = plantilla.get("cambia_escena", False)
+    resultado = plantilla["resultado"]
 
-        descripcion = args.get("descripcion", "")
+    # Construir resultado
+    datos: dict[str, Any] = {
+        "ok": True,
+        "personaje_id": personaje_id,
+        "accion": accion,
+        "enfoque": enfoque,
+        "dificultad": dificultad,
+        "resultado": resultado,
+        "resumen": resumen,
+        "nueva_informacion": nueva_informacion,
+        "ganchos": ganchos,
+        "riesgos": riesgos,
+        "cambia_escena": cambia_escena,
+    }
 
-        # Cargar la ficha para verificar estado vital
-        try:
-            ficha: Ficha = self.gestor_estado.cargar_ficha(campaña_id, personaje_id)
-        except ErrorEstado:
-            # Si no hay ficha, permitimos la exploración con advertencia
-            nombre = personaje_id
-            avisos: list[str] = [
-                f"No se encontró ficha para {personaje_id}; exploración sin verificación de estado."
-            ]
-        else:
-            nombre = ficha.nombre
-            avisos = []
-            # Verificar estado vital
-            if ficha.hp_actual == 0:
-                return ResultadoHerramienta(
-                    ok=False,
-                    errores=[
-                        f"{nombre} está a 0 HP y no puede explorar con normalidad. "
-                        "Necesita curación antes de realizar acciones de exploración."
-                    ],
-                    avisos=[
-                        "Usa hp_xp_aplicar_curacion para recuperar HP.",
-                        "Si el personaje está estabilizado, usa consecuencia_resolver_caida primero.",
-                    ],
-                )
+    # Registrar en bitácora narrativa
+    contenido = (
+        f"**Exploración** ({accion}, {enfoque})\n\n"
+        f"{descripcion}\n\n"
+        f"{resumen}\n\n"
+        f"**Información nueva:**\n" + "\n".join(f"- {i}" for i in nueva_informacion)
+    )
+    if ganchos:
+        contenido += "\n\n**Ganchos:**\n" + "\n".join(f"- {g}" for g in ganchos)
+    if riesgos:
+        contenido += "\n\n**Riesgos:**\n" + "\n".join(f"- {r}" for r in riesgos)
 
-        # Seleccionar plantilla determinísticamente
-        plantilla = _seleccionar_plantilla(accion, personaje_id, enfoque)
+    entrada = crear_entrada(
+        campaña_id=campaña_id,
+        tipo="exploracion",
+        contenido=contenido,
+        titulo=f"Exploración: {nombre} — {accion}",
+        tags=[accion, enfoque, "exploracion", personaje_id],
+        importancia=3,
+        origen="sistema",
+    )
 
-        # Renderizar plantillas con nombre del personaje
-        resumen = plantilla["resumen"].format(nombre=nombre)
-        nueva_informacion = list(plantilla["nueva_informacion"])
-        ganchos = list(plantilla["ganchos"])
-        riesgos = list(plantilla.get("riesgos", []))
-        cambia_escena = plantilla.get("cambia_escena", False)
-        resultado = plantilla["resultado"]
+    return ResultadoHerramienta(ok=True, datos=datos, avisos=avisos), entrada
 
-        # Construir resultado
-        datos: dict[str, Any] = {
-            "ok": True,
-            "personaje_id": personaje_id,
-            "accion": accion,
-            "enfoque": enfoque,
-            "dificultad": dificultad,
-            "resultado": resultado,
-            "resumen": resumen,
-            "nueva_informacion": nueva_informacion,
-            "ganchos": ganchos,
-            "riesgos": riesgos,
-            "cambia_escena": cambia_escena,
-        }
 
-        # Registrar en bitácora narrativa
-        contenido = (
-            f"**Exploración** ({accion}, {enfoque})\n\n"
-            f"{descripcion}\n\n"
-            f"{resumen}\n\n"
-            f"**Información nueva:**\n" + "\n".join(f"- {i}" for i in nueva_informacion)
-        )
-        if ganchos:
-            contenido += "\n\n**Ganchos:**\n" + "\n".join(f"- {g}" for g in ganchos)
-        if riesgos:
-            contenido += "\n\n**Riesgos:**\n" + "\n".join(f"- {r}" for r in riesgos)
+def planificar_exploracion(
+    gestor_estado: GestorEstado, ctx: ContextoPlanificacion, inv: Invocacion
+) -> PlanInvocacion:
+    """Planificador PURO de `exploracion.resolver_accion` (W7; no ejecuta APPLY)."""
+    resultado, entrada = _calcular_resolver_accion(gestor_estado, inv.args_canonicos)
+    return plan_desde_calculo(
+        tool=inv.tool_name,
+        args_canonicos=inv.args_canonicos,
+        ctx=ctx,
+        ok=resultado.ok,
+        datos=resultado.datos,
+        errores=resultado.errores,
+        entrada=entrada,
+        invocation_id=inv.invocation_id,
+    )
 
-        entrada = crear_entrada(
-            campaña_id=campaña_id,
-            tipo="exploracion",
-            contenido=contenido,
-            titulo=f"Exploración: {nombre} — {accion}",
-            tags=[accion, enfoque, "exploracion", personaje_id],
-            importancia=3,
-            origen="sistema",
-        )
-        self.gestor_memoria.registrar_entrada(entrada)
 
-        return ResultadoHerramienta(ok=True, datos=datos, avisos=avisos)
+def crear_planificador_exploracion(gestor_estado: GestorEstado) -> PlanificadorTool:
+    """Devuelve el planificador puro registrable (W7) para `exploracion.resolver_accion`."""
+    return lambda ctx, inv: planificar_exploracion(gestor_estado, ctx, inv)
 
 
 def crear_tool_exploracion(
@@ -1125,111 +1162,149 @@ class _ToolTiradaHabilidad:
         return True, ""
 
     def ejecutar(self, ctx: Any, **args: Any) -> ResultadoHerramienta:
-        campaña_id = args.get("campaña_id")
-        personaje_id = args.get("personaje_id")
-        habilidad = args.get("habilidad")
-        dificultad = args.get("dificultad", "normal")
-        ventaja = bool(args.get("ventaja", False))
-        desventaja = bool(args.get("desventaja", False))
-        accion = args.get("accion", "realizar la acción")
-        semilla = args.get("semilla")
+        resultado, entrada = _calcular_tirada_habilidad(self.gestor_estado, args)
+        if entrada is not None:
+            self.gestor_memoria.registrar_entrada(entrada)
+        return resultado
 
-        # Validaciones
-        if not campaña_id:
-            return ResultadoHerramienta(ok=False, errores=["falta campaña_id"])
-        if not personaje_id:
-            return ResultadoHerramienta(ok=False, errores=["falta personaje_id"])
-        if not habilidad:
-            return ResultadoHerramienta(ok=False, errores=["falta habilidad"])
-        if not accion:
-            return ResultadoHerramienta(ok=False, errores=["falta accion"])
 
-        # Normalizar habilidad
-        habilidad = _normalizar_habilidad(habilidad)
-        if habilidad not in HABILIDADES:
-            return ResultadoHerramienta(
-                ok=False,
-                errores=[f"habilidad desconocida: {habilidad!r}. Opciones: {sorted(HABILIDADES)}"],
-            )
+def _resultado_con_entrada(
+    **kwargs: Any,
+) -> tuple[ResultadoHerramienta, EntradaNarrativa | None]:
+    """Helper puro: un resultado de error no produce entrada narrativa."""
+    return ResultadoHerramienta(**kwargs), None
 
-        # Obtener ficha
-        try:
-            ficha: Ficha = self.gestor_estado.cargar_ficha(campaña_id, personaje_id)
-        except ErrorEstado as e:
-            return ResultadoHerramienta(ok=False, errores=[str(e)])
 
-        # Calcular modificador de característica
-        atributo = HABILIDAD_A_ATRIBUTO[habilidad]
-        valor_atributo = getattr(ficha.atributos, atributo)
-        mod_atributo = _calcular_modificador(valor_atributo)
+def _calcular_tirada_habilidad(
+    gestor_estado: GestorEstado, args: Mapping[str, Any]
+) -> tuple[ResultadoHerramienta, EntradaNarrativa | None]:
+    """Cálculo PURO (PLAN; NO escribe) de una tool real (W7)."""
+    campaña_id = args.get("campaña_id")
+    personaje_id = args.get("personaje_id")
+    habilidad = args.get("habilidad")
+    dificultad = args.get("dificultad", "normal")
+    ventaja = bool(args.get("ventaja", False))
+    desventaja = bool(args.get("desventaja", False))
+    accion = args.get("accion", "realizar la acción")
+    semilla = args.get("semilla")
 
-        # Verificar competencia
-        competente = _es_competente(ficha, habilidad)
-        mod_competencia = ficha.bonificador_competencia if competente else 0
-        modificador_total = mod_atributo + mod_competencia
+    # Validaciones
+    if not campaña_id:
+        return _resultado_con_entrada(ok=False, errores=["falta campaña_id"])
+    if not personaje_id:
+        return _resultado_con_entrada(ok=False, errores=["falta personaje_id"])
+    if not habilidad:
+        return _resultado_con_entrada(ok=False, errores=["falta habilidad"])
+    if not accion:
+        return _resultado_con_entrada(ok=False, errores=["falta accion"])
 
-        # Tirar dado
-        tirada = _tirar_d20_con_modificador(
-            modificador=modificador_total,
-            ventaja=ventaja,
-            desventaja=desventaja,
-            semilla=semilla,
+    # Normalizar habilidad
+    habilidad = _normalizar_habilidad(habilidad)
+    if habilidad not in HABILIDADES:
+        return _resultado_con_entrada(
+            ok=False,
+            errores=[f"habilidad desconocida: {habilidad!r}. Opciones: {sorted(HABILIDADES)}"],
         )
 
-        # Determinar resultado
-        dc = DC_MAP.get(dificultad, 15)
-        resultado = _calcular_resultado(tirada, dc)
+    # Obtener ficha
+    try:
+        ficha: Ficha = gestor_estado.cargar_ficha(campaña_id, personaje_id)
+    except ErrorEstado as e:
+        return _resultado_con_entrada(ok=False, errores=[str(e)])
 
-        # Construir datos de respuesta
-        datos = {
-            "habilidad": habilidad,
-            "atributo": atributo,
-            "valor_atributo": valor_atributo,
-            "mod_atributo": mod_atributo,
-            "competente": competente,
-            "mod_competencia": mod_competencia,
-            "modificador_total": modificador_total,
-            "dificultad": dificultad,
-            "dc": dc,
-            "dado_base": tirada["dado_base"],
-            "total": tirada["total"],
-            "ventaja": tirada["ventaja"],
-            "desventaja": tirada["desventaja"],
-            "resultado": resultado,
-            "accion": accion,
-            "personaje_id": personaje_id,
-        }
+    # Calcular modificador de característica
+    atributo = HABILIDAD_A_ATRIBUTO[habilidad]
+    valor_atributo = getattr(ficha.atributos, atributo)
+    mod_atributo = _calcular_modificador(valor_atributo)
 
-        # Plantilla narrativa
-        plantilla = _seleccionar_plantilla_tirada(habilidad, resultado)
-        resumen = plantilla["resumen"].format(nombre=ficha.nombre, accion=accion)
-        detalles = [d.format(nombre=ficha.nombre) for d in plantilla["detalles"]]
+    # Verificar competencia
+    competente = _es_competente(ficha, habilidad)
+    mod_competencia = ficha.bonificador_competencia if competente else 0
+    modificador_total = mod_atributo + mod_competencia
 
-        datos["resumen"] = resumen
-        datos["detalles"] = detalles
+    # Tirar dado
+    tirada = _tirar_d20_con_modificador(
+        modificador=modificador_total,
+        ventaja=ventaja,
+        desventaja=desventaja,
+        semilla=semilla,
+    )
 
-        # Registrar en bitácora
-        contenido = (
-            f"**Tirada de habilidad:** {habilidad} ({atributo})\n\n"
-            f"{resumen}\n\n"
-            f"**Detalles:**\n"
-            + "\n".join(f"- {d}" for d in detalles)
-            + f"\n\n**Tirada:** d20={tirada['dado_base']}, mod={modificador_total}, "
-            f"total={tirada['total']}, DC={dc}, resultado={resultado}"
-        )
+    # Determinar resultado
+    dc = DC_MAP.get(dificultad, 15)
+    resultado = _calcular_resultado(tirada, dc)
 
-        entrada = crear_entrada(
-            campaña_id=campaña_id,
-            tipo="tirada_habilidad",
-            contenido=contenido,
-            titulo=f"Tirada de {habilidad}: {ficha.nombre} — {accion}",
-            tags=[habilidad, resultado, "exploracion", personaje_id],
-            importancia=3,
-            origen="sistema",
-        )
-        self.gestor_memoria.registrar_entrada(entrada)
+    # Construir datos de respuesta
+    datos = {
+        "habilidad": habilidad,
+        "atributo": atributo,
+        "valor_atributo": valor_atributo,
+        "mod_atributo": mod_atributo,
+        "competente": competente,
+        "mod_competencia": mod_competencia,
+        "modificador_total": modificador_total,
+        "dificultad": dificultad,
+        "dc": dc,
+        "dado_base": tirada["dado_base"],
+        "total": tirada["total"],
+        "ventaja": tirada["ventaja"],
+        "desventaja": tirada["desventaja"],
+        "resultado": resultado,
+        "accion": accion,
+        "personaje_id": personaje_id,
+    }
 
-        return ResultadoHerramienta(ok=True, datos=datos)
+    # Plantilla narrativa
+    plantilla = _seleccionar_plantilla_tirada(habilidad, resultado)
+    resumen = plantilla["resumen"].format(nombre=ficha.nombre, accion=accion)
+    detalles = [d.format(nombre=ficha.nombre) for d in plantilla["detalles"]]
+
+    datos["resumen"] = resumen
+    datos["detalles"] = detalles
+
+    # Registrar en bitácora
+    contenido = (
+        f"**Tirada de habilidad:** {habilidad} ({atributo})\n\n"
+        f"{resumen}\n\n"
+        f"**Detalles:**\n"
+        + "\n".join(f"- {d}" for d in detalles)
+        + f"\n\n**Tirada:** d20={tirada['dado_base']}, mod={modificador_total}, "
+        f"total={tirada['total']}, DC={dc}, resultado={resultado}"
+    )
+
+    entrada = crear_entrada(
+        campaña_id=campaña_id,
+        tipo="tirada_habilidad",
+        contenido=contenido,
+        titulo=f"Tirada de {habilidad}: {ficha.nombre} — {accion}",
+        tags=[habilidad, resultado, "exploracion", personaje_id],
+        importancia=3,
+        origen="sistema",
+    )
+
+    return ResultadoHerramienta(ok=True, datos=datos), entrada
+
+
+def planificar_tirada_habilidad(
+    gestor_estado: GestorEstado, ctx: ContextoPlanificacion, inv: Invocacion
+) -> PlanInvocacion:
+    """Planificador PURO de `exploracion.tirada_habilidad` (W7; no ejecuta APPLY)."""
+    resultado, entrada = _calcular_tirada_habilidad(gestor_estado, inv.args_canonicos)
+    return plan_desde_calculo(
+        tool=inv.tool_name,
+        args_canonicos=inv.args_canonicos,
+        ctx=ctx,
+        ok=resultado.ok,
+        datos=resultado.datos,
+        errores=resultado.errores,
+        entrada=entrada,
+        invocation_id=inv.invocation_id,
+    )
+
+
+def crear_planificador_tirada_habilidad(gestor_estado: GestorEstado) -> PlanificadorTool:
+    """Devuelve el planificador puro registrable (W7) para `exploracion.tirada_habilidad`."""
+    return lambda ctx, inv: planificar_tirada_habilidad(gestor_estado, ctx, inv)
 
 
 def crear_tool_tirada_habilidad(
