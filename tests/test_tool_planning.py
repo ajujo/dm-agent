@@ -143,7 +143,7 @@ def test_batch_invertido_no_es_equivalente() -> None:
 
 
 def test_batch_vacio_rechazado() -> None:
-    """Una respuesta sin `tool_calls` no construye batch (deja `tool_batch=None`)."""
+    """Una respuesta sin `tool_calls` no construye batch (deja `tool_batches=[]`)."""
     with pytest.raises(ErrorPlanificacionUnidad):
         construir_llm_tool_batch(
             campaña_id="c", turno_tx_id="tx", response_identity="r", llamadas=[]
@@ -185,11 +185,11 @@ def test_publicar_batch_durable_y_cardinalidad(tmp_path: Path) -> None:
         co,
         [LlamadaLLM("t.a", {"i": 0}), LlamadaLLM("t.b", {"i": 1}), LlamadaLLM("t.c", {"i": 2})],
     )
-    assert u.tool_batch is not None
-    assert u.tool_batch.batch_id == batch.batch_id
-    assert [i.tool_name for i in u.tool_batch.invocaciones] == ["t.a", "t.b", "t.c"]
+    assert u.tool_batches
+    assert u.tool_batches[0].batch_id == batch.batch_id
+    assert [i.tool_name for i in u.tool_batches[0].invocaciones] == ["t.a", "t.b", "t.c"]
     # Durable: el pending en disco lleva el mismo batch (round-trip canónico).
-    assert w6.leer_pending(tmp_path).tool_batch == u.tool_batch
+    assert w6.leer_pending(tmp_path).tool_batches[0] == u.tool_batches[0]
 
 
 def test_publicar_batch_es_idempotente(tmp_path: Path) -> None:
@@ -197,7 +197,7 @@ def test_publicar_batch_es_idempotente(tmp_path: Path) -> None:
     co = _setup(tmp_path)
     u1, batch = _publicar_batch(co, [LlamadaLLM("t.a", {"i": 0})])
     u2 = co.publicar_tool_batch(batch)
-    assert u2.tool_batch == u1.tool_batch
+    assert u2.tool_batches[0] == u1.tool_batches[0]
     assert u2.effects_enrolled == u1.effects_enrolled == 0
 
 
@@ -206,12 +206,12 @@ def test_publicar_batch_divergente_failclosed(tmp_path: Path) -> None:
     co = _setup(tmp_path)
     _publicar_batch(co, [LlamadaLLM("t.a", {"i": 0})])
     u = co.leer_unidad()
-    original = u.tool_batch
+    original = u.tool_batches[0]
     otro = original.model_copy(deep=True)
     otro.invocaciones[0].tool_name = "t.otra"
     with pytest.raises(ErrorPlanificacionUnidad):
         co.publicar_tool_batch(otro)
-    assert co.leer_unidad().tool_batch == original
+    assert co.leer_unidad().tool_batches[0] == original
 
 
 def test_batch_identidad_no_determinista_failclosed(tmp_path: Path) -> None:
@@ -233,7 +233,7 @@ def test_plan_publicado_antes_de_efectos_y_no_ejecuta(tmp_path: Path) -> None:
     """Plan + INTENT de `S.tool_call`/`N`; el `S.tool_result` NO se ejecuta (PLAN≠APPLY)."""
     co = _setup(tmp_path)
     u, _ = _publicar_batch(co, [LlamadaLLM("demo.tool", {"x": 1})])
-    inv = u.tool_batch.invocaciones[0]
+    inv = u.tool_batches[0].invocaciones[0]
     s_antes = w6.ruta_s(tmp_path).read_bytes()
     n_antes = w6.ruta_n(tmp_path).read_bytes()
 
@@ -261,7 +261,7 @@ def test_plan_ordinales_contiguos_failclosed(tmp_path: Path) -> None:
     u, _ = _publicar_batch(
         co, [LlamadaLLM("demo.tool", {"x": 1}), LlamadaLLM("demo.tool", {"x": 2})]
     )
-    inv1 = u.tool_batch.invocaciones[1]
+    inv1 = u.tool_batches[0].invocaciones[1]
     with pytest.raises(ErrorPlanificacionUnidad):
         co.contexto.publicar_invocacion_planificada(inv1, _plan(args={"x": 2}))
 
@@ -273,20 +273,20 @@ def test_plan_retry_no_duplica(tmp_path: Path) -> None:
         co, [LlamadaLLM("demo.tool", {"x": 1}), LlamadaLLM("demo.tool", {"x": 2})]
     )
     plan0 = _plan(args={"x": 1}, entrada_id="n0", contenido="n0")
-    inv0 = u.tool_batch.invocaciones[0]
+    inv0 = u.tool_batches[0].invocaciones[0]
     for _ in range(3):
         co.contexto.publicar_invocacion_planificada(inv0, plan0)
     final = co.leer_unidad()
     assert len(final.tool_plans) == 1
     assert final.effects_enrolled == 2
-    assert len(final.tool_batch.invocaciones) == 2
+    assert len(final.tool_batches[0].invocaciones) == 2
 
 
 def test_plan_mismo_id_contenido_distinto_failclosed(tmp_path: Path) -> None:
     """Mismo `invocation_id` con resultado distinto ⇒ fail-closed, sin overwrite."""
     co = _setup(tmp_path)
     u, _ = _publicar_batch(co, [LlamadaLLM("demo.tool", {"x": 1})])
-    inv = u.tool_batch.invocaciones[0]
+    inv = u.tool_batches[0].invocaciones[0]
     co.contexto.publicar_invocacion_planificada(inv, _plan(resultado={"r": 1}))
     with pytest.raises(ErrorPlanificacionUnidad):
         co.contexto.publicar_invocacion_planificada(inv, _plan(resultado={"r": 999}))
@@ -294,7 +294,7 @@ def test_plan_mismo_id_contenido_distinto_failclosed(tmp_path: Path) -> None:
 
 
 def test_plan_sin_batch_failclosed(tmp_path: Path) -> None:
-    """No se publica un plan huérfano sin `tool_batch` (NK4.7-bis)."""
+    """No se publica un plan huérfano sin `tool_batches` (NK4.7-bis)."""
     co = _setup(tmp_path)
     # Construir una Invocacion a mano (fuera de todo batch durable).
     from dm_agent.esquemas.unidad import Invocacion
@@ -318,12 +318,12 @@ def test_plan_invocacion_ajena_al_batch_failclosed(tmp_path: Path) -> None:
 
 
 def test_plan_publicado_valida_u(tmp_path: Path) -> None:
-    """`validar_U` acepta `tool_batch`/`tool_plans` coherentes (f-quater, NK12.2)."""
+    """`validar_U` acepta `tool_batches`/`tool_plans` coherentes (f-quater, NK12.2)."""
     from dm_agent.estado.validador_u import ContextoValidacion, validar_U
 
     co = _setup(tmp_path)
     u, _ = _publicar_batch(co, [LlamadaLLM("demo.tool", {"x": 1})])
-    inv = u.tool_batch.invocaciones[0]
+    inv = u.tool_batches[0].invocaciones[0]
     u2 = co.contexto.publicar_invocacion_planificada(inv, _plan())
     res = validar_U(ContextoValidacion(campaña_id=CAMPAÑA), u2)
     assert res.ok
@@ -338,7 +338,7 @@ def test_planificar_no_produce_tool_result_ni_side_effects(tmp_path: Path) -> No
     """Planificar una invocación mutante NO produce `S.tool_result` ni toca `N`."""
     co = _setup(tmp_path)
     u, _ = _publicar_batch(co, [LlamadaLLM("demo.tool", {"x": 1})])
-    inv = u.tool_batch.invocaciones[0]
+    inv = u.tool_batches[0].invocaciones[0]
     co.contexto.publicar_invocacion_planificada(inv, _plan())
     assert w6.ruta_n(tmp_path).read_bytes() == b""
     s = w6.ruta_s(tmp_path).read_bytes()
@@ -350,7 +350,7 @@ def test_boundary_w6_solo_un_intent_append_por_stream(tmp_path: Path) -> None:
     """Tras planificar, NO hay dos INTENT APPEND sobre `S` (NO PREFIX FUTURE, W6-m-02)."""
     co = _setup(tmp_path)
     u, _ = _publicar_batch(co, [LlamadaLLM("demo.tool", {"x": 1})])
-    inv = u.tool_batch.invocaciones[0]
+    inv = u.tool_batches[0].invocaciones[0]
     u2 = co.contexto.publicar_invocacion_planificada(inv, _plan())
     intents_s = [
         o.efecto
@@ -374,7 +374,7 @@ def test_no_segundo_intent_s_antes_de_applied(tmp_path: Path) -> None:
     u, _ = _publicar_batch(
         co, [LlamadaLLM("demo.tool", {"x": 1}), LlamadaLLM("demo.tool", {"x": 2})]
     )
-    inv0, inv1 = u.tool_batch.invocaciones
+    inv0, inv1 = u.tool_batches[0].invocaciones
     co.contexto.publicar_invocacion_planificada(inv0, _plan(args={"x": 1}))
     # La 1.ª no está aplicada: publicar la 2.ª intentaría un segundo INTENT sobre `S`.
     with pytest.raises(ErrorPrepareIlegal):
@@ -389,7 +389,7 @@ def test_ejecutar_invocacion_aplica_en_orden(tmp_path: Path) -> None:
     """Ejecutar la invocación aplica tool_call → dominio → tool_result, en orden."""
     co = _setup(tmp_path)
     u, _ = _publicar_batch(co, [LlamadaLLM("demo.tool", {"x": 1})])
-    inv = u.tool_batch.invocaciones[0]
+    inv = u.tool_batches[0].invocaciones[0]
     co.contexto.publicar_invocacion_planificada(inv, _plan())
     u2 = co.ejecutar_invocacion(inv)
     efectos = sorted(
@@ -416,7 +416,7 @@ def test_publicacion_stale_no_escribe(tmp_path: Path) -> None:
     co = _setup(tmp_path)
     u, _ = _publicar_batch(co, [LlamadaLLM("demo.tool", {"x": 1})])
     stale = co.leer_unidad()
-    inv = u.tool_batch.invocaciones[0]
+    inv = u.tool_batches[0].invocaciones[0]
     co.contexto.publicar_invocacion_planificada(inv, _plan())
     antes = w6.ruta_pending(tmp_path).read_bytes()
     with pytest.raises(ErrorUnidadDesincronizada):
@@ -435,7 +435,7 @@ def test_batch_wrong_tx_failclosed(tmp_path: Path) -> None:
     )
     with pytest.raises(ErrorPlanificacionUnidad):
         co.publicar_tool_batch(otro)
-    assert co.leer_unidad().tool_batch is None
+    assert co.leer_unidad().tool_batches == []
 
 
 def test_wrong_campaign_failclosed(tmp_path: Path) -> None:
@@ -454,14 +454,14 @@ def test_wrong_campaign_failclosed(tmp_path: Path) -> None:
     with pytest.raises((FileNotFoundError, ErrorUnidadDesincronizada)):
         co_otra.publicar_tool_batch(batch)
     # El `U` de la campaña original sigue sin batch: cero escrituras cruzadas.
-    assert co.leer_unidad().tool_batch is None
+    assert co.leer_unidad().tool_batches == []
 
 
 def test_plan_dominio_divergente_fail_closed(tmp_path: Path) -> None:
     """Mismo `invocation_id`/args/resultado con dominio distinto ⇒ fail-closed (F-W7-04)."""
     co = _setup(tmp_path)
     u, _ = _publicar_batch(co, [LlamadaLLM("demo.tool", {"x": 1})])
-    inv = u.tool_batch.invocaciones[0]
+    inv = u.tool_batches[0].invocaciones[0]
     co.contexto.publicar_invocacion_planificada(inv, _plan(entrada_id="n1", contenido="primera"))
     with pytest.raises(ErrorPlanificacionUnidad):
         co.contexto.publicar_invocacion_planificada(
@@ -480,4 +480,4 @@ def test_batch_vacio_fail_closed(tmp_path: Path) -> None:
     vacio = LLMToolBatch(batch_id=_bid(CAMPAÑA, tx, "r0"), response_identity="r0", invocaciones=[])
     with pytest.raises(ErrorPlanificacionUnidad):
         co.publicar_tool_batch(vacio)
-    assert co.leer_unidad().tool_batch is None
+    assert co.leer_unidad().tool_batches == []

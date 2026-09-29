@@ -71,7 +71,7 @@ def test_recovery_persiste_tool_result_desde_el_plan(tmp_path: Path) -> None:
     """Dominio `APPLIED` + crash antes del resultado ⇒ recovery lo persiste (A51/H7)."""
     co = _setup(tmp_path)
     u = _publicar(co, [LlamadaLLM("demo.tool", {"x": 1})])
-    inv = u.tool_batch.invocaciones[0]
+    inv = u.tool_batches[0].invocaciones[0]
     plan_espec = _plan()
     co.contexto.publicar_invocacion_planificada(inv, plan_espec)
     plan = co.leer_unidad().tool_plans[0]
@@ -98,7 +98,7 @@ def test_recovery_es_idempotente(tmp_path: Path) -> None:
     """Reanudar dos veces no duplica `S.tool_result` (NK4.7-bis)."""
     co = _setup(tmp_path)
     u = _publicar(co, [LlamadaLLM("demo.tool", {"x": 1})])
-    inv = u.tool_batch.invocaciones[0]
+    inv = u.tool_batches[0].invocaciones[0]
     co.contexto.publicar_invocacion_planificada(inv, _plan())
     plan = co.leer_unidad().tool_plans[0]
     _aplicar_hasta_dominio(co, plan)
@@ -115,7 +115,7 @@ def test_recovery_sin_llm_ni_planificador(tmp_path: Path) -> None:
     """La reanudación no necesita ningún planificador/LLM: sale del plan durable."""
     co = _setup(tmp_path)
     u = _publicar(co, [LlamadaLLM("demo.tool", {"x": 1})])
-    inv = u.tool_batch.invocaciones[0]
+    inv = u.tool_batches[0].invocaciones[0]
     # Plan construido con una entrada de contenido distinto al que un planificador
     # obtendría: la recuperación usa EXACTAMENTE la receta del plan.
     plan_espec = _plan(entrada_id="n-fija", contenido="contenido sellado en el plan")
@@ -130,13 +130,13 @@ def test_batch_durable_permite_reanudar_segunda_tool(tmp_path: Path) -> None:
     """Dos calls; crash antes del plan de la 2.ª ⇒ el batch durable prueba cuáles eran."""
     co = _setup(tmp_path)
     u = _publicar(co, [LlamadaLLM("demo.tool", {"x": 1}), LlamadaLLM("demo.tool", {"x": 2})])
-    inv0, inv1 = u.tool_batch.invocaciones
+    inv0, inv1 = u.tool_batches[0].invocaciones
     co.contexto.publicar_invocacion_planificada(inv0, _plan(entrada_id="n0", contenido="n0"))
     co.ejecutar_invocacion(inv0)
     # Crash antes del plan de la segunda: la lista/orden sigue siendo conocida.
     u2 = co.leer_unidad()
     assert len(u2.tool_plans) == 1
-    assert [i.tool_name for i in u2.tool_batch.invocaciones] == ["demo.tool", "demo.tool"]
+    assert [i.tool_name for i in u2.tool_batches[0].invocaciones] == ["demo.tool", "demo.tool"]
     # Reanudar el batch: se puede publicar el plan de inv1 sin LLM.
     co.contexto.publicar_invocacion_planificada(
         inv1, _plan(entrada_id="n1", contenido="n1", resultado={"r": 2}, args={"x": 2})
@@ -157,7 +157,7 @@ def test_crash_matrix_p0_p4(tmp_path: Path) -> None:
 
     # P0: antes de batch durable ⇒ nada.
     raiz0, co0 = montar()
-    assert co0.leer_unidad().tool_batch is None
+    assert co0.leer_unidad().tool_batches == []
     assert co0.leer_unidad().effects_enrolled == 0
     assert w6.ruta_s(raiz0).read_bytes() == w6.CABECERA
 
@@ -165,7 +165,7 @@ def test_crash_matrix_p0_p4(tmp_path: Path) -> None:
     raiz1, co1 = montar()
     _publicar(co1, [LlamadaLLM("demo.tool", {"x": 1})])
     u1 = co1.leer_unidad()
-    assert u1.tool_batch is not None and len(u1.tool_plans) == 0
+    assert u1.tool_batches and len(u1.tool_plans) == 0
     assert u1.effects_enrolled == 0
     assert w6.ruta_s(raiz1).read_bytes() == w6.CABECERA
 
@@ -173,7 +173,7 @@ def test_crash_matrix_p0_p4(tmp_path: Path) -> None:
     raiz2, co2 = montar()
     u2 = _publicar(co2, [LlamadaLLM("demo.tool", {"x": 1}), LlamadaLLM("demo.tool", {"x": 2})])
     co2.contexto.publicar_invocacion_planificada(
-        u2.tool_batch.invocaciones[0], _plan(entrada_id="n0", contenido="n0")
+        u2.tool_batches[0].invocaciones[0], _plan(entrada_id="n0", contenido="n0")
     )
     assert len(co2.leer_unidad().tool_plans) == 1
     assert co2.leer_unidad().effects_enrolled == 2
@@ -181,7 +181,7 @@ def test_crash_matrix_p0_p4(tmp_path: Path) -> None:
     # P3: todas las invocations durables (plan + INTENT), crash antes de aplicar.
     raiz3, co3 = montar()
     u3 = _publicar(co3, [LlamadaLLM("demo.tool", {"x": 1})])
-    co3.contexto.publicar_invocacion_planificada(u3.tool_batch.invocaciones[0], _plan())
+    co3.contexto.publicar_invocacion_planificada(u3.tool_batches[0].invocaciones[0], _plan())
     # reanudar sin efecto físico previo: replay de INTENT y persistencia del resultado.
     co3.reanudar_invocaciones()
     assert w6.ruta_s(raiz3).read_bytes().count(b"tool_result") == 1
@@ -244,4 +244,4 @@ def test_reanudar_sin_planificadores_no_continua(tmp_path: Path) -> None:
     _publicar(co, [LlamadaLLM("demo.tool", {"x": 1}), LlamadaLLM("demo.tool", {"x": 2})])
     final = co.reanudar_invocaciones()
     assert final.tool_plans == []
-    assert [i.ordinal for i in final.tool_batch.invocaciones] == [0, 1]
+    assert [i.ordinal for i in final.tool_batches[0].invocaciones] == [0, 1]

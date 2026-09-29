@@ -422,7 +422,7 @@ Sin producers.
 - `tests/test_operacion_suboperacion.py` (nuevo): contenedora pura sin prueba/sin `effect_seq` (§A17);
   subop con prueba real; `subop_id == f"{tx}:{seq}"`; grafo `op_padre`.
 - `tests/test_tool_batch_schema.py` (nuevo): batch con ordinales contiguos; `invocation_id` =
-  `uuid5(...)`; `tool_plans` append-only; `tool_batch` válido en `NORMAL` (§A59 preparación).
+  `uuid5(...)`; `tool_plans` append-only; `tool_batches` válido en `NORMAL` (§A59 preparación).
 - `tests/test_testigo_storage_schema.py` (nuevo): forma de `TestigoStorage` y `EntradaInventario`;
   `sha256` obligatorio para artefactos existentes; `RESIDUE104_ALLOWED_WRITERS == ∅` (§A54).
 
@@ -925,7 +925,7 @@ a `N`).
 
 **Ficheros previstos.**
 - `src/dm_agent/estado/coordinador.py` (ampliar): `publicar_tool_batch`, `planificar_invocacion`,
-  `publicar_tool_invocation_plan`, `ejecutar_plan` (aplica efectos), resolución de `tool_batch`/
+  `publicar_tool_invocation_plan`, `ejecutar_plan` (aplica efectos), resolución de `tool_batches`/
   `tool_plans` en recovery.
 - `src/dm_agent/herramientas/consecuencia.py` (refactor PLAN≠APPLY): separar el cálculo del efecto
   (entrada `N`) de la aplicación; la aplicación pasa por el coordinator cuando hay `ctx.tx`.
@@ -1132,6 +1132,28 @@ registrar `turno.confirmar` **con su gate ya presente (W8b)**. Integrar `CONTROL
 > añade la auditoría (AST/runtime) de que los writers reales ya conectados pasan por el plan. La
 > extracción del cálculo puro y su registro son de W7; el routing productivo y la auditoría final de
 > writers son de W9.
+
+> **F-08 — modelo durable multi-batch (repair de arquitectura, autorizado).** Una `U NORMAL` abarca
+> **todo** el turno conversacional hasta `S.assistant` y puede contener **0..N** respuestas del LLM con
+> `tool_calls`; cada respuesta produce **exactamente un** `LLMToolBatch` durable. El modelo durable es
+> `U.tool_batches: list[LLMToolBatch]` **append-only** (orden = posición en la lista); **no** existe el
+> campo singular `tool_batch`. Identidad intacta (NK4.7-ter): `batch_id` por `response_identity`,
+> `invocation_id` con ordinal **local** por batch; `effect_seq` sigue **global** a la `U`. Recovery de
+> un batch durable ya conocido no re-llama al LLM; si el último batch está completo y falta la
+> siguiente respuesta del LLM, esa es una **nueva inferencia**, no un replay. Cierra el blocker F-08,
+> sin cambiar el orden de waves ni mover W10+.
+
+> **D-W9-03 — APPEND diferido (corrección post-review F1, contrato v2).** La generalización W7 a
+> **0..N** efectos heterogéneos introduce el caso de **varios APPEND a `N` en la misma invocación**
+> (`sesion.cerrar`/`sesion.cerrar_texto` producen 2). Sólo el **primero** puede inscribir su `INTENT`
+> en la publicación; los siguientes anticiparían bytes de un prefijo que aún no existe (NO FUTURE
+> PREFIX). Esos quedan como **recetas pre-selladas** en `ToolInvocationPlan.appends_diferidos` (lista
+> ordenada por `effect_seq`, contrato durable v2, sin nuevo `version_schema`), y se materializan una a
+> una tras quedar `APPLIED` la anterior, con la misma `effect_seq`/writer/target/bytes/prueba/sobre (sin
+> recomputar). `efectos_previstos` contiene los `effect_seq` de **TODOS** los efectos de la invocación
+> (incl. las recetas diferidas). `validar_U` (NK12.2 f-quater) valida las recetas; `_mismo_plan_semantico`
+> las compara completas; `_batch_completo` no declara COMPLETO un batch con una receta pendiente. No es
+> una segunda autoridad ni una wave nueva (19 waves, sin wave extra).
 
 **Ficheros previstos.**
 - `src/dm_agent/nucleo/bucle.py` (modificar): construir el coordinador; envolver `procesar`/`responder`

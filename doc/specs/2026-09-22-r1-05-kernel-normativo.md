@@ -320,7 +320,7 @@ ConfirmedEventAnchor(M, E) :=  (O, H, CID, C)  donde
 
 | campo | tipo | req | ausente/`null` | dueño | fase legal | mutable | propósito |
 |---|---|---|---|---|---|---|---|
-| `version_schema` | `int` (`1`) | sí | — | BEGIN | siempre | inmutable | gate: `≠ 1` ⇒ `RECOVERY_REQUIRED`, nunca «lo ignoro» |
+| `version_schema` | `int` (`2`) | sí | — | BEGIN | siempre | inmutable | gate: `≠ 2` ⇒ `RECOVERY_REQUIRED`, nunca «lo ignoro» (F-08: era `1`; el campo `tool_batches` es append-only) |
 | `turno_tx_id` | `str` (uuid4 hex) | sí | — | BEGIN | siempre | inmutable | **identidad de la unidad**; no es un timestamp |
 | `tipo_unidad` | `"NORMAL" \| "TOOL" \| "CONTROL_NUEVA" \| "CONTROL_CIERRE" \| "CONTROL_BOOTSTRAP"` | sí | — | BEGIN | siempre | inmutable | decide el incremento de `turno` y el protocolo de recuperación |
 | `campaña_id` | `str` | sí | — | BEGIN | siempre | inmutable | **autoridad** de campaña del contexto |
@@ -339,7 +339,7 @@ ConfirmedEventAnchor(M, E) :=  (O, H, CID, C)  donde
 | `commit_event_orden` | `int` | condicional | **ausente** en `CLASE-A` | PREPARE | `CLASE-B` | inmutable | `len(suboperaciones) - 1` si hay subops, `0` si no |
 | `commit_event` | `dict` (envolvente completa de `Evento`) | condicional | **ausente** en `CLASE-A` | PREPARE | `CLASE-B` | **inmutable** desde su publicación | evento canónico de commit, persistido **antes** del despacho |
 | `commit_target_sha256` | `str` | condicional | **ausente** en `CLASE-A` | PREPARE | `CLASE-B` | inmutable | huella del `TARGET` serializado |
-| `tool_batch` | `LLMToolBatch \| None` | **sí** cuando una respuesta del LLM aporta `tool_calls`; `null`/ausente si no | `null` ⇔ no hay batch de tool calls pendiente | al recibir una respuesta del LLM con `tool_calls`, ANTES de la primera tool call | cualquiera (`NORMAL`, `TOOL`, …) | **inmutable** desde su publicación | **receta durable de UNA respuesta del LLM con `tool_calls`** (NK4.7-bis): `batch_id`, identidad de respuesta, invocaciones ordenadas (ordinal base 0) con `invocation_id`/`model_tool_call_id`/`tool_name`/args canónicos. **NO** está restringido al `tipo_unidad` `TOOL` |
+| `tool_batches` | `list[LLMToolBatch]` | **sí** (puede ser `[]`) | `[]` ⇔ la unidad no ha recibido ninguna respuesta del LLM con `tool_calls` | al recibir una respuesta del LLM con `tool_calls`, ANTES de la primera tool call | cualquiera (`NORMAL`, `TOOL`, …) | **append-only**; cada batch **inmutable** desde su publicación | **recetas durables de las respuestas del LLM con `tool_calls`**, en orden de round (posición en la lista). Un `NORMAL` abarca todo el turno conversacional hasta `S.assistant` y puede contener 0..N respuestas con `tool_calls` (F-08): cada respuesta aporta **un** `LLMToolBatch` (`batch_id`, identidad de respuesta, invocaciones ordenadas con ordinal **local** base 0, `invocation_id`/`model_tool_call_id`/`tool_name`/args canónicos). **NO** existe un campo singular `tool_batch`. **NO** está restringido al `tipo_unidad` `TOOL` |
 | `tool_plans` | `list[ToolInvocationPlan]` | **sí** (puede ser `[]`) | `[]` ⇔ no hay planes de invocación pendientes | cada productor, ANTES del primer efecto físico de **esa** invocación | cualquiera | **append-only** (sólo `estado`/progreso mutable) | **un plan por invocación** (NK4.7-bis): `invocation_id`, ordinal, tool, args canónicos, efectos de dominio previstos y su `effect_seq`, `S.tool_result` pre-sellado y su effect, bindings. **No** es un único plan por unidad, y **no** es exclusivo de `TOOL` |
 | `estado` | `"abierta"` | sí | — | BEGIN | siempre | inmutable | valor único en v1; punto de transición de esquema futuro |
 
@@ -1595,10 +1595,13 @@ fabricar el resultado **carece de receta**; y el efecto `APPLIED` **bloquea** el
 una respuesta del LLM puede traer **varias** `tool_calls` (`nucleo/agente.py:420-446` itera
 `for tc in resp.tool_calls`) y esa lista **no** se reconstruye regenerando el LLM tras un crash.
 
-**Decisión normativa.** Las estructuras viven **dentro de `TurnoPendiente`** (`U.tool_batch`,
+**Decisión normativa.** Las estructuras viven **dentro de `TurnoPendiente`** (`U.tool_batches`,
 `U.tool_plans`), **no** son un segundo coordinador, ni un segundo diario, ni un sexto `tipo_unidad`
 (C2-LITE intacta). **No** están restringidas al `tipo_unidad` `TOOL`: un `ToolCall` mutante dentro de
-`NORMAL` usa **las mismas** estructuras.
+`NORMAL` usa **las mismas** estructuras. `U.tool_batches` es **append-only**: una `U` con `tipo_unidad`
+`NORMAL` abarca **todo** el turno conversacional hasta `S.assistant` y admite **0..N** respuestas del
+LLM con `tool_calls`, cada una como **un** `LLMToolBatch` (F-08). El orden de batches es la posición
+en la lista; **no** se persiste ningún contador de batch.
 
 ```
 LLMToolBatch := {
@@ -1626,6 +1629,8 @@ ToolInvocationPlan := {           # UNO por invocación; `tool_plans` es APPEND-
   tool_result_effect_seq: int,    # `effect_seq` del append de `S.tool_result`
   append_tool_call:     EfectoPersistido,       # el efecto EXACTO de `S.tool_call` (pre-sellado)
   append_tool_result:   EfectoPersistido,       # el efecto EXACTO de `S.tool_result` (pre-sellado)
+  appends_diferidos:    list[EfectoPersistido], # recetas de APPEND #2..N que todavía no pueden
+                                                # inscribir su `INTENT` sin violar NO FUTURE PREFIX
   bindings: {campaña_id, sesion_objetivo_id, targets},
 }
 ```
@@ -1633,14 +1638,30 @@ ToolInvocationPlan := {           # UNO por invocación; `tool_plans` es APPEND-
 **Flujo normativo.**
 
 ```
-RESPUESTA DEL LLM con tool_calls [T0, T1, …, Tk]:
- 0. ANTES de la primera tool call: PUBLICAR durablemente `U.tool_batch = LLMToolBatch([T0..Tk])`
-    (una escritura atómica). A partir de aquí la lista y el orden son CONOCIDOS sin volver a llamar
-    al LLM.
+RESPUESTA DEL LLM #r con tool_calls [T0, T1, …, Tk]:
+ 0. ANTES de la primera tool call: PUBLICAR durablemente un `LLMToolBatch([T0..Tk])`
+    apendido a `U.tool_batches` (una escritura atómica; `[]` si no hay respuesta con tool_calls).
+    A partir de aquí la lista y el orden son CONOCIDOS sin volver a llamar al LLM. El `batch_id`
+    distingue cada respuesta (NK4.7-ter); un retry de la MISMA respuesta reusa el mismo `batch_id`.
+    Un batch **nuevo** (`batch_id` distinto) sólo se apenda cuando TODOS los batches previos están
+    **COMPLETOS** (cada invocación con su `ToolInvocationPlan` y todos los efectos de ese plan
+    `APPLIED`): el resultado pre-sellado del batch previo ya es durable antes de pedir la siguiente
+    respuesta (F-08). El retry del MISMO `batch_id` es idempotente aunque el batch siga en ejecución.
  para cada Ti, en orden de ordinal:
  1. PHASE TOOL_PLAN: `planificar_invocacion_herramienta(Ti)` -> `ToolInvocationPlan` (SIN mutar)
  2. PUBLICAR durablemente el `ToolInvocationPlan` de Ti (append a `U.tool_plans`, UNA escritura
     atómica) + TODOS sus effects determinables, ANTES del primer efecto físico de Ti
+    · efecto APPEND #1 puede inscribirse como `INTENT` en la publicación si su prefijo físico
+      ya existe (`S.tool_call`/`N`);
+    · los APPEND #2..N de la MISMA invocación, cuyo `INTENT` dependería de un prefijo que aún no
+      existe, quedan en `plan.appends_diferidos` como recetas pre-selladas (misma
+      `effect_seq`/writer/target/bytes/prueba/sobre). **No** son efectos opcionales ni una segunda
+      autoridad: su `effect_seq` ya está anticipado en `plan.efectos_previstos`;
+    · al pasar a existir el prefijo exigido, la siguiente receta se materializa como `INTENT`
+      (una por vez, en orden de `effect_seq`) **exactamente** con la receta sellada: no se
+      recomputa negocio, RNG, LLM ni payload. La receta permanece como evidencia del plan y no
+      compite como estado físico paralelo (tras materializar, el `EfectoPersistido` inscrito es la
+      autoridad, y `validar_U` exige que receta y efecto coincidan). NO FUTURE PREFIX intacto.
  3. ejecutar los effects de DOMINIO de Ti por `effect_seq`; persistir `S.tool_call`/`S.tool_result`
     YA SELLADOS
  4. siguiente Ti (vuelve a 1)
@@ -1671,7 +1692,7 @@ fabricado, nunca atrapado.
 5. **`planificar_invocacion_herramienta(Ti)` es PURA (PLAN ≠ APPLY).** Calcula effects exactos,
    resultado canónico, `S.tool_call`/`S.tool_result` exactos y targets/bindings **sin** aplicar la
    mutación (extraer/refactorizar la lógica existente; **no** cambia UX ni API externa).
-6. **`tool_batch`/`tool_plans` viven DENTRO de `U`** y **no** son exclusivos de `tipo_unidad == TOOL`.
+6. **`tool_batches`/`tool_plans` viven DENTRO de `U`** y **no** son exclusivos de `tipo_unidad == TOOL`.
 7. **Identidad ligada a los records de `S`.** El efecto que persiste `S.tool_call` y el que persiste
    `S.tool_result` quedan ligados a la **misma** invocation recipe (`invocation_id`/
    `model_tool_call_id`). **Prohibido** un `S.tool_call APPLIED` sin identidad/receta durable que
@@ -1679,6 +1700,15 @@ fabricado, nunca atrapado.
 8. **STOP si una tool mutante REAL no puede separarse en PLAN→APPLY sin cambiar su comportamiento de
    producto:** el kernel lo declara `TOOL PLAN ARCHITECTURE IMPACT SUSPECTED` reportando la
    herramienta concreta. **Prohibido** una solución ambigua.
+9. **APPEND diferido (NO FUTURE PREFIX, contrato v2).** `ToolInvocationPlan.appends_diferidos` es una
+   lista ORDENADA (por `effect_seq` ascendente) de recetas pre-selladas de la MISMA invocación,
+   usada sólo para los APPEND #2..N cuyo `INTENT` inmediato anticiparía bytes de un prefijo que aún
+   no existe. Cada receta pertenece a un `effect_seq` ya presente en `efectos_previstos`, con el
+   writer/target/bytes/prueba/sobre EXACTOS que tendrá su `INTENT`. `validar_U` comprueba: `effect_seq`
+   único y en `efectos_previstos`, sin colisión con otra invocación, writer `N`, binding de campaña y
+   `turno_tx_id`, target⇔prueba dentro de la campaña, `after_state`/`evento_id` nulos, bytes/payload
+   coherentes, orden creciente, y (si ya está materializado) coincidencia exacta con el
+   `EfectoPersistido` inscrito. Guardar una receta no es un efecto opcional ni una segunda autoridad.
 
 ### NK4.7-ter — Identidad determinista del batch y de la invocación
 
@@ -1773,6 +1803,17 @@ algoritmo de **NK1.5-bis** (`clasificar_prueba_evento`): `APPLIED` (todos presen
 propio** presente —no hay replay parcial en R1-05, NK1.5-bis regla 5—), `INTEGRITY_ERROR` (algún `id`
 presente con payload distinto). **No** existe una clasificación por evento: el efecto tiene **un**
 `estado`.
+
+**`EVENT_BACKED` con `after_state` de dominio (`DOMAIN_TRANSITION_STATE`, `GestorTransiciones`).**
+Una transición de dominio es una suboperación `EVENT_BACKED` (NK1.7-bis); su adjudicación consume
+**la prueba agregada de evento** (oráculo de **existencia**, NK1.5-bis) **y** el
+`after_state_esperado` `DOMAIN_TRANSITION_STATE` (oráculo de **integridad**: round-trip del modelo +
+`sha256` contra `ruta`, NK1.7-bis/NK1.5-quater). No hay una segunda clasificación por estado ni un
+tipo durable nuevo: si la prueba es `NOT_APPLIED`/`UNDECIDABLE`/`INTEGRITY_ERROR`, ese es el estado
+del efecto; si la prueba es `APPLIED`, el `after_state` se consume como integridad —ruta
+ausente/ilegible ⇒ `UNDECIDABLE`; contenido divergente ⇒ `INTEGRITY_ERROR`; contenido exacto ⇒
+`APPLIED`. `reparar_transiciones` (R0-03, NK0.5/NK0.6) corre **antes** (paso 0.a) y cierra el `P`:
+la adjudicación observa el estado/eventos finales.
 
 **`APPEND_BACKED` (FORMA A, `REPLAYABLE`).** Ninguna regla local puede declarar `APPLIED` mirando
 sólo esta unidad y su propia ventana: la adjudicación de la cola es **la función única de atribución**
@@ -2351,7 +2392,7 @@ begin(campaña_id, *, tipo_unidad, sesion_predecesora_id, sesion_objetivo_id) ->
  3. prueba_manifest := leer M AHORA y fijar su prueba (NK1.2)
       · M existe -> {existia:true, sha256, representacion: <campos de M>}
       · M ausente -> {existia:false, sha256: sha256_de_vacio, representacion: null}
- 4. U := {version_schema:1, turno_tx_id:tx, tipo_unidad, campaña_id:c,
+ 4. U := {version_schema:2, turno_tx_id:tx, tipo_unidad, campaña_id:c,
           sesion_predecesora_id, sesion_objetivo_id,
           sesion_predecesora_frontier:<paso 6>, sesion_objetivo_frontier:<paso 6-bis>,
           fase_ejecucion: <FASE INICIAL de NK3-ter para este tipo_unidad>,   # NUNCA COMPLETA
@@ -3328,7 +3369,7 @@ admitir_unidad(campaña_id) -> ADMITIDO | RECOVERY_REQUIRED(motivo) | BOOTSTRAP_
  1. reparar_transiciones(c)                       # ya ejecutado en (0.a); idempotente
       TransicionPendienteNoResolvible -> RECOVERY_REQUIRED(ruta de P)
  2. validar U (validar_U):                        # SÓLO tras (0.b): la validación estructural es el GATE
-      ilegible / formato desconocido / version_schema != 1 -> RECOVERY_REQUIRED
+      ilegible / formato desconocido / version_schema != 2 -> RECOVERY_REQUIRED
       INVALID (incluye commit_event:null o bloque de preparación incompleto) -> RECOVERY_REQUIRED
       CLASE_A (tres claves ausentes) -> RECUPERAR_UNIDAD (NK8.3); NUNCA se delega al preflight
                                         (que exige CLASE-B); CONTROL_BOOTSTRAP -> NK11.3
@@ -4000,8 +4041,8 @@ NK7.4, NK1.10/NK12.2 g-bis y NK1.5-ter respectivamente.
 
 ```
 validar_U(c, U) -> CLASE_A | CLASE_B | INVALID(motivo)
- a. version_schema == 1 y el payload deserializa con el esquema v1 (campos obligatorios presentes);
-    version_schema NO SOPORTADA (≠ 1) => INVALID (fail-closed, nunca "lo ignoro")
+ a. version_schema == 2 y el payload deserializa con el esquema v2 (campos obligatorios presentes);
+    version_schema NO SOPORTADA (≠ 2) => INVALID (fail-closed, nunca "lo ignoro")
     · `fase_ejecucion` es OBLIGATORIO y de un valor del enum de NK3-ter, LEGAL para `tipo_unidad`
       (ausente, fuera del enum, o una fase que el tipo no declara => INVALID; NK12.5)
     · `effects_enrolled` es OBLIGATORIO y `int >= 0` (ausente => INVALID)
@@ -4163,18 +4204,38 @@ validar_U(c, U) -> CLASE_A | CLASE_B | INVALID(motivo)
         `effects_enrolled`: su presencia con `effect_seq` => INVALID
       · NINGÚN consumidor ordena efectos entre sí por `operation_seq`/`subop_seq` (son de dominio):
         el orden total es `effect_seq`
- f-quater. TOOL CALLS DURABLES (`tool_batch`/`tool_plans`, NK4.7-bis; C-4/C-5/C-6/C-10):
-    · `tool_batch` es `null`/ausente **o** un `LLMToolBatch` válido: `batch_id`/`response_identity`
-      estables; `invocaciones` con `ordinal` CONTIGUO desde 0, sin duplicados; cada `invocation_id`
-      == `uuid5(NAMESPACE_R1_05, f"{turno_tx_id}:{batch_id}:{ordinal}").hex`; cada `tool_name` no
-      vacío; args canónicos presentes.
-    · `tool_plans` es una **lista** (posiblemente `[]`) con **a lo sumo un** plan por `invocation_id`
-      del `tool_batch`; ordinales contiguos desde 0; sin `invocation_id` duplicado; cada plan referencia
-      una invocación **existente** del batch.
+ f-quater. TOOL CALLS DURABLES (`tool_batches`/`tool_plans`, NK4.7-bis; C-4/C-5/C-6/C-10; F-08):
+    · `tool_batches` es una **lista** (posiblemente `[]`), APPEND-ONLY en orden de round; cada
+      `LLMToolBatch` tiene `batch_id`/`response_identity` estables; `batch_id` ÚNICO entre batches;
+      `invocaciones` con `ordinal` CONTIGUO desde 0 **de su batch**, sin duplicados; cada
+      `invocation_id` == `uuid5(NAMESPACE_R1_05, f"{turno_tx_id}:{batch_id}:{ordinal}").hex`;
+      `batch_id` == `uuid5(NAMESPACE_R1_05, f"{campaña_id}:{turno_tx_id}:batch:{response_identity}").hex`
+      (NK4.7-ter, recomputable);
+      cada `tool_name` no vacío; args canónicos presentes. Batch #1 ordinal 0 y batch #2 ordinal 0
+      son ambos válidos y con `invocation_id` distinto (el `batch_id` desambigua).
+    · `tool_plans` es una **lista** (posiblemente `[]`) con **a lo sumo un** plan por `invocation_id`;
+      cada plan referencia una invocación **existente** de **algún** batch de `tool_batches`;
+      los `ordinal` de los planes de un mismo batch son contiguos desde 0. Sin `invocation_id`
+      duplicado; sin plan huérfano. Cada plan casa campo a campo con **su** invocación (resuelta
+      por `invocation_id` dentro de **su** batch): `ordinal`, `tool` == `tool_name`,
+      `args_canonicos` (F-08).
     · cada `ToolInvocationPlan` liga su `S.tool_call`/`S.tool_result` por su `invocation_id`; los
-      `effect_seq` de sus effects son únicos y contiguos con el resto de `U` (f-bis.3).
-    · un plan está **publicado antes** de sus effects (los effects del plan aparecen en `U`).
-    · **NO** es INVALID que existan `tool_batch`/`tool_plans` en un `tipo_unidad != TOOL`: es la forma
+      `effect_seq` de sus effects son únicos y GLOBALES a `U` (contiguos con el resto, f-bis.3),
+      **nunca** reiniciados por batch.
+    · `appends_diferidos` (contrato v2, NK4.7-bis regla 9): lista ORDENADA por `effect_seq`
+      ascendente de recetas `EfectoPersistido` `APPEND_BACKED`/`REPLAYABLE` de la MISMA invocación.
+      Cada receta debe cumplir: `effect_seq` perteneciente a `efectos_previstos` del plan (y no
+      reclamado por otra invocación); sin `effect_seq` ni receta duplicada dentro del plan; writer
+      `GestorMemoriaNarrativa.registrar_entrada`; `campaña_id`/`turno_tx_id` == los de `U`;
+      `target_fisico == prueba.artefacto` con el artefacto dentro de `campañas/<U.campaña_id>/`;
+      `after_state_esperado == evento_id == null`; bytes/payload coherentes por f.3-bis; y cada
+      `effect_seq` de `efectos_previstos` está INSCRITO **o** tiene receta (sin huérfanos). Si el
+      `effect_seq` ya está inscrito, la receta debe coincidir con el `EfectoPersistido` (clase,
+      writer, target, payload y bytes); divergencia => INVALID. Cualquier fallo de estas condiciones
+      => INVALID (fail-closed).
+    · un plan está **publicado antes** de sus effects (los effects del plan aparecen en `U`, salvo las
+      recetas `appends_diferidos`, que se materializan una a una en orden de `effect_seq`).
+    · **NO** es INVALID que existan `tool_batches`/`tool_plans` en un `tipo_unidad != TOOL`: es la forma
       normal de un `ToolCall` mutante dentro de `NORMAL` (C-4).
     · Un `S.tool_call APPLIED` **sin** un `ToolInvocationPlan`/invocación durable que lo ligue =>
       INVALID (C-6/C-7): ninguna invocación puede quedar sin identidad/receta para continuar.
@@ -4670,7 +4731,7 @@ Sólo criterios **externamente significativos**. Cada uno es observable con la s
 | **A56** | **TARGET con offsets+hashes coherentes:** un `TARGET` con offset avanzado y hash heredado ⇒ `INVALID`; para `E`, el offset es de INICIO del commit event (no `len(E)`) y su huella cubre sólo el prefijo pre-commit; no se sella un `M` que viole su validador | H2 + NK9.5/NK9.4 + N37 |
 | **A57** | **APPLIED+frontier atómicos en recovery:** recovery publica `APPLIED` junto con la frontera avanzada (una escritura) | H3 + NK7.3/NK6.1 + N38 |
 | **A58** | **`atribuir_tail` autoridad única:** exact `A` + extra no atribuible ⇒ `UNDECIDABLE` (ninguna regla local da `APPLIED`) | H4 + NK11.4-bis B + N31 |
-| **A59** | **NORMAL con 0..N tool calls durables:** `LLMToolBatch` fija lista/orden; cada invocación tiene identidad y plan; `validar_U` acepta `tool_batch`/`tool_plans` en `NORMAL` | H5/H6 + NK4.7-bis + NK12.2 f-quater |
+| **A59** | **NORMAL con 0..N tool calls durables (multi-round, F-08):** `tool_batches` append-only fija lista/orden por respuesta; cada invocación tiene identidad (ordinal local por batch) y plan; `validar_U` acepta `tool_batches`/`tool_plans` en `NORMAL` | H5/H6/H17 + NK4.7-bis + NK12.2 f-quater |
 | **A60** | **reanudación de la 2.ª tool sin rerun:** T1 con dominio `APPLIED` y crash antes del resultado ⇒ se persiste el `S.tool_result` desde el plan; **cero** rerun | H7 + NK4.7-bis + N39 |
 | **A61** | **mutabilidad por efectos reales:** una tool con `modifica=[]` pero efecto real sobre `N` se clasifica mutante por su plan real | H8 + NK4.7-quater |
 | **A62** | **CREATE usa el header REAL:** header sin `sesion_id` con path/id/campaña correctos ⇒ `VALID`; campaña mismatch ⇒ `INVALID` | H9/H10 + NK11.4-ter |
@@ -4840,8 +4901,9 @@ NK1.11-bis). Cada fila ordena **UNA** acción.
 | **H2** | `TARGET` con `sesion_bytes_confirmados = F+n` y `sesion_prefix_sha256` heredado `h0` | — | `INVALID` (por construcción) | `RECOVERY_REQUIRED`, cero escrituras: **no** se sella un `M` que viole su validador (NK9.5 coherencia, C-2) |
 | **H3** | `U` APPEND `INTENT`, frontera `F`; bytes físicos exactos hasta `F+n`; crash antes de actualizar `U` | exact effect presente | `APPLIED` + frontera nueva | `PUBLICAR_EFECTO_APLICADO`: `APPLIED` **y** `F+n`/`h1` en UNA escritura atómica (NK7.3, C-8) |
 | **H4** | exact `A` + bytes extra no atribuibles | `size > offset_final(A)` | `UNDECIDABLE` | `atribuir_tail` (NK11.4-bis B); `RECOVERY_REQUIRED`, cero escrituras (C-3) |
-| **H5** | `NORMAL` con **una** tool call mutante: `tool_batch`+`tool_plans` válidos | plan publicado, dominio pendiente | `VALID` | ejecutar el plan por `effect_seq`; persistir `S.tool_result` pre-sellado (NK4.7-bis, C-4) |
-| **H6** | `NORMAL` con **dos** tool calls: `LLMToolBatch[T0,T1]`; T0 completo; crash antes del plan de T1 | T1 aún sin plan | `VALID` | reanudar T1 desde el batch durable (T1 conocido), sellar su plan, **sin** llamar al LLM (NK4.7-bis, C-5) |
+| **H5** | `NORMAL` con **una** tool call mutante: `tool_batches[0]`+`tool_plans` válidos | plan publicado, dominio pendiente | `VALID` | ejecutar el plan por `effect_seq`; persistir `S.tool_result` pre-sellado (NK4.7-bis, C-4) |
+| **H6** | `NORMAL` con **dos** tool calls en UNA respuesta: `LLMToolBatch[T0,T1]`; T0 completo; crash antes del plan de T1 | T1 aún sin plan | `VALID` | reanudar T1 desde el batch durable (T1 conocido), sellar su plan, **sin** llamar al LLM (NK4.7-bis, C-5) |
+| **H17** | `NORMAL` multi-round (F-08): batch #1 completo; crash antes de la respuesta LLM #2 | `tool_batches=[B1]`, fase `PRODUCIENDO`, sin batch #2 | `VALID` | ceñirse a B1 (ya completo): **no** se fabrica B2; el avance exige una **nueva inferencia** LLM (no es recovery del batch anterior); la unidad sigue `CLASE-A` no terminal. La fase es `PRODUCIENDO` (bucle del modelo, K-A.1 fila 7), **no** `EN_ESPERA_DE_TOOL`: no hay `ToolCall` pendiente (NK3-ter) |
 | **H7** | T1 domain effect `APPLIED`; crash antes de `S.tool_result` | resultado no persistido | `APPLIED`, result pendiente | persistir el `S.tool_result` **desde el plan de T1**; **cero** rerun (NK4.7-bis, C-5/C-8) |
 | **H8** | tool real con `modifica=[]` pero **efecto real sobre `N`** | escritura directa a `N` | **mutante** (por efectos reales) | sellar `ToolInvocationPlan`; inscribir el efecto como `EfectoPersistido` (NK4.7-quater, C-6) |
 | **H9** | `CREATE_BACKED INTENT`, header **sin `sesion_id`**, path/id/campaña correctos | target ausente | `NOT_APPLIED` (ausencia esperada) | replay de la creación; `id` ligado por `stem(ruta)`/`id_esperado`, no por el header (NK11.4-ter, C-7) |

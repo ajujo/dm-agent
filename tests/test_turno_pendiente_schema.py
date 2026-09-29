@@ -18,6 +18,8 @@ from dm_agent.esquemas.unidad import (
     EstadoEfecto,
     FaseEjecucion,
     FronterasIniciales,
+    Invocacion,
+    LLMToolBatch,
     Operacion,
     PruebaManifest,
     ReplayEnvelope,
@@ -125,8 +127,31 @@ def test_claves_de_preparacion_con_null_explicito_es_presencia() -> None:
 
 def test_round_trip_clase_a_con_nullable_legitimos() -> None:
     """§A13: `CLASE-A` con nullable legítimos a `null` valida e iguala (no `exclude_none`)."""
-    u = _u(sesion_predecesora_id=None, sesion_objetivo_id=None, tool_batch=None)
+    u = _u(sesion_predecesora_id=None, sesion_objetivo_id=None, tool_batches=[])
     u2 = TurnoPendiente.model_validate(serializar_turno_pendiente(u))
+    assert u2 == u
+
+
+def test_tool_batches_por_defecto_vacio() -> None:
+    """`tool_batches` por defecto es `[]` (no `null`); un `NORMAL` sin tool ⇒ lista vacía."""
+    assert _u().tool_batches == []
+
+
+def test_round_trip_dos_batches_append_only() -> None:
+    """Dos `LLMToolBatch` round-trip en orden (append-only, F-08)."""
+    b1 = LLMToolBatch(
+        batch_id="b1",
+        response_identity="r0",
+        invocaciones=[Invocacion(ordinal=0, invocation_id="i1", tool_name="t")],
+    )
+    b2 = LLMToolBatch(
+        batch_id="b2",
+        response_identity="r1",
+        invocaciones=[Invocacion(ordinal=0, invocation_id="i2", tool_name="t")],
+    )
+    u = _u(tool_batches=[b1, b2])
+    u2 = TurnoPendiente.model_validate(serializar_turno_pendiente(u))
+    assert [b.batch_id for b in u2.tool_batches] == ["b1", "b2"]
     assert u2 == u
 
 

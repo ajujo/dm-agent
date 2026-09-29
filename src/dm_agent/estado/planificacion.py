@@ -5,7 +5,7 @@ construcción determinista del `LLMToolBatch` a partir de una respuesta del LLM 
 la representación de lo que una invocación planea (`PlanInvocacion`). **No** toca
 disco, **no** inscribe efectos y **no** ejecuta herramientas.
 
-La publicación durable (`U.tool_batch`, `U.tool_plans`) y la ejecución viven en
+La publicación durable (`U.tool_batches`, `U.tool_plans`) y la ejecución viven en
 `estado/coordinador.py`: este módulo nunca construye un `TurnoPendiente`.
 
 Autoridad: `doc/specs/2026-09-22-r1-05-kernel-normativo.md` (NK4.7-bis,
@@ -60,14 +60,58 @@ class ContextoPlanificacion:
 
 
 @dataclass(frozen=True)
+class TransicionDominio:
+    """Receta PURA de UNA transición de dominio (NK1.7-bis, W6/HOTFIX).
+
+    Una transición de dominio es **una** suboperación `EVENT_BACKED` cuya
+    `after_state_esperado` es `DOMAIN_TRANSITION_STATE` y cuyo writer físico es
+    `GestorTransiciones` (R0-03). La receta sella, ANTES del APPLY:
+
+    - el modelo candidato a escribir (`modelo_canonico`, texto canónico del dueño);
+    - el oráculo de integridad (`after_state_canonico`): el contenido exacto que
+      debe quedar en disco. Para ficha/combate/aventura coincide con el candidato;
+      para una entidad es el **agregado** (`entidades/<tipo>.json`) completo, que no
+      es lo que recibe el writer (éste recibe la entidad candidata).
+    - los eventos (envolturas completas, ids preasignados) que R0-03 apenda; uno o
+      varios forman **una sola** transición atómica (p. ej. consumible: 2 eventos).
+    - la `referencia` (`activo.json`) cuando la transición la toca, en
+      `argumentos_normalizados` (nunca inferida del disco en recovery).
+
+    `operacion` fija la llamada EXACTA a `GestorTransiciones` (no se re-decide en
+    APPLY/recovery): `ficha`, `combate`, `entidad`, `aventura_crear`,
+    `aventura_estado`.
+    """
+
+    nombre: str
+    operacion: str
+    ruta: str
+    target_logico: str
+    transition_kind: str
+    eventos: tuple[Evento, ...]
+    modelo_canonico: str
+    after_state_canonico: str | None = None
+    referencia: dict[str, Any] | None = None
+    tipo_entidad: str | None = None
+    argumentos_normalizados: dict[str, Any] = field(default_factory=dict)
+
+
+@dataclass(frozen=True)
 class PlanInvocacion:
     """Resultado PURO de planificar UNA invocación (NK4.7-bis regla 5).
 
-    - `entradas_n` son los efectos de DOMINIO previstos que la invocación
-      inscribirá como `APPEND_BACKED` sobre `N`. Su presencia determina la
-      **mutabilidad real** (NK4.7-quater), no `modifica[]`.
+    - `dominios` son las transiciones de dominio (`DOMAIN_TRANSITION_STATE`,
+      writer `GestorTransiciones`) que la invocación inscribirá como
+      `EVENT_BACKED`.
+    - `entradas_n` son los efectos de dominio previstos que la invocación
+      inscribirá como `APPEND_BACKED` sobre `N`.
+    - `eventos` son los efectos `EVENT_BACKED` **sin** estado de dominio (familia
+      `RegistroEventosEstado`, `after_state` `EVENT_SET`).
     - `tool_result_canonico` es el resultado EXACTO a persistir/devolver.
     - `ok` es el `ok` del `S.tool_result` pre-sellado.
+
+    Una invocación puede sellar 0..N efectos **heterogéneos** (`dominios` +
+    `eventos` + `entradas_n`); su presencia determina la **mutabilidad real**
+    (NK4.7-quater), no `modifica[]`.
     """
 
     tool: str
@@ -77,17 +121,22 @@ class PlanInvocacion:
     timestamp: str
     entradas_n: tuple[EntradaNarrativa, ...] = ()
     eventos: tuple[Evento, ...] = ()
+    dominios: tuple[TransicionDominio, ...] = ()
     bindings: dict[str, Any] = field(default_factory=dict)
 
     @property
     def mutante(self) -> bool:
         """`True` ⇔ el plan real produce al menos un efecto de dominio (NK4.7-quater)."""
-        return bool(self.entradas_n or self.eventos)
+        return bool(self.entradas_n or self.eventos or self.dominios)
 
     @property
     def n_efectos_dominio(self) -> int:
-        """Número de efectos de dominio previstos (orden de inscripción)."""
-        return len(self.entradas_n) + len(self.eventos)
+        """Número de efectos de dominio previstos (orden de inscripción).
+
+        Orden canónico de inscripción: transiciones de dominio, eventos sin estado,
+        appends a `N`.
+        """
+        return len(self.dominios) + len(self.eventos) + len(self.entradas_n)
 
 
 #: Planificador PURO por herramienta. Recibe el contexto read-only y la invocación
@@ -125,6 +174,10 @@ class RegistroPlanificadores:
     def contiene(self, tool_name: str) -> bool:
         return tool_name in self._por_tool
 
+    def items(self) -> list[tuple[str, PlanificadorTool]]:
+        """Pares `(tool_name, planificador)` registrados (para fusionar registros)."""
+        return list(self._por_tool.items())
+
     def planificar(self, ctx: ContextoPlanificacion, inv: Invocacion) -> PlanInvocacion:
         """Planifica una invocación con el planificador puro registrado."""
         plan = self.obtener(inv.tool_name)(ctx, inv)
@@ -157,7 +210,7 @@ def construir_llm_tool_batch(
     if not llamadas:
         raise ErrorPlanificacionUnidad(
             "un batch con 0 tool calls no se construye: la respuesta sin `tool_calls` "
-            "deja `U.tool_batch` en `None` (NK4.7-bis)"
+            "no añade ningún `LLMToolBatch` a `U.tool_batches` (NK4.7-bis)"
         )
     bid = batch_id(campaña_id, turno_tx_id, response_identity)
     invocaciones = [

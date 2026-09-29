@@ -710,9 +710,11 @@ class Invocacion(BaseModel):
 class LLMToolBatch(BaseModel):
     """Receta durable de UNA respuesta del LLM con `tool_calls` (NK4.7-bis).
 
-    Vive **dentro** de `U` (`U.tool_batch`); **no** es exclusivo de `tipo_unidad`
-    `TOOL`. La lista es durable e inmutable: prohibido reconstruirla regenerando el
-    LLM (regla 1).
+    Vive **dentro** de `U` (`U.tool_batches`, lista append-only); cada batch es la
+    receta de **una** respuesta del LLM con `tool_calls` y **no** es exclusivo de
+    `tipo_unidad` `TOOL`. Un `NORMAL` puede contener 0..N respuestas con `tool_calls`
+    (turno conversacional multi-round, F-08); el orden es la posición en la lista. La
+    lista es durable e inmutable: prohibido reconstruirla regenerando el LLM (regla 1).
     """
 
     model_config = ConfigDict(extra="forbid")
@@ -761,6 +763,14 @@ class ToolInvocationPlan(BaseModel):
     tool_result_effect_seq: int = Field(ge=0)
     append_tool_call: EfectoPersistido
     append_tool_result: EfectoPersistido
+    #: Recetas diferidas (contrato durable v2, NK4.7-bis regla 9) de los APPEND a `N`
+    #: posteriores al PRIMERO de la invocación (NO FUTURE PREFIX). El primer `N` se
+    #: inscribe como `INTENT` en la publicación; los posteriores quedan como receta
+    #: (`after_state=None`) y se inscriben en orden de `effect_seq`, cada uno tras quedar
+    #: `APPLIED` el anterior, igual que `append_tool_result`. Cada receta pertenece a un
+    #: `effect_seq` ya anticipado en `efectos_previstos`; `validar_U` la valida. Aditivo
+    #: dentro de la v2 no liberada: `effect_seq`/identidad/F-08 no cambian.
+    appends_diferidos: list[EfectoPersistido] = Field(default_factory=list)
 
 
 class EntradaInventario(BaseModel):
@@ -850,7 +860,11 @@ class TurnoPendiente(BaseModel):
 
     model_config = ConfigDict(extra="forbid")
 
-    version_schema: int = 1
+    #: Versión del esquema `U` (NK1.4): `≠ 2` ⇒ `INVALID`/`RECOVERY_REQUIRED` (nunca «lo
+    #: ignoro», NK12.2 a). Bump 1→2 por F-08: `tool_batch` singular → `tool_batches`
+    #: (append-only) es un cambio estructural incompatible. La migración de un `U` v1
+    #: legado es de R1-06 (aquí no hay storage v1 real).
+    version_schema: int = 2
     #: Identidad de la UNIDAD (uuid4 hex), distinta del contador `M.turno` (NK1.10).
     turno_tx_id: CadenaNoVacia
     tipo_unidad: TipoUnidad
@@ -872,7 +886,11 @@ class TurnoPendiente(BaseModel):
     #: Envolvente completa del `Evento` de commit. Condicional (sólo `CLASE-B`).
     commit_event: dict[str, Any] | None = None
     commit_target_sha256: str | None = None
-    tool_batch: LLMToolBatch | None = None
+    #: Recetas durables de las respuestas del LLM con `tool_calls`, APPEND-ONLY, en
+    #: orden de round. `[]` ⇔ ninguna respuesta con `tool_calls` (F-08). **No** existe
+    #: un campo singular `tool_batch` (una sola autoridad): el orden de batches es la
+    #: posición en esta lista; el ordinal de invocación es **local** a su batch.
+    tool_batches: list[LLMToolBatch] = Field(default_factory=list)
     tool_plans: list[ToolInvocationPlan] = Field(default_factory=list)
     estado: Literal["abierta"] = "abierta"
 

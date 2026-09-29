@@ -1,7 +1,7 @@
 """Tests de `LLMToolBatch`/`Invocacion`/`ToolInvocationPlan` — W1b (R1-05-NK4.7-bis).
 
 Cubren ordinales contiguos, identidad por invocación, append-only de `tool_plans`
-y validez de `tool_batch` en `NORMAL`. Sin productores ni execución de tools.
+y validez de `tool_batches` en `NORMAL`. Sin productores ni execución de tools.
 """
 
 from __future__ import annotations

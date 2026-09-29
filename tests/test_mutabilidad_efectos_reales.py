@@ -100,7 +100,7 @@ def test_tool_modifica_vacio_con_efecto_real_es_mutante(tmp_path: Path) -> None:
         llamadas=[LlamadaLLM(tool.nombre, {})],
     )
     u = co.publicar_tool_batch(batch)
-    inv = u.tool_batch.invocaciones[0]
+    inv = u.tool_batches[0].invocaciones[0]
     ctx_plan = ContextoPlanificacion(
         campaña_id=CAMPAÑA,
         turno_tx_id=u.turno_tx_id,
@@ -127,7 +127,7 @@ def test_tool_sin_efectos_no_es_mutante(tmp_path: Path) -> None:
         llamadas=[LlamadaLLM("demo.solo_lectura", {})],
     )
     u = co.publicar_tool_batch(batch)
-    inv = u.tool_batch.invocaciones[0]
+    inv = u.tool_batches[0].invocaciones[0]
     plan = planificadores.planificar(
         ContextoPlanificacion(CAMPAÑA, u.turno_tx_id, u.sesion_objetivo_id), inv
     )

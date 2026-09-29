@@ -475,7 +475,7 @@ prueba_manifest: {
 
 | campo | tipo | req | significado | fases/estados en que existe |
 |---|---|---|---|---|
-| `version_schema` | `int` (`1`) | sí | gate: ≠ 1 ⇒ `RECOVERY_REQUIRED`, nunca «lo ignoro» (§14.3) | siempre |
+| `version_schema` | `int` (`2`) | sí | gate: ≠ 2 ⇒ `RECOVERY_REQUIRED`, nunca «lo ignoro» (§14.3) | siempre |
 | `turno_tx_id` | `str` (uuid4 hex) | sí | **identidad de la unidad**; generada en el BEGIN; inmutable; no es un timestamp | siempre |
 | `tipo_unidad` | `"NORMAL" \| "TOOL" \| "CONTROL_NUEVA" \| "CONTROL_CIERRE" \| "CONTROL_BOOTSTRAP"` | sí | decide el incremento de `turno` (§9.5) y el **protocolo de recuperación** (§9.11, §13.2.1) | siempre |
 | `campaña_id` | `str` | sí | **autoridad** de campaña del contexto (§11.2) | siempre |
@@ -2145,7 +2145,7 @@ begin(campaña_id, *, tipo_unidad, sesion_predecesora_id, sesion_objetivo_id) ->
       · M existe -> {existia:true, sha256, representacion: <campos de M>}
       · M ausente -> {existia:false, sha256: sha256_de_vacio, representacion: null}
         (sólo CONTROL_BOOTSTRAP puede continuar con M ausente; §12.2)
- 4. U := {version_schema:1, turno_tx_id:tx, tipo_unidad, campaña_id:c,
+ 4. U := {version_schema:2, turno_tx_id:tx, tipo_unidad, campaña_id:c,
           sesion_predecesora_id, sesion_objetivo_id,
           sesion_predecesora_frontier: <ver paso 6>, sesion_objetivo_frontier: <ver paso 6-bis>,
           turno_base: M.turno (o 0 si M ausente), prueba_manifest,
@@ -3318,8 +3318,8 @@ preflight_commit(c, U) -> PREDECESSOR | TARGET | INVALID
 >
 > ```
 > validar_U(c, U) -> CLASE_A | CLASE_B | INVALID(motivo)     # antes de CUALQUIER decisión
->  a. version_schema == 1 y el payload deserializa con el esquema v1 (campos obligatorios presentes);
->     version_schema NO SOPORTADA (≠ 1) => INVALID (fail-closed, nunca "lo ignoro")   # K1 §7.2
+>  a. version_schema == 2 y el payload deserializa con el esquema v2 (campos obligatorios presentes);
+>     version_schema NO SOPORTADA (≠ 2) => INVALID (fail-closed, nunca "lo ignoro")   # K1 §7.2
 >  b. tipo_unidad ∈ {NORMAL, TOOL, CONTROL_NUEVA, CONTROL_CIERRE, CONTROL_BOOTSTRAP}   # K6 §9.12
 >  c. turno_tx_id: cadena no vacía; campaña_id == campaña resuelta                       # K1 §7.2
 >  c-bis. ROLES DE SESIÓN POR TIPO × FASE (K6 §9.12 + K4 §7.2.4 R1-05-150bis — **tabla ÚNICA**):
@@ -3653,7 +3653,7 @@ admitir_unidad(campaña_id) -> ADMITIDO | RECOVERY_REQUIRED(motivo) | BOOTSTRAP_
  1. reparar_transiciones(c)                       # SIEMPRE primero
       TransicionPendienteNoResolvible -> RECOVERY_REQUIRED(ruta de P)
  2. validar U (validar_U, §13.2.1):
-      ilegible / formato desconocido / version_schema != 1 -> RECOVERY_REQUIRED
+      ilegible / formato desconocido / version_schema != 2 -> RECOVERY_REQUIRED
       INVALID (incluye commit_event:null o bloque de preparación incompleto) -> RECOVERY_REQUIRED
       CLASE_A (tres claves commit_event* AUSENTES) -> RECUPERAR_UNIDAD (§9.11):
             · reconciliar operaciones, preparar el commit y, si procede, CERRAR la unidad

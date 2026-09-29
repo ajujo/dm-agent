@@ -35,7 +35,7 @@ from collections.abc import Callable, Mapping
 from dataclasses import dataclass
 from enum import StrEnum
 from pathlib import Path
-from typing import Any
+from typing import Any, cast
 
 from pydantic import ValidationError
 
@@ -45,6 +45,7 @@ from dm_agent.esquemas.unidad import (
     TIPO_COMMIT_POR_CLASE,
     TIPOS_CON_TESTIGO,
     AfterStateCreatedArtifact,
+    AfterStateDomainTransition,
     AfterStateEventSet,
     AfterStateNarrativaPrefix,
     AfterStateSessionPrefix,
@@ -59,6 +60,7 @@ from dm_agent.esquemas.unidad import (
     Operacion,
     PruebaAppendReplayable,
     PruebaCreate,
+    PruebaEvento,
     PruebaManifest,
     ReplayEnvelope,
     RepresentacionManifest,
@@ -106,6 +108,7 @@ from dm_agent.estado.planificacion import (
     ErrorPlanificacionUnidad,
     PlanInvocacion,
     RegistroPlanificadores,
+    TransicionDominio,
 )
 
 #: Familia de escritor por clase de efecto (NK1.7-bis). Vocabulario CERRADO.
@@ -238,6 +241,8 @@ _FAMILIAS_FISICAS: frozenset[str] = frozenset(
         "GestorMemoriaNarrativa.registrar_entrada",
         "RegistroEventosEstado",
         "crear_sesion_estricta",
+        # HOTFIX W6 (D-W9-03): familia de transición de dominio (R0-03, NK1.7-bis).
+        "GestorTransiciones",
     }
 )
 
@@ -298,6 +303,9 @@ def ejecutar_efecto_fisico(efecto: EfectoPersistido, raiz: Path, campaña_id: st
         return
 
     if efecto.clase == "EVENT_BACKED":
+        if familia == "GestorTransiciones":
+            _ejecutar_transicion_dominio(efecto, raiz, campaña_id)
+            return
         if familia != "RegistroEventosEstado":
             raise ErrorProductorUnidad(
                 f"EVENT_BACKED con familia {familia!r} != RegistroEventosEstado (fail-closed)"
@@ -336,6 +344,150 @@ def ejecutar_efecto_fisico(efecto: EfectoPersistido, raiz: Path, campaña_id: st
 
     raise ErrorProductorUnidad(  # pragma: no cover - clase cerrada
         f"clase de efecto desconocida {efecto.clase!r} (fail-closed)"
+    )
+
+
+def _transiciones_fisicas(raiz: Path) -> Any:
+    """Conmutador R0-03 cableado para ejecutar UNA transición de dominio (HOTFIX W6).
+
+    Incluye los gestores de combate y entidades para que `guardar_combate` y
+    `guardar_entidad` tengan su writer real (sin ellos, ambos métodos fallan cerrado).
+    Se construye **solo** en el APPLY/replay de un efecto de dominio; no es el
+    conmutador del COMMIT.
+    """
+    from dm_agent.estado.combate import GestorCombateNarrativo
+    from dm_agent.estado.eventos import RegistroEventosEstado
+    from dm_agent.estado.gestor import GestorEstado
+    from dm_agent.estado.transicion import GestorTransiciones
+    from dm_agent.memoria.entidades import GestorEntidadesNarrativas
+
+    gestor = GestorEstado(raiz)
+    transiciones = GestorTransiciones(
+        gestor,
+        RegistroEventosEstado(raiz),
+        combate_gestor=GestorCombateNarrativo(raiz),
+        entidades_gestor=GestorEntidadesNarrativas(raiz),
+    )
+    gestor.cablear(transiciones)
+    return transiciones
+
+
+def _operacion_de_ruta(ruta: str) -> str:
+    """Operación del writer a partir de la ruta del target (sin aventuras, ambiguas)."""
+    if ruta.startswith("fichas/"):
+        return "ficha"
+    if ruta.startswith("combates/"):
+        return "combate"
+    if ruta.startswith("entidades/"):
+        return "entidad"
+    raise ErrorProductorUnidad(
+        f"ruta de transición de dominio {ruta!r} sin operación sellada en "
+        "argumentos_normalizados (fail-closed, HOTFIX W6)"
+    )
+
+
+def _tipo_entidad_de_ruta(ruta: str) -> str:
+    """Tipo de entidad (clave `GuardarEntidad`) a partir de `entidades/<fichero>.json`."""
+    from dm_agent.estado.entidades import FICHEROS_ENTIDAD
+
+    fichero = Path(ruta).name
+    for tipo, nombre in FICHEROS_ENTIDAD.items():
+        if nombre == fichero:
+            return tipo
+    raise ErrorProductorUnidad(
+        f"fichero de entidad {fichero!r} no corresponde a ningún tipo conocido (fail-closed)"
+    )
+
+
+def _ejecutar_transicion_dominio(efecto: EfectoPersistido, raiz: Path, campaña_id: str) -> None:
+    """APPLY físico de UNA transición de dominio delegando **íntegro** en R0-03.
+
+    Deriva todo del efecto durable sellado (`after_state`, `prueba.eventos`,
+    `argumentos_normalizados`): no re-decide negocio, no re-tira RNG y no re-genera
+    ids. El writer es siempre `GestorTransiciones`; el coordinador **no** reimplementa
+    `guardar_ficha`/`guardar_combate`/`guardar_entidad`/`guardar_aventura`/
+    `cambiar_estado_aventura` (NK0.5/NK0.6, HOTFIX W6).
+    """
+    from dm_agent.esquemas.unidad import PruebaEvento
+
+    after = efecto.replay_envelope.after_state_esperado
+    if not isinstance(after, AfterStateDomainTransition):
+        raise ErrorProductorUnidad(
+            "la familia GestorTransiciones exige after_state DOMAIN_TRANSITION_STATE "
+            "(fail-closed, NK1.7-bis)"
+        )
+    prueba = efecto.prueba
+    if not isinstance(prueba, PruebaEvento):
+        raise ErrorProductorUnidad(
+            "la familia GestorTransiciones exige PruebaEvento (fail-closed, NK1.5-bis)"
+        )
+    eventos = list(prueba.eventos)
+    args = efecto.replay_envelope.argumentos_normalizados
+    operacion = str(args.get("operacion") or _operacion_de_ruta(after.ruta))
+    tool = args.get("tool")
+    tool_arg = str(tool) if tool else None
+    # El candidato puede diferir del oráculo de estado (agregado de entidades): se sella
+    # explícitamente en `argumentos_normalizados` cuando es así. Para ficha/combate/
+    # aventura coincide con el estado esperado.
+    modelo_texto = str(args.get("modelo_canonico") or after.valor_esperado_canonico)
+    transiciones = _transiciones_fisicas(raiz)
+
+    if operacion == "ficha":
+        from dm_agent.esquemas.ficha import Ficha
+
+        ficha = Ficha.model_validate_json(modelo_texto)
+        transiciones.guardar_ficha(campaña_id, ficha, eventos, tool=tool_arg)
+        return
+    if operacion == "combate":
+        from dm_agent.esquemas.combate import CombateNarrativo
+
+        combate = CombateNarrativo.model_validate_json(modelo_texto)
+        referencia = args.get("referencia")
+        transiciones.guardar_combate(
+            campaña_id,
+            combate,
+            eventos,
+            referencia=dict(referencia) if referencia else None,
+            tool=tool_arg,
+        )
+        return
+    if operacion == "entidad":
+        from dm_agent.estado.entidades import ESQUEMAS_ENTIDAD
+        from dm_agent.estado.transicion import GuardarEntidad
+        from dm_agent.nucleo.mutaciones import RUTA_ENTIDAD
+
+        tipo = cast(
+            GuardarEntidad, str(args.get("tipo_entidad") or _tipo_entidad_de_ruta(after.ruta))
+        )
+        esquema = ESQUEMAS_ENTIDAD[tipo]
+        entidad = esquema.model_validate_json(modelo_texto)
+        # `guardar_entidad` exige la `ruta_rel` de la tabla del conmutador
+        # (`entidades/<fichero>.json`, relativa a la campaña), no la ruta completa del
+        # `after_state` (que es relativa a `raiz` para el oráculo del clasificador).
+        transiciones.guardar_entidad(
+            campaña_id, tipo, RUTA_ENTIDAD[tipo], eventos, entidad, tool=tool_arg
+        )
+        return
+    if operacion == "aventura_crear":
+        from dm_agent.esquemas.aventura import Aventura
+
+        aventura = Aventura.model_validate_json(modelo_texto)
+        transiciones.guardar_aventura(aventura, eventos, tool=tool_arg)
+        return
+    if operacion == "aventura_estado":
+        from dm_agent.esquemas.aventura import Aventura, AventuraEstado
+
+        aventura = Aventura.model_validate_json(after.valor_esperado_canonico)
+        transiciones.cambiar_estado_aventura(
+            campaña_id,
+            aventura.id,
+            AventuraEstado(aventura.estado),
+            eventos,
+            tool=tool_arg,
+        )
+        return
+    raise ErrorProductorUnidad(
+        f"operación de dominio desconocida {operacion!r} (fail-closed, HOTFIX W6)"
     )
 
 
@@ -758,6 +910,98 @@ class ContextoUnidad:
             writer_family="GestorMemoriaNarrativa.registrar_entrada",
         )
 
+    def construir_efecto_evento(
+        self,
+        eventos: tuple[Evento, ...],
+        *,
+        effect_seq: int,
+        identidad: str,
+        nombre: str,
+        argumentos_normalizados: dict[str, Any] | None = None,
+    ) -> EfectoPersistido:
+        """Construye (SIN inscribir) el `EVENT_BACKED` **sin** estado de dominio.
+
+        Familia `RegistroEventosEstado`, `after_state` `EVENT_SET`. Es el efecto de las
+        tools que sólo registran hechos (`dados.tirar`), sin mutar ficha/combate/entidad.
+        """
+        after = AfterStateEventSet(
+            writer_family="RegistroEventosEstado",
+            identidad=identidad,
+            eventos_esperados=[evento.model_dump_json() for evento in eventos],
+        )
+        artefacto = f"{SUBDIR_CAMPAÑAS}/{self.campaña_id}/{FICHERO_EVENTOS}"
+        return self._construir_efecto(
+            identidad=identidad,
+            effect_seq=effect_seq,
+            clase="EVENT_BACKED",
+            eventos=list(eventos),
+            prueba=None,
+            datos_replay={
+                "target_logico": "evento",
+                "transition_kind": "evento",
+                "argumentos_normalizados": dict(argumentos_normalizados or {}),
+            },
+            artefactos=[artefacto],
+            after_state=after,
+            escena_origen=None,
+            escena_destino_normalizada=None,
+            writer_family="RegistroEventosEstado",
+        )
+
+    def construir_efecto_dominio(
+        self,
+        transicion: TransicionDominio,
+        *,
+        effect_seq: int,
+        identidad: str,
+        nombre: str,
+    ) -> EfectoPersistido:
+        """Construye (SIN inscribir) el `EVENT_BACKED` de una transición de dominio.
+
+        `after_state` `DOMAIN_TRANSITION_STATE` (writer `GestorTransiciones`), prueba
+        `PruebaEvento` con todos los eventos sellados (uno o varios = UNA transición) y
+        la receta de ejecución (`operacion`/`tool`/`referencia`/`tipo_entidad`/
+        `modelo_canonico`) en `argumentos_normalizados`. Recovery usa esta receta tal
+        cual: no re-decide negocio ni infiere la operación de referencia del disco.
+        """
+        after_state_canonico = transicion.after_state_canonico or transicion.modelo_canonico
+        after = AfterStateDomainTransition(
+            writer_family="GestorTransiciones",
+            identidad=identidad,
+            valor_esperado_canonico=after_state_canonico,
+            ruta=transicion.ruta,
+        )
+        argumentos: dict[str, Any] = dict(transicion.argumentos_normalizados)
+        argumentos["operacion"] = transicion.operacion
+        if nombre:
+            argumentos["tool"] = nombre
+        if transicion.modelo_canonico != after_state_canonico:
+            argumentos["modelo_canonico"] = transicion.modelo_canonico
+        if transicion.referencia:
+            argumentos["referencia"] = dict(transicion.referencia)
+        if transicion.tipo_entidad:
+            argumentos["tipo_entidad"] = transicion.tipo_entidad
+        return self._construir_efecto(
+            identidad=identidad,
+            effect_seq=effect_seq,
+            clase="EVENT_BACKED",
+            eventos=list(transicion.eventos),
+            prueba=None,
+            datos_replay={
+                "target_logico": transicion.target_logico,
+                "transition_kind": transicion.transition_kind,
+                "target_fisico": transicion.ruta,
+                "effect_kind": "transicion_de_dominio",
+                "evento_id": transicion.eventos[0].id if transicion.eventos else None,
+                "argumentos_normalizados": argumentos,
+            },
+            artefactos=[transicion.ruta],
+            after_state=after,
+            escena_origen=None,
+            escena_destino_normalizada=None,
+            writer_family="GestorTransiciones",
+        )
+
     def publicar_invocacion_planificada(
         self, inv: Invocacion, plan: PlanInvocacion
     ) -> TurnoPendiente:
@@ -767,8 +1011,10 @@ class ContextoUnidad:
 
         - inscribe como `INTENT` el `S.tool_call` de la invocación (primer append de la
           invocación sobre `S`; su offset se sella contra el prefijo FÍSICO actual);
-        - inscribe como `INTENT` los efectos de DOMINIO (`N`), que viven en un stream
-          distinto de `S` y por tanto no anticipan bytes de `S`;
+        - inscribe como `INTENT` los efectos de dominio 0..N **heterogéneos**:
+          transiciones de dominio (`DOMAIN_TRANSITION_STATE`, writer `GestorTransiciones`),
+          eventos sin estado (`EVENT_SET`) y appends a `N`; estos viven en streams
+          distintos de `S` y por tanto no anticipan bytes de `S`;
         - **no** inscribe el `S.tool_result`: queda como **receta** pre-sellada en el plan
           (con `after_state=None`) y se inscribe **sólo** después de que el `S.tool_call`
           esté `APPLIED` (`ejecutar_invocacion`). Así **nunca** hay dos `INTENT` APPEND
@@ -777,15 +1023,14 @@ class ContextoUnidad:
           `invocation_id` con contenido distinto ⇒ fail-closed, sin sobrescribir.
         """
         base = self._leer()
-        batch = base.tool_batch
-        if batch is None:
+        inv_durable = {i.invocation_id: i for b in base.tool_batches for i in b.invocaciones}
+        if not base.tool_batches:
             raise ErrorPlanificacionUnidad(
-                "no hay `U.tool_batch`: no se puede publicar un plan huérfano (NK4.7-bis)"
+                "no hay `U.tool_batches`: no se puede publicar un plan huérfano (NK4.7-bis)"
             )
-        inv_durable = {i.invocation_id: i for i in batch.invocaciones}
         if inv.invocation_id not in inv_durable:
             raise ErrorPlanificacionUnidad(
-                f"la invocación {inv.invocation_id!r} no pertenece al batch durable "
+                f"la invocación {inv.invocation_id!r} no pertenece a ningún batch durable "
                 "(fail-closed, NK4.7-bis)"
             )
         ref = inv_durable[inv.invocation_id]
@@ -801,18 +1046,14 @@ class ContextoUnidad:
             raise ErrorPlanificacionUnidad(
                 "el plan no casa con la invocación (tool/args divergentes, fail-closed)"
             )
-        if plan.eventos:
-            raise ErrorPlanificacionUnidad(
-                "W7 sólo planifica efectos de dominio APPEND_BACKED sobre N; un `Evento` "
-                "de dominio requiere su propia receta y se difiere (boundary W8/W9)"
-            )
-        if len(plan.entradas_n) > 1:
-            raise ErrorPlanificacionUnidad(
-                "W7 soporta a lo sumo UN efecto de dominio APPEND_BACKED por invocación "
-                "(las tools reales producen uno); más de uno exigiría sellar offsets "
-                "encadenados del mismo stream (boundary W8/W9, NO PREFIX FUTURE)"
-            )
 
+        batch_poseedor = next(
+            b
+            for b in base.tool_batches
+            if any(i.invocation_id == inv.invocation_id for i in b.invocaciones)
+        )
+        inv_ids_batch = {i.invocation_id for i in batch_poseedor.invocaciones}
+        planes_del_batch = [p for p in base.tool_plans if p.invocation_id in inv_ids_batch]
         existente = next((p for p in base.tool_plans if p.invocation_id == inv.invocation_id), None)
         if existente is not None:
             if _mismo_plan_semantico(existente, inv, plan, base=base, raiz=self._co.raiz):
@@ -821,11 +1062,11 @@ class ContextoUnidad:
                 f"ya existe un plan para {inv.invocation_id!r} con contenido distinto: "
                 "`tool_plans` es append-only, no se sobrescribe (fail-closed, NK4.7-bis)"
             )
-        if inv.ordinal != len(base.tool_plans):
+        if inv.ordinal != len(planes_del_batch):
             raise ErrorPlanificacionUnidad(
-                f"`tool_plans` sólo admite ordinales contiguos desde 0: se pidió el "
-                f"ordinal {inv.ordinal} con {len(base.tool_plans)} planes publicados "
-                "(fail-closed, NK4.7-bis)"
+                f"`tool_plans` sólo admite ordinales contiguos desde 0 **dentro de su "
+                f"batch**: se pidió el ordinal {inv.ordinal} con {len(planes_del_batch)} "
+                "planes publicados para ese batch (fail-closed, NK4.7-bis)"
             )
 
         nuevo_plan = self._construir_tool_invocation_plan(inv, plan, base)
@@ -841,8 +1082,8 @@ class ContextoUnidad:
             )
         )
         u.effects_enrolled += 1
-        # 2) efecto(s) de DOMINIO (INTENT), en su propio stream.
-        if plan.entradas_n:
+        # 2) efecto(s) de DOMINIO (INTENT), en su propio stream/artefacto.
+        if plan.dominios or plan.eventos or plan.entradas_n:
             contenedora = Operacion(
                 op_id=f"tool:{inv.invocation_id}",
                 operation_seq=len(u.operaciones),
@@ -850,27 +1091,71 @@ class ContextoUnidad:
                 efecto=None,
             )
             u.operaciones.append(contenedora)
-            entrada = plan.entradas_n[0]
-            subop_id = f"{self.turno_tx_id}:{len(u.suboperaciones)}"
-            efecto_n = self.construir_efecto_n(
-                entrada,
-                effect_seq=u.effects_enrolled,
-                identidad=subop_id,
-                argumentos_normalizados={
-                    "invocation_id": inv.invocation_id,
-                    "model_tool_call_id": inv.model_tool_call_id,
-                },
-            )
-            u.suboperaciones.append(
-                Suboperacion(
-                    subop_id=subop_id,
-                    subop_seq=len(u.suboperaciones),
-                    op_padre=contenedora.op_id,
-                    nombre="n.registrar",
-                    efecto=efecto_n,
+            argumentos_comunes = {
+                "invocation_id": inv.invocation_id,
+                "model_tool_call_id": inv.model_tool_call_id,
+            }
+            for transicion in plan.dominios:
+                subop_id = f"{self.turno_tx_id}:{len(u.suboperaciones)}"
+                efecto_dom = self.construir_efecto_dominio(
+                    transicion,
+                    effect_seq=u.effects_enrolled,
+                    identidad=subop_id,
+                    nombre=transicion.nombre,
                 )
-            )
-            u.effects_enrolled += 1
+                u.suboperaciones.append(
+                    Suboperacion(
+                        subop_id=subop_id,
+                        subop_seq=len(u.suboperaciones),
+                        op_padre=contenedora.op_id,
+                        nombre=transicion.nombre,
+                        efecto=efecto_dom,
+                    )
+                )
+                u.effects_enrolled += 1
+            for evento_dominio in plan.eventos:
+                subop_id = f"{self.turno_tx_id}:{len(u.suboperaciones)}"
+                efecto_ev = self.construir_efecto_evento(
+                    (evento_dominio,),
+                    effect_seq=u.effects_enrolled,
+                    identidad=subop_id,
+                    nombre="evento.registrar",
+                    argumentos_normalizados=argumentos_comunes,
+                )
+                u.suboperaciones.append(
+                    Suboperacion(
+                        subop_id=subop_id,
+                        subop_seq=len(u.suboperaciones),
+                        op_padre=contenedora.op_id,
+                        nombre="evento.registrar",
+                        efecto=efecto_ev,
+                    )
+                )
+                u.effects_enrolled += 1
+            for indice, entrada in enumerate(plan.entradas_n):
+                # NO PREFIX FUTURE (review §26): sólo la PRIMERA entrada `N` se inscribe
+                # como `INTENT`; las posteriores son recetas diferidas
+                # (`nuevo_plan.appends_diferidos`) que se inscriben en orden, cada una
+                # tras quedar `APPLIED` la anterior.
+                if indice > 0:
+                    continue
+                subop_id = f"{self.turno_tx_id}:{len(u.suboperaciones)}"
+                efecto_n = self.construir_efecto_n(
+                    entrada,
+                    effect_seq=u.effects_enrolled,
+                    identidad=subop_id,
+                    argumentos_normalizados=argumentos_comunes,
+                )
+                u.suboperaciones.append(
+                    Suboperacion(
+                        subop_id=subop_id,
+                        subop_seq=len(u.suboperaciones),
+                        op_padre=contenedora.op_id,
+                        nombre="n.registrar",
+                        efecto=efecto_n,
+                    )
+                )
+                u.effects_enrolled += 1
         # 3) el plan append-only.
         u.tool_plans.append(nuevo_plan)
         self._publicar(u, base_esperada=base)
@@ -887,7 +1172,7 @@ class ContextoUnidad:
         `after_state` físico se sella al inscribirlo, ya `APPLIED` el `S.tool_call`.
         """
         base_seq = base.effects_enrolled
-        n_dominio = len(plan.entradas_n)
+        n_dominio = len(plan.dominios) + len(plan.eventos) + len(plan.entradas_n)
         op_call = f"tool_call:{inv.invocation_id}"
         efecto_call = self.construir_efecto_s(
             {
@@ -910,6 +1195,21 @@ class ContextoUnidad:
             base_seq + 1 + n_dominio,
             offset_inicial=_offset_final_de_append(efecto_call),
         )
+        # Recetas diferidas de los `N` posteriores al primero (NO PREFIX FUTURE). Su
+        # `effect_seq` se anticipa; su offset físico se sella al inscribirlas, tras
+        # quedar `APPLIED` la entrada anterior.
+        recetas_diferidas: list[EfectoPersistido] = []
+        seq_entradas = base_seq + 1 + len(plan.dominios) + len(plan.eventos)
+        for indice, entrada in enumerate(plan.entradas_n):
+            if indice == 0:
+                continue
+            recetas_diferidas.append(
+                self._receta_entrada_n(
+                    entrada,
+                    effect_seq=seq_entradas + indice,
+                    identidad=f"n:{inv.invocation_id}:{indice}",
+                )
+            )
         return ToolInvocationPlan(
             invocation_id=inv.invocation_id,
             ordinal=inv.ordinal,
@@ -926,7 +1226,100 @@ class ContextoUnidad:
             tool_result_effect_seq=base_seq + 1 + n_dominio,
             append_tool_call=efecto_call,
             append_tool_result=efecto_result,
+            appends_diferidos=recetas_diferidas,
         )
+
+    def _receta_entrada_n(
+        self, entrada: Any, *, effect_seq: int, identidad: str
+    ) -> EfectoPersistido:
+        """Receta pre-sellada de un append a `N` diferido (bytes conocidos, sin offset).
+
+        El offset físico se sella al inscribirla, ya `APPLIED` la entrada anterior; por
+        eso la prueba es un marcador (`offset_inicial=0`) que `inscribir_entrada_diferida`
+        re-sella y verifica contra el disco. El modelo de la entrada viaja en
+        `argumentos_normalizados['entrada_canonica']` para reconstruir la inscripción sin
+        conservar el objeto en RAM.
+        """
+        from dm_agent.memoria.narrativa import GestorMemoriaNarrativa
+
+        artefacto = f"{SUBDIR_CAMPAÑAS}/{self.campaña_id}/narrativa/entradas.jsonl"
+        bytes_a = GestorMemoriaNarrativa(self._co.raiz).bytes_de_entrada(entrada)
+        return self._construir_efecto(
+            identidad=identidad,
+            effect_seq=effect_seq,
+            clase="APPEND_BACKED",
+            eventos=None,
+            prueba=_prueba_append_replayable(
+                artefacto=artefacto, offset_inicial=0, bytes_canonicos=bytes_a
+            ),
+            datos_replay={
+                "payload_destino": bytes_a.hex(),
+                "target_logico": f"narrativa:{self.campaña_id}",
+                "transition_kind": "narrativa",
+                "argumentos_normalizados": {"entrada_canonica": entrada.model_dump_json()},
+            },
+            artefactos=[artefacto],
+            after_state=None,
+            escena_origen=None,
+            escena_destino_normalizada=None,
+            writer_family="GestorMemoriaNarrativa.registrar_entrada",
+        )
+
+    def inscribir_entrada_diferida(
+        self, receta: EfectoPersistido, op_padre: str
+    ) -> EfectoPersistido:
+        """INSCRIBE una receta de `N` diferida, ya `APPLIED` la entrada anterior.
+
+        Reconstruye la `EntradaNarrativa` sellada en `argumentos_normalizados`, sella su
+        offset contra el prefijo físico real (`_calcular_append`, W6-m-02), le da la
+        identidad del dueño (`subop_id`, N18) y verifica que los bytes coinciden con la
+        receta. Devuelve el efecto inscrito.
+        """
+        from dm_agent.esquemas.narrativa import EntradaNarrativa
+
+        base = self._leer()
+        if base.effects_enrolled != receta.effect_seq:
+            raise ErrorPlanificacionUnidad(
+                f"entrada diferida: effects_enrolled={base.effects_enrolled} != "
+                f"effect_seq={receta.effect_seq} (fail-closed, W7)"
+            )
+        entrada = EntradaNarrativa.model_validate_json(
+            receta.replay_envelope.argumentos_normalizados["entrada_canonica"]
+        )
+        subop_id = f"{self.turno_tx_id}:{len(base.suboperaciones)}"
+        argumentos = {
+            k: v
+            for k, v in receta.replay_envelope.argumentos_normalizados.items()
+            if k != "entrada_canonica"
+        }
+        efecto = self.construir_efecto_n(
+            entrada,
+            effect_seq=base.effects_enrolled,
+            identidad=subop_id,
+            argumentos_normalizados=argumentos,
+        )
+        prueba_receta = receta.prueba
+        assert isinstance(prueba_receta, PruebaAppendReplayable)
+        prueba_real = efecto.prueba
+        assert isinstance(prueba_real, PruebaAppendReplayable)
+        if prueba_real.bytes_canonicos_hex != prueba_receta.bytes_canonicos_hex:
+            raise ErrorPlanificacionUnidad(
+                "la entrada `N` diferida real diverge de la receta pre-sellada "
+                "(bytes), fail-closed (NO PREFIX FUTURE, W7)"
+            )
+        u = base.model_copy(deep=True)
+        u.suboperaciones.append(
+            Suboperacion(
+                subop_id=subop_id,
+                subop_seq=len(u.suboperaciones),
+                op_padre=op_padre,
+                nombre="n.registrar",
+                efecto=efecto,
+            )
+        )
+        u.effects_enrolled += 1
+        self._publicar(u, base_esperada=base)
+        return efecto
 
     def _receta_tool_result(
         self,
@@ -1233,14 +1626,21 @@ class CoordinadorUnidad:
     # -- W7: batch durable de tool calls (NK4.7-bis) ------------------------ #
 
     def publicar_tool_batch(self, batch: LLMToolBatch) -> TurnoPendiente:
-        """PUBLICA durablemente `U.tool_batch` en UNA escritura atómica (NK4.7-bis).
+        """PUBLICA durablemente un `LLMToolBatch` en `U.tool_batches` (NK4.7-bis, F-08).
+
+        Una `U NORMAL` puede contener 0..N respuestas del LLM con `tool_calls`; cada
+        respuesta publica **un** batch, APPEND-ONLY, en orden de round (posición en la
+        lista). Reglas:
 
         - binding de identidad: `batch_id`/`invocation_id` deben ser exactamente los que
           derivan de `(campaña_id, turno_tx_id, response_identity, ordinal)` con
           `NAMESPACE_R1_05`; cualquier otra identidad ⇒ fail-closed;
-        - append-only: si ya hay batch, mismo contenido ⇒ idempotente (retorna el vigente),
-          contenido distinto ⇒ fail-closed sin sobrescribir;
-        - un batch **nunca** se publica después de un plan (`U.tool_plans` no vacío).
+        - retry idempotente: mismo `batch_id` + mismo contenido ⇒ no se re-apenda;
+          mismo `batch_id` + contenido distinto ⇒ fail-closed, sin sobrescribir;
+        - un batch **nuevo** (batch_id distinto) se apenda al final, pero **sólo** cuando
+          todos los batches previos están **completamente planificados** (cada invocación
+          con su `ToolInvocationPlan`): el batch precede a sus propios planes y no se
+          salta un batch previo pendiente (NK4.7-bis).
         """
         from dm_agent.nucleo.identidad import batch_id as _batch_id
         from dm_agent.nucleo.identidad import invocation_id as _inv_id
@@ -1248,8 +1648,8 @@ class CoordinadorUnidad:
         actual = self.leer_unidad()
         if not batch.invocaciones:
             raise ErrorPlanificacionUnidad(
-                "un `LLMToolBatch` sin invocaciones no se publica: `tool_batch` es "
-                "`null`/ausente cuando la respuesta no trae `tool_calls` (NK4.7-bis)"
+                "un `LLMToolBatch` sin invocaciones no se publica: `tool_batches` queda "
+                "`[]` cuando la respuesta no trae `tool_calls` (NK4.7-bis)"
             )
         esperado_batch = _batch_id(actual.campaña_id, actual.turno_tx_id, batch.response_identity)
         if batch.batch_id != esperado_batch:
@@ -1264,20 +1664,31 @@ class CoordinadorUnidad:
                     f"invocation_id {inv.invocation_id!r} != uuid5 esperado {esperada!r} "
                     "(ordinal/identidad divergentes, NK4.7-ter)"
                 )
-        if actual.tool_batch is not None:
-            if actual.tool_batch.model_dump(mode="json") == batch.model_dump(mode="json"):
+        existente = next((b for b in actual.tool_batches if b.batch_id == batch.batch_id), None)
+        if existente is not None:
+            if existente.model_dump(mode="json") == batch.model_dump(mode="json"):
                 return actual
             raise ErrorPlanificacionUnidad(
-                "ya hay un `tool_batch` durable con contenido distinto: es inmutable y "
-                "append-only, no se sobrescribe (fail-closed, NK4.7-bis regla 1)"
+                "ya hay un `LLMToolBatch` durable con el mismo `batch_id` y contenido "
+                "distinto: es inmutable y append-only, no se sobrescribe (fail-closed, "
+                "NK4.7-bis regla 1)"
             )
-        if actual.tool_plans:
-            raise ErrorPlanificacionUnidad(
-                "no se publica un batch cuando ya hay planes: el batch precede a todo plan "
-                "(fail-closed, NK4.7-bis)"
-            )
+        # Batch nuevo: sólo se apenda cuando TODOS los batches previos están COMPLETOS
+        # (cada invocación planificada **y** todos sus efectos `APPLIED`). No basta
+        # «planificado»: un batch con efectos pendientes no precede a la siguiente
+        # respuesta del LLM (F-08, NK4.7-bis). El retry del MISMO batch se resuelve antes
+        # (`existente`), de modo que republicar un batch idéntico sigue siendo idempotente
+        # aunque todavía esté en ejecución.
+        for previo in actual.tool_batches:
+            if not _batch_completo(actual, previo):
+                raise ErrorPlanificacionUnidad(
+                    f"no se apenda un batch nuevo: el batch previo {previo.batch_id!r} no "
+                    "está COMPLETO (invocaciones sin plan o efectos no `APPLIED`); el batch "
+                    "previo debe materializarse antes de la siguiente respuesta del LLM "
+                    "(fail-closed, NK4.7-bis, F-08)"
+                )
         nuevo = actual.model_copy(deep=True)
-        nuevo.tool_batch = batch.model_copy(deep=True)
+        nuevo.tool_batches.append(batch.model_copy(deep=True))
         self._publicar_unidad(nuevo, base_esperada=actual)
         return nuevo
 
@@ -1448,6 +1859,15 @@ class CoordinadorUnidad:
         # Paso 0: la autoridad es el durable vigente; el `u` es una expectativa.
         actual = self._cargar_actual_exigiendo(u)
         efecto = _efecto_por_seq(actual, effect_seq)
+        # Paso 0.a (NK8.3/NK11.2-bis, HOTFIX W6): para una transición de dominio,
+        # `reparar_transiciones` (R0-03) corre SIEMPRE antes de adjudicar. Cierra por
+        # huella un `P` a medias (apenda el evento que falta, replaya la referencia y
+        # `unlink`), de modo que la clasificación observa el estado/eventos FINALES y
+        # no un parcial. Es idempotente y no toca `U`.
+        if _es_transicion_dominio(efecto):
+            self.reparar_r0_03()
+            actual = self._cargar_actual_exigiendo(u)
+            efecto = _efecto_por_seq(actual, effect_seq)
         clase = _clasificar_efecto(efecto, actual, self)
         if clase is Clasificacion.APPLIED:
             if efecto.estado != "APPLIED":
@@ -2132,9 +2552,10 @@ class CoordinadorUnidad:
         """EJECUTA una invocación planificada en orden de `effect_seq` (W7).
 
         Orden estricto (NO PREFIX FUTURE): `S.tool_call` (ya `INTENT`) → efectos de
-        dominio (`N`, ya `INTENT`) → `S.tool_result` (se inscribe **ahora**, con el
-        `S.tool_call` ya `APPLIED`). Nunca hay dos `INTENT` APPEND simultáneos sobre el
-        mismo stream.
+        dominio/evento/primer `N` (ya `INTENT`) → entradas `N` diferidas (se inscriben
+        ahora, en orden, cada una tras la anterior `APPLIED`) → `S.tool_result` (se
+        inscribe **ahora**, con el `S.tool_call` ya `APPLIED`). Nunca hay dos `INTENT`
+        APPEND simultáneos sobre el mismo stream.
 
         **Idempotente**: cada efecto se re-adjudica antes de tocarse (`_producir_por_seq`),
         y el `S.tool_result` sólo se inscribe si aún no está enclavado en su
@@ -2148,8 +2569,16 @@ class CoordinadorUnidad:
                 f"no hay plan para la invocación {inv.invocation_id!r} (fail-closed, W7)"
             )
         self._producir_por_seq(plan.append_tool_call.effect_seq)
+        diferidos = {receta.effect_seq: receta for receta in plan.appends_diferidos}
         for seq in plan.efectos_previstos:
+            if seq in diferidos:
+                continue
             self._producir_por_seq(seq)
+        for receta in plan.appends_diferidos:
+            actual = self.leer_unidad()
+            if not _efecto_existe(actual, receta.effect_seq):
+                self._ctx().inscribir_entrada_diferida(receta, op_padre=f"tool:{inv.invocation_id}")
+            self._producir_por_seq(receta.effect_seq)
         result_seq = plan.tool_result_effect_seq
         actual = self.leer_unidad()
         if _efecto_existe(actual, result_seq):
@@ -2167,53 +2596,76 @@ class CoordinadorUnidad:
     def reanudar_invocaciones(
         self, planificadores: RegistroPlanificadores | None = None
     ) -> TurnoPendiente:
-        """RECOVERY de planes de tool calls sin volver a llamar al LLM (NK4.7-bis).
+        """RECOVERY de planes de tool calls sin volver a llamar al LLM (NK4.7-bis, F-08).
 
-        Pasos:
+        Opera sobre **todos** los `tool_batches` durables en orden de round; dentro de
+        cada batch, en orden de `ordinal` local. Pasos:
 
         1. Re-adjudica cada efecto ya inscrito por `effect_seq` (idempotente; no re-ejecuta
            una mutación `APPLIED`).
         2. Para cada plan publicado cuyo `S.tool_result` aún no está inscrito, lo inscribe
            desde la receta del plan y lo persiste.
-        3. Si se aporta un `RegistroPlanificadores` puro, **continúa** las invocaciones del
-           batch durable que aún no tienen plan, en orden de `ordinal`: planifica (sin LLM),
-           publica el plan y lo materializa. Sin registro, el paso 3 es un no-op (el batch
-           durable conserva la lista/orden para que W9 lo continúe).
+        3. Si se aporta un `RegistroPlanificadores` puro, **continúa** las invocaciones de
+           cada batch que aún no tienen plan, en orden de batch y de `ordinal`: planifica
+           (sin LLM), publica el plan y lo materializa. Sin registro, el paso 3 es un
+           no-op (los batches durables conservan lista/orden para que W9 los continúe).
+
+        **Distinción de recovery (F-08).** Si el último batch durable está completo pero
+        la unidad no cerró (`S.assistant` ausente) y la siguiente respuesta del LLM aún no
+        existe, NO hay nada que reconstruir: el sistema necesita una **nueva inferencia**,
+        no un replay del batch anterior. Esta función **no** la fabrica ni la infiere.
 
         Devuelve el `U` vigente. Es **idempotente**.
         """
         u = self.leer_unidad()
-        if u.tool_batch is None:
+        if not u.tool_batches:
             return u
-        batch = u.tool_batch
         for efecto in sorted(_efectos_en_orden(u), key=lambda e: e.effect_seq):
             res = self.recover_effect(self.leer_unidad(), efecto.effect_seq)
             if res.estado is not EstadoRecovery.APPLIED:
                 return self.leer_unidad()
+        # 1) Materializar los `S.tool_result` ya planificados cuyo efecto falta, en TODO
+        #    batch y en orden de ordinal local (recovery de un batch conocido: cero LLM).
         u = self.leer_unidad()
-        for plan in list(u.tool_plans):
-            if _efecto_existe(u, plan.tool_result_effect_seq):
-                continue
-            inv = next(i for i in batch.invocaciones if i.invocation_id == plan.invocation_id)
-            seq = self._ctx().inscribir_tool_result(inv, plan)
-            self._producir_por_seq(seq)
-            u = self.leer_unidad()
+        for batch in list(u.tool_batches):
+            for plan in list(u.tool_plans):
+                inv = next(
+                    (i for i in batch.invocaciones if i.invocation_id == plan.invocation_id), None
+                )
+                if inv is None:
+                    continue
+                for receta in plan.appends_diferidos:
+                    if not _efecto_existe(u, receta.effect_seq):
+                        self._ctx().inscribir_entrada_diferida(
+                            receta, op_padre=f"tool:{inv.invocation_id}"
+                        )
+                    self._producir_por_seq(receta.effect_seq)
+                    u = self.leer_unidad()
+                if _efecto_existe(u, plan.tool_result_effect_seq):
+                    continue
+                seq = self._ctx().inscribir_tool_result(inv, plan)
+                self._producir_por_seq(seq)
+                u = self.leer_unidad()
         if planificadores is None:
             return u
-        for inv in sorted(batch.invocaciones, key=lambda i: i.ordinal):
-            actual = self.leer_unidad()
-            if any(p.invocation_id == inv.invocation_id for p in actual.tool_plans):
-                continue
-            ctx_plan = ContextoPlanificacion(
-                actual.campaña_id,
-                actual.turno_tx_id,
-                actual.sesion_objetivo_id,
-                timestamp=f"r1-05:{actual.turno_tx_id}",
-            )
-            plan_inv = planificadores.planificar(ctx_plan, inv)
-            self._ctx().publicar_invocacion_planificada(inv, plan_inv)
-            self.ejecutar_invocacion(inv)
-            u = self.leer_unidad()
+        # 2) Continuar las invocaciones SIN plan de cada batch, en orden de batch y de
+        #    ordinal local: planifica (sin LLM), publica el plan y materializa. No se
+        #    salta al siguiente batch si el anterior tiene una invocación pendiente.
+        for batch in list(u.tool_batches):
+            for inv in sorted(batch.invocaciones, key=lambda i: i.ordinal):
+                actual = self.leer_unidad()
+                if any(p.invocation_id == inv.invocation_id for p in actual.tool_plans):
+                    continue
+                ctx_plan = ContextoPlanificacion(
+                    actual.campaña_id,
+                    actual.turno_tx_id,
+                    actual.sesion_objetivo_id,
+                    timestamp=f"r1-05:{actual.turno_tx_id}",
+                )
+                plan_inv = planificadores.planificar(ctx_plan, inv)
+                self._ctx().publicar_invocacion_planificada(inv, plan_inv)
+                self.ejecutar_invocacion(inv)
+                u = self.leer_unidad()
         return u
 
     # -- W5: COMMIT (NK9/NK10) ---------------------------------------------- #
@@ -2238,13 +2690,7 @@ class CoordinadorUnidad:
         existente = getattr(self, "_transiciones_cache", None)
         if existente is not None:
             return existente
-        from dm_agent.estado.eventos import RegistroEventosEstado
-        from dm_agent.estado.gestor import GestorEstado
-        from dm_agent.estado.transicion import GestorTransiciones
-
-        gestor = GestorEstado(self.raiz)
-        transiciones = GestorTransiciones(gestor, RegistroEventosEstado(self.raiz))
-        gestor.cablear(transiciones)
+        transiciones = _transiciones_fisicas(self.raiz)
         self._transiciones_cache = transiciones
         return transiciones
 
@@ -2749,12 +3195,44 @@ def _offset_final_de_append(efecto: EfectoPersistido) -> int:
     return prueba.offset_final_esperado
 
 
+def _es_transicion_dominio(efecto: EfectoPersistido) -> bool:
+    """¿El efecto es una transición de dominio (`DOMAIN_TRANSITION_STATE`)? (W6)."""
+    return efecto.clase == "EVENT_BACKED" and isinstance(
+        efecto.replay_envelope.after_state_esperado, AfterStateDomainTransition
+    )
+
+
 def _efecto_existe(u: TurnoPendiente, effect_seq: int) -> bool:
     """`True` si hay un dueño con ese `effect_seq` en `U` (W7)."""
     for dueno in list(u.operaciones) + list(u.suboperaciones):
         if dueno.efecto is not None and dueno.efecto.effect_seq == effect_seq:
             return True
     return False
+
+
+def _batch_completo(u: TurnoPendiente, batch: LLMToolBatch) -> bool:
+    """¿Está el `batch` COMPLETO en `u` (F-08, NK4.7-bis)?
+
+    Completitud DERIVADA del estado durable (nunca un booleano persistido): cada
+    invocación del batch tiene su `ToolInvocationPlan`, y TODOS los efectos de ese plan
+    —`S.tool_call` en `plan.effect_seq_base`, los efectos de dominio en
+    `plan.efectos_previstos` y el `S.tool_result` en `plan.tool_result_effect_seq`—
+    están inscritos en `U` y en estado `APPLIED`. Un batch con cualquier efecto ausente
+    o no-`APPLIED` (`INTENT`/`UNDECIDABLE`) NO está completo.
+
+    Un batch «sólo planificado» (efectos `INTENT`) no precede a la siguiente respuesta
+    del LLM: el resultado pre-sellado aún no es durable (F-08).
+    """
+    planes = {p.invocation_id: p for p in u.tool_plans}
+    estados = {e.effect_seq: str(e.estado) for e in _efectos_en_orden(u)}
+    for inv in batch.invocaciones:
+        plan = planes.get(inv.invocation_id)
+        if plan is None:
+            return False
+        seqs = {plan.effect_seq_base, *plan.efectos_previstos, plan.tool_result_effect_seq}
+        if any(estados.get(seq) != "APPLIED" for seq in seqs):
+            return False
+    return True
 
 
 def _mismo_plan_semantico(
@@ -2781,7 +3259,7 @@ def _mismo_plan_semantico(
         and bool(env.get("ok", True)) == plan.ok
         and dict(env.get("resultado", {})) == dict(plan.tool_result_canonico)
         and str(env.get("timestamp", "")) == plan.timestamp
-        and len(existente.efectos_previstos) == len(plan.entradas_n)
+        and len(existente.efectos_previstos) == plan.n_efectos_dominio
     ):
         return False
     # `model_tool_call_id` es información load-bearing conservada (NK4.7-ter).
@@ -2805,17 +3283,95 @@ def _mismo_plan_semantico(
         != Sesion(raiz / prueba_call.artefacto).bytes_de_registro(registro_call).hex()
     ):
         return False
-    # Efectos de dominio ya enclavados: el contenido debe casar byte a byte con el plan.
+    # Efectos de dominio ya enclavados, en orden de inscripción: transiciones de
+    # dominio (`GestorTransiciones`), eventos sin estado (`RegistroEventosEstado`) y
+    # appends a `N`. Se compara el CONTENIDO load-bearing de cada uno (no la
+    # cardinalidad ni el `effect_seq`).
+    from dm_agent.esquemas.unidad import AfterStateDomainTransition
     from dm_agent.memoria.narrativa import GestorMemoriaNarrativa
 
     gestor_n = GestorMemoriaNarrativa(raiz)
-    for seq, entrada in zip(existente.efectos_previstos, plan.entradas_n, strict=True):
+    dominios = list(plan.dominios)
+    eventos = list(plan.eventos)
+    entradas = list(plan.entradas_n)
+    # Los appends a `N` posteriores al primero son recetas diferidas (aún no
+    # inscritas como subop): se comparan contra `existente.appends_diferidos`, no
+    # contra el disco (`_efecto_por_seq` fallaría).
+    if len(existente.appends_diferidos) != max(0, len(entradas) - 1):
+        return False
+    # Defensa de retry (además de `validar_U`): una receta durable con `effect_seq`
+    # duplicado, fuera de `efectos_previstos` o no ordenada ⇒ el plan NO es el mismo.
+    seqs_recetas = [r.effect_seq for r in existente.appends_diferidos]
+    if len(set(seqs_recetas)) != len(seqs_recetas):
+        return False
+    if seqs_recetas != sorted(seqs_recetas):
+        return False
+    if any(seq not in existente.efectos_previstos for seq in seqs_recetas):
+        return False
+    artefacto_n_esperado = f"campañas/{base.campaña_id}/narrativa/entradas.jsonl"
+    diferidos = {receta.effect_seq: receta for receta in existente.appends_diferidos}
+    di = ei = ni = 0
+    for seq in existente.efectos_previstos:
+        if seq in diferidos:
+            if ni >= len(entradas):
+                return False
+            receta = diferidos[seq]
+            prueba_receta = receta.prueba
+            assert isinstance(prueba_receta, PruebaAppendReplayable)
+            # La receta `N` diferida se compara campo a campo (writer, target, payload,
+            # bytes); un retry con cualquier campo mutado ⇒ fail-closed.
+            bytes_entrada = gestor_n.bytes_de_entrada(entradas[ni]).hex()
+            if (
+                str(receta.replay_envelope.dueño_escritor.writer_family)
+                != "GestorMemoriaNarrativa.registrar_entrada"
+            ):
+                return False
+            if receta.replay_envelope.target_fisico != prueba_receta.artefacto:
+                return False
+            if prueba_receta.artefacto != artefacto_n_esperado:
+                return False
+            if prueba_receta.bytes_canonicos_hex != bytes_entrada:
+                return False
+            if receta.replay_envelope.payload_destino != bytes_entrada:
+                return False
+            ni += 1
+            continue
         efecto = _efecto_por_seq(base, seq)
-        prueba_n = efecto.prueba
-        assert isinstance(prueba_n, PruebaAppendReplayable)
-        if prueba_n.bytes_canonicos_hex != gestor_n.bytes_de_entrada(entrada).hex():
-            return False
-    return True
+        familia = str(efecto.replay_envelope.dueño_escritor.writer_family)
+        if familia == "GestorTransiciones":
+            if di >= len(dominios):
+                return False
+            transicion = dominios[di]
+            di += 1
+            after = efecto.replay_envelope.after_state_esperado
+            if not isinstance(after, AfterStateDomainTransition):
+                return False
+            esperado_canonico = transicion.after_state_canonico or transicion.modelo_canonico
+            if after.ruta != transicion.ruta:
+                return False
+            if after.valor_esperado_canonico != esperado_canonico:
+                return False
+            if not isinstance(efecto.prueba, PruebaEvento):
+                return False
+            if list(efecto.prueba.eventos) != list(transicion.eventos):
+                return False
+        elif familia == "RegistroEventosEstado":
+            if ei >= len(eventos):
+                return False
+            if not isinstance(efecto.prueba, PruebaEvento):
+                return False
+            if list(efecto.prueba.eventos) != [eventos[ei]]:
+                return False
+            ei += 1
+        else:
+            if ni >= len(entradas):
+                return False
+            prueba_n = efecto.prueba
+            assert isinstance(prueba_n, PruebaAppendReplayable)
+            if prueba_n.bytes_canonicos_hex != gestor_n.bytes_de_entrada(entradas[ni]).hex():
+                return False
+            ni += 1
+    return di == len(dominios) and ei == len(eventos) and ni == len(entradas)
 
 
 def _clasificar_efecto(
@@ -2890,7 +3446,41 @@ def _clasificar_evento(efecto: EfectoPersistido, raiz: Path, campaña_id: str) -
 
     prueba = efecto.prueba
     assert isinstance(prueba, PruebaEvento)
-    return clasificar_prueba_evento(prueba, observados)
+    base = clasificar_prueba_evento(prueba, observados)
+    after = efecto.replay_envelope.after_state_esperado
+    if isinstance(after, AfterStateDomainTransition):
+        return _cross_check_dominio(base, after, raiz)
+    return base
+
+
+def _cross_check_dominio(
+    base: Clasificacion, after: AfterStateDomainTransition, raiz: Path
+) -> Clasificacion:
+    """Adjudica conjuntamente prueba de evento + `after_state` de dominio (HOTFIX W6).
+
+    El kernel (NK1.7/NK1.7-bis) declara `after_state_esperado` como oráculo de
+    **integridad** y la prueba de evento como oráculo de **existencia**; ambos describen
+    el MISMO efecto y deben concordar (NK1.7). Regla exacta:
+
+    - prueba no-`APPLIED` ⇒ se conserva (la atomicidad R0-03 garantiza que el estado no
+      se tocó si el evento no está; NK1.5-bis + NK0.6);
+    - prueba `APPLIED` ⇒ cross-check del estado: ruta ausente/ilegible ⇒ `UNDECIDABLE`;
+      contenido != `valor_esperado_canonico` ⇒ `INTEGRITY_ERROR`; si coincide, `APPLIED`.
+
+    No escribe ni repara: la reparación R0-03 corre ANTES (paso 0.a) y es idempotente.
+    """
+    if base is not Clasificacion.APPLIED:
+        return base
+    ruta = raiz / after.ruta
+    if not ruta.is_file():
+        return Clasificacion.UNDECIDABLE
+    try:
+        datos = ruta.read_bytes()
+    except OSError:
+        return Clasificacion.UNDECIDABLE
+    if datos != after.valor_esperado_canonico.encode("utf-8"):
+        return Clasificacion.INTEGRITY_ERROR
+    return Clasificacion.APPLIED
 
 
 def _longitud_artefacto(raiz: Path, artefacto: str, *, ausencia_es_vacio: bool) -> int | None:

@@ -47,7 +47,7 @@ def _preparar_plan(co):
         llamadas=[LlamadaLLM("demo.tool", {"x": 1})],
     )
     u = co.publicar_tool_batch(batch)
-    inv = u.tool_batch.invocaciones[0]
+    inv = u.tool_batches[0].invocaciones[0]
     co.contexto.publicar_invocacion_planificada(inv, _plan())
     return inv
 
