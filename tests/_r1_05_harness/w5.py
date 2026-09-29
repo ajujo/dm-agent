@@ -175,6 +175,8 @@ __all__ = [
     "SEGMENTO_S",
     "SID",
     "MontajeW5",
+    "abrir_unidad_normal_sobre",
+    "campaña_con_commit_real",
     "campaña_con_predecesor_confirmado",
     "escribir_evento_ajeno_en_e",
     "eventos_de",
@@ -282,6 +284,25 @@ def escribir_evento_ajeno_en_e(raiz: Path, *, evento_id: str = "ajeno") -> bytes
     with ruta_e(raiz).open("ab") as f:
         f.write(datos)
     return datos
+
+
+def campaña_con_commit_real(raiz: Path) -> bytes:
+    """Commitea una `NORMAL` canónica y deja `M` con un `ConfirmedEventAnchor` REAL.
+
+    Devuelve los bytes de `E` tras el commit (con el commit event `C` que EMPIEZA en
+    `M.eventos_byte_offset`). A diferencia de ``campaña_con_predecesor_confirmado``
+    (ancla sintética de W5, sin `C` en `O`), aquí la verificación canónica del ancla
+    (`verificar_commit_event_confirmado`) pasa: es el predecesor real de una segunda
+    unidad (kernel NK1.3 r.1-bis / NK7.2).
+    """
+    m = unidad_lista_para_commit(raiz)
+    m.coordinador.commit_unidad(m.coordinador.leer_unidad(), timestamp="t")
+    return ruta_e(raiz).read_bytes()
+
+
+def abrir_unidad_normal_sobre(raiz: Path) -> CoordinadorUnidad:
+    """`BEGIN` de una `NORMAL` sobre el `M` actual (predecesor ya confirmado)."""
+    return _abrir_unidad_normal(raiz)
 
 
 def unidad_normal_canonica_sobre_predecesor(raiz: Path) -> CoordinadorUnidad:

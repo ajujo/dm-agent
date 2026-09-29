@@ -123,6 +123,106 @@ def test_c1_cobertura_es_prefijo_0_o_no_eof(tmp_path: Path) -> None:
 
 
 # --------------------------------------------------------------------------- #
+# W9-FINAL-C1 — historia confirmada REAL del predecesor (`ConfirmedEventAnchor`)
+# --------------------------------------------------------------------------- #
+#
+# El predecesor real (commit efectivo) deja `M` con `(O, H, CID, C)` verificable. La
+# unidad siguiente NO vuelve a reclamar la historia ya confirmada, pero la cola nueva
+# `E[O+len(C):O_precommit]` debe quedar enteramente reclamada (K-C1 preservado).
+
+
+def test_c1_f_historia_real_no_se_reclama(tmp_path: Path) -> None:
+    """Con un ancla REAL, la unidad siguiente NO reclama el commit histórico (C1)."""
+    e_bytes = w5.campaña_con_commit_real(tmp_path)
+    assert w5.leer_m(tmp_path).evento_confirmado_id is not None
+    co = w5.abrir_unidad_normal_sobre(tmp_path)
+    u = co.leer_unidad()
+    assert cobertura_contigua_eventos(u, tmp_path, o=len(e_bytes))[0] is True
+
+
+def test_c1_g_rogue_tras_commit_real_bloquea(tmp_path: Path) -> None:
+    """Un rogue DESPUÉS del commit real y ANTES del próximo `C` bloquea (no se ignora)."""
+    w5.campaña_con_commit_real(tmp_path)
+    co = w5.abrir_unidad_normal_sobre(tmp_path)
+    w5.escribir_evento_ajeno_en_e(tmp_path, evento_id="rogue-post-C")
+    u = co.leer_unidad()
+    o = len(w5.ruta_e(tmp_path).read_bytes())
+    ok, motivo = cobertura_contigua_eventos(u, tmp_path, o=o)
+    assert ok is False and "rogue-post-C" in motivo
+
+
+def test_c1_h_prefijo_confirmado_alterado_falla_cerrado(tmp_path: Path) -> None:
+    """H mismatch: un byte del prefijo confirmado cambia a igual longitud ⇒ fail-closed.
+
+    Se muta `"x"`→`"y"` (JSON sigue válido y el `id` del evento se conserva), de modo
+    que el ÚNICO detector posible es la huella `H`: sin comprobarla, la cobertura
+    aceptaría el prefijo alterado.
+    """
+    w5.campaña_con_predecesor_confirmado(tmp_path)
+    co = w5.unidad_normal_canonica_sobre_predecesor(tmp_path)
+    u = co.leer_unidad()
+    ruta = w5.ruta_e(tmp_path)
+    datos = ruta.read_bytes()
+    assert b'"x"' in datos
+    ruta.write_bytes(datos.replace(b'"x"', b'"y"', 1))
+    ok, motivo = cobertura_contigua_eventos(u, tmp_path, o=len(datos))
+    assert ok is False and ("alterado" in motivo or "H mismatch" in motivo)
+
+
+def test_c1_i_commit_event_ausente_falla_cerrado(tmp_path: Path) -> None:
+    """El commit event real desaparece (`E` truncado en `O`) ⇒ fail-closed."""
+    w5.campaña_con_commit_real(tmp_path)
+    co = w5.abrir_unidad_normal_sobre(tmp_path)
+    m = w5.leer_m(tmp_path)
+    o = m.eventos_byte_offset or 0
+    w5.ruta_e(tmp_path).write_bytes(w5.ruta_e(tmp_path).read_bytes()[:o])
+    ok, motivo = cobertura_contigua_eventos(co.leer_unidad(), tmp_path, o=o)
+    assert ok is False
+
+
+def test_c1_j_commit_event_parcial_falla_cerrado(tmp_path: Path) -> None:
+    """El commit event real queda partido (sin `\\n` final) ⇒ fail-closed."""
+    e_bytes = w5.campaña_con_commit_real(tmp_path)
+    co = w5.abrir_unidad_normal_sobre(tmp_path)
+    m = w5.leer_m(tmp_path)
+    o = m.eventos_byte_offset or 0
+    w5.ruta_e(tmp_path).write_bytes(e_bytes[: o + max(1, (len(e_bytes) - o) // 2)])
+    ok, _motivo = cobertura_contigua_eventos(co.leer_unidad(), tmp_path, o=o)
+    assert ok is False
+
+
+def test_c1_k_commit_event_sustituido_falla_cerrado(tmp_path: Path) -> None:
+    """El registro en `O` deja de ser el commit del predecesor (CID no está en el prefijo)
+    ⇒ fail-closed (no se traga como cola nueva)."""
+    w5.campaña_con_commit_real(tmp_path)
+    co = w5.abrir_unidad_normal_sobre(tmp_path)
+    m = w5.leer_m(tmp_path)
+    o = m.eventos_byte_offset or 0
+    ruta = w5.ruta_e(tmp_path)
+    datos = bytearray(ruta.read_bytes())
+    cid = (m.evento_confirmado_id or "").encode()
+    pos = bytes(datos).find(cid, o)
+    assert pos >= 0
+    datos[pos : pos + len(cid)] = b"x" * len(cid)
+    ruta.write_bytes(bytes(datos))
+    ok, _motivo = cobertura_contigua_eventos(co.leer_unidad(), tmp_path, o=len(datos))
+    assert ok is False
+
+
+def test_c1_l_commit_event_datos_divergentes_falla_cerrado(tmp_path: Path) -> None:
+    """`C.datos` load-bearing divergente de `M` (mismo `id`, prefijo intacto) ⇒ fail-closed:
+    sólo la verificación canónica del ancla lo detecta."""
+    w5.campaña_con_commit_real(tmp_path)
+    co = w5.abrir_unidad_normal_sobre(tmp_path)
+    ruta = w5.ruta_e(tmp_path)
+    datos = ruta.read_bytes()
+    assert b'"turno":1' in datos
+    ruta.write_bytes(datos.replace(b'"turno":1', b'"turno":2', 1))
+    ok, _motivo = cobertura_contigua_eventos(co.leer_unidad(), tmp_path, o=len(datos))
+    assert ok is False
+
+
+# --------------------------------------------------------------------------- #
 # K-C2 — `validar_U` (NK6.4 C / N2)
 # --------------------------------------------------------------------------- #
 

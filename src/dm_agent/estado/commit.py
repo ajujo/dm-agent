@@ -29,6 +29,8 @@ from enum import StrEnum
 from pathlib import Path
 from typing import Any
 
+from pydantic import ValidationError
+
 from dm_agent.esquemas.estado import EstadoPartida, FaseActual
 from dm_agent.esquemas.evento import Evento
 from dm_agent.esquemas.unidad import (
@@ -197,29 +199,45 @@ def ids_eventos_fisicos(ruta_e: Path) -> tuple[list[str], bool]:
 
 
 def cobertura_contigua_eventos(u: TurnoPendiente, raiz: Path, *, o: int) -> tuple[bool, str]:
-    """Cobertura contigua de `E` hasta `O` (NK7.2).
+    """Cobertura contigua de la cola NUEVA de `E` hasta `O` (NK7.2).
 
-    Cada byte de `bytes(E)[0:O]` debe quedar explicado por la frontera confirmada del
-    predecesor (`U.prueba_manifest.evento_confirmado_id`) **o** por un `EVENT_BACKED`
-    `APPLIED` de esta unidad. Un evento VÁLIDO no reclamado, o un registro con framing
-    roto, ⇒ NO CUBIERTO (COMMIT bloqueado).
+    El prefijo confirmado del predecesor `E[0:confirmed_history_end]` —el
+    `ConfirmedEventAnchor` (`H` verificado **más** el commit event `C` que empieza en
+    `O_pred`)— ya está demostrado por `M`: **no** se vuelve a reclamar por la unidad
+    actual. La cobertura analiza SÓLO la cola `E[confirmed_history_end:O]`, que debe
+    quedar enteramente explicada por:
 
-    La comprobación es de **presencia de identidad** sobre los bytes físicos, no de
-    heurística: se leen los `id`s físicos de `E[0:O]` y se exige que cada uno esté
-    reclamado. El commit event `C` (aún no construido) queda fuera de `[0:O]`.
+    - un `EVENT_BACKED` `APPLIED` de ESTA unidad (sus `prueba.eventos`), o
+    - nada (cola vacía).
+
+    Un evento VÁLIDO no reclamado en esa cola nueva, un registro con framing roto, o
+    un ancla de predecesor rota ⇒ NO CUBIERTO (COMMIT bloqueado, cero escrituras).
+    El commit event `C2` (aún no construido) queda fuera de `[0:O]`.
+
+    La frontera `confirmed_history_end` se **deriva** del `ConfirmedEventAnchor` del
+    predecesor (nunca se persiste un offset nuevo) mediante
+    ``_confirmed_history_end``, que reutiliza la autoridad ``verificar_commit_event_confirmado``.
     """
-    if o == 0:
-        return True, ""
     ruta_e = _ruta_eventos(raiz, u.campaña_id)
-    if not ruta_e.exists():
-        return False, "E no existe pero O > 0 (NK7.2)"
-    datos = ruta_e.read_bytes()
+    datos = ruta_e.read_bytes() if ruta_e.exists() else b""
     if o > len(datos):
-        return False, f"O={o} > len(E)={len(datos)} (NK7.2)"
-    prefijo = datos[:o]
-    if not prefijo.endswith(b"\n"):
+        return False, f"O={o} > len(E)={len(datos)} (E ausente o truncado, NK7.2)"
+    desde, motivo_historia = _confirmed_history_end(u, datos)
+    if desde is None:
+        return False, motivo_historia
+    if o < desde:
+        return False, (
+            f"O={o} < fin de la historia confirmada={desde}: truncación del tramo "
+            "confirmado (NK7.2, fail-closed)"
+        )
+    # El tramo confirmado [0:desde] es historia: no se re-analiza. La cola nueva
+    # empieza en `desde` (boundary por construcción) y termina en `o` (pre-commit end).
+    if o > 0 and datos[o - 1 : o] != b"\n":
         return False, "el prefijo pre-commit no termina en el separador JSONL (NK7.2)"
-    reclamados = _ids_reclamados_precommit(u)
+    prefijo = datos[desde:o]
+    if not prefijo:
+        return True, ""
+    reclamados = _ids_reclamados_actual(u)
     for linea in _lineas_fisicas_e(prefijo):
         try:
             crudo = json.loads(linea.decode("utf-8"))
@@ -233,12 +251,117 @@ def cobertura_contigua_eventos(u: TurnoPendiente, raiz: Path, *, o: int) -> tupl
     return True, ""
 
 
-def _ids_reclamados_precommit(u: TurnoPendiente) -> set[str]:
-    """`id`s de evento reclamados por la unidad (predecesor + `EVENT_BACKED` APPLIED)."""
-    reclamados: set[str] = set()
+def _representacion_a_estado(rep: Any) -> EstadoPartida:
+    """`EstadoPartida` reconstruido de la copia canónica de `M` en `U.prueba_manifest`.
+
+    `RepresentacionManifest` porta los 15 campos de `EstadoPartida` v2 (NK1.2); se
+    reconstruye el manifest para reutilizar la autoridad ``verificar_commit_event_confirmado``
+    sin duplicar el validador del ancla.
+    """
+    return EstadoPartida(**rep.model_dump())
+
+
+def _confirmed_history_end(u: TurnoPendiente, e_bytes: bytes) -> tuple[int | None, str]:
+    """Frontera DERIVADA del inicio de la cola nueva de `E` para ESTA unidad (NK7.2).
+
+    Devuelve el offset del primer byte posterior al `ConfirmedEventAnchor` del
+    predecesor, o `0` si no hay predecesor confirmado (bootstrap / primer COMMIT).
+    `None` ⇒ fail-closed (ancla rota o truncada).
+
+    No persiste ningún offset: se deriva de `U.prueba_manifest` (`O`/`H`/`CID`) + `E`
+    (verificación del prefijo y decodificación del commit event `C`). Un predecesor
+    con `O`/`H`/`CID` presentes pero cuyo ancla no verifica ⇒ `(None, motivo)`; nunca
+    se degrada a `0` (no se oculta la historia confirmada).
+    """
     pm = u.prueba_manifest
-    if pm.existia and pm.representacion is not None and pm.representacion.evento_confirmado_id:
-        reclamados.add(str(pm.representacion.evento_confirmado_id))
+    if not pm.existia or pm.representacion is None:
+        return 0, ""
+    rep = pm.representacion
+    o = rep.eventos_byte_offset
+    h = rep.eventos_prefix_sha256
+    cid = rep.evento_confirmado_id
+    if o is None and h is None and cid is None:
+        # `M` existe pero aún no tiene ancla de commit (primer COMMIT sobre bootstrap).
+        return 0, ""
+    if o is None or h is None:
+        return None, (
+            "ancla de eventos del predecesor incompleta: "
+            "eventos_byte_offset/eventos_prefix_sha256 no están ambos presentes "
+            "(NK1.3 r.1-bis, fail-closed)"
+        )
+    if cid is None:
+        # Prefijo de eventos confirmado SIN commit event: sólo es legítimo si el prefijo
+        # es VACÍO (nada histórico que excluir); con `O > 0` el ancla está rota.
+        if o == 0:
+            return 0, ""
+        return None, (
+            "prefijo de eventos confirmado sin `evento_confirmado_id` (ancla incompleta, "
+            "fail-closed, NK1.3)"
+        )
+    if o > len(e_bytes):
+        return None, f"O del predecesor={o} > len(E)={len(e_bytes)} (fail-closed, NK7.2)"
+    if o > 0 and e_bytes[o - 1 : o] != b"\n":
+        return None, "O del predecesor no es un boundary de registro (fail-closed, NK7.2)"
+    if hashlib.sha256(e_bytes[:o]).hexdigest() != h:
+        return None, (
+            "prefijo pre-commit del predecesor alterado: sha256(E[0:O]) != "
+            "eventos_prefix_sha256 (H mismatch, fail-closed, NK1.3)"
+        )
+    fin = e_bytes.find(b"\n", o)
+    if fin == -1:
+        # No hay registro en O. Si `CID` está DENTRO del prefijo `[0:O]` es el ancla
+        # sintética de W5 (`CID` = último evento del prefijo, sin `C` en O): la
+        # historia confirmada es exactamente `[0:O]`. Si no, el commit event del
+        # predecesor falta: fail-closed (no se degrada a `[0:O]`).
+        if _id_esta_en_prefijo(e_bytes[:o], cid):
+            return o, ""
+        return None, "el commit event del predecesor no está en O (falta C, fail-closed)"
+    linea = e_bytes[o : fin + 1]
+    try:
+        crudo = json.loads(linea.decode("utf-8"))
+        evento = Evento.model_validate(crudo)
+    except (json.JSONDecodeError, UnicodeDecodeError, ValidationError):
+        return None, "el registro en O del predecesor no valida como Evento (fail-closed)"
+    if evento.id != cid:
+        # El registro en O no es el commit del predecesor. Si `CID` vive en el prefijo
+        # es el ancla sintética de W5: la cola nueva empieza en O. Si no, el commit
+        # event fue sustituido/falta: fail-closed.
+        if _id_esta_en_prefijo(e_bytes[:o], cid):
+            return o, ""
+        return None, (
+            "el registro en O no es el commit event del predecesor (CID ausente en el "
+            "prefijo; fail-closed, NK1.3)"
+        )
+    from dm_agent.estado.ancla_commit import verificar_commit_event_confirmado
+
+    resultado = verificar_commit_event_confirmado(_representacion_a_estado(rep), e_bytes)
+    if not resultado.ok or resultado.commit_end is None:
+        return None, (
+            f"ancla de commit del predecesor ROTA: {resultado.motivo} (fail-closed, NK1.3)"
+        )
+    return resultado.commit_end, ""
+
+
+def _id_esta_en_prefijo(prefijo: bytes, cid: str) -> bool:
+    """¿El evento `cid` vive DENTRO del prefijo pre-commit `[0:O]`? (sólo test/sintético)."""
+    for linea in _lineas_fisicas_e(prefijo):
+        try:
+            crudo = json.loads(linea.decode("utf-8"))
+        except (json.JSONDecodeError, UnicodeDecodeError):
+            continue
+        if isinstance(crudo, dict) and str(crudo.get("id")) == cid:
+            return True
+    return False
+
+
+def _ids_reclamados_actual(u: TurnoPendiente) -> set[str]:
+    """`id`s de evento reclamados por ESTA unidad: sus `EVENT_BACKED` `APPLIED`.
+
+    La historia confirmada por el predecesor NO se reclama aquí: queda excluida del
+    tramo analizado por ``_confirmed_history_end`` (NK7.2). Mezclarla contaminaría el
+    ownership de la unidad actual.
+    """
+    reclamados: set[str] = set()
     for efecto in efectos_de(u):
         if efecto.clase != "EVENT_BACKED":
             continue

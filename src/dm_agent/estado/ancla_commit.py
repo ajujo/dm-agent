@@ -66,11 +66,18 @@ class ResultadoAncla:
     `ok` es `True` sólo si los 7 pasos se cumplen. `motivo` explica el primer fallo;
     `commit_event` es el `C` decodificado cuando el framing lo permitió (para
     diagnóstico), o `None`.
+
+    `commit_end` es el offset del **primer byte DESPUÉS de `C`** (`O + len(bytes de
+    C)`), derivado del ancla verificada; `None` si el ancla no es `ok`. Es la frontera
+    de historia confirmada de `E` para la unidad siguiente: `E[0:commit_end]` está
+    explicado por `H` (prefijo pre-commit) **más** el commit event `C` — **no** se
+    persiste ningún offset nuevo (se deriva de `M` + `E`).
     """
 
     ok: bool
     motivo: str = ""
     commit_event: Evento | None = None
+    commit_end: int | None = None
 
 
 def _registro_en_offset(e_bytes: bytes, offset: int) -> tuple[Evento | None, bytes | None, str]:
@@ -163,9 +170,11 @@ def verificar_commit_event_confirmado(m: EstadoPartida, e_bytes: bytes) -> Resul
         return ResultadoAncla(False, "sha256(bytes(E)[0:O]) != eventos_prefix_sha256 (paso 1)")
 
     # Paso 2: framing exacto en O.
-    commit, _linea, motivo = _registro_en_offset(e_bytes, o)
+    commit, linea, motivo = _registro_en_offset(e_bytes, o)
     if commit is None:
         return ResultadoAncla(False, f"framing del commit en O: {motivo}")
+    assert linea is not None  # invariante de `_registro_en_offset` cuando commit != None
+    commit_end = o + len(linea)
 
     # Paso 3: identidad lógica de la cola.
     if commit.id != cid:
@@ -195,4 +204,9 @@ def verificar_commit_event_confirmado(m: EstadoPartida, e_bytes: bytes) -> Resul
     if not ok_datos:
         return ResultadoAncla(False, f"paso 7: {motivo_datos}", commit_event=commit)
 
-    return ResultadoAncla(True, "ancla de commit confirmada", commit_event=commit)
+    return ResultadoAncla(
+        True,
+        "ancla de commit confirmada",
+        commit_event=commit,
+        commit_end=commit_end,
+    )
