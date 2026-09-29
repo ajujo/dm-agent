@@ -492,6 +492,13 @@ class Sesion:
 
     # -- Lectura ---------------------------------------------------------------
 
+    def invalidar_cache(self) -> None:
+        """Invalida la caché de historial cuando un writer externo (por ejemplo el
+        camino durable W9, que apenda por el coordinador) ha modificado el `.jsonl`
+        sin pasar por `_append`. Sin esto, `historial()`/`texto_para_resumen()`
+        devolverían una vista stale del fichero."""
+        self._historial_cache = None
+
     def historial(self) -> list[dict[str, Any]]:
         # C-3: usar caché en memoria; se invalida en _append()
         if self._historial_cache is not None:

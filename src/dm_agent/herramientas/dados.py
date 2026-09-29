@@ -17,7 +17,10 @@ from dataclasses import dataclass, field
 from enum import StrEnum
 from typing import Any
 
+from dm_agent.esquemas.unidad import Invocacion
+from dm_agent.estado.planificacion import ContextoPlanificacion, PlanificadorTool, PlanInvocacion
 from dm_agent.herramientas.base import ResultadoHerramienta
+from dm_agent.herramientas.planificadores_dominio import plan_dominio
 from dm_agent.nucleo.eventos import crear_evento
 
 _REGEX_TIRADA = re.compile(r"^\s*(\d+)\s*d\s*(\d+)\s*([+-]\s*\d+)?\s*$", re.IGNORECASE)
@@ -149,51 +152,104 @@ class _ToolDados:
         return True, ""
 
     def ejecutar(self, ctx: Any, **args: Any) -> ResultadoHerramienta:
-        expr = args.get("expresion")
-        modo = args.get("modo", "normal")
-        semilla = args.get("semilla")
-        if not isinstance(expr, str):
-            return ResultadoHerramienta(ok=False, errores=["'expresion' debe ser string"])
-        try:
-            if modo == "normal":
-                r = tirar(expr, semilla=semilla)
-            elif modo == "ventaja":
-                r = tirar_ventaja(expr, semilla=semilla)
-            elif modo == "desventaja":
-                r = tirar_desventaja(expr, semilla=semilla)
-            else:
-                return ResultadoHerramienta(ok=False, errores=[f"modo desconocido: {modo!r}"])
-        except ValueError as e:
-            return ResultadoHerramienta(ok=False, errores=[str(e)])
+        return _calcular_tirar(args)
 
-        evt = crear_evento(
-            "dados_tirados",
-            tool="dados.tirar",
-            datos={
-                "expresion": r.expresion,
-                "dados": r.dados,
-                "modificador": r.modificador,
-                "total": r.total,
-                "tipo": r.tipo.value,
-                "critico": r.critico,
-                "pifia": r.pifia,
-                "semilla": semilla,
-            },
+
+def _evento_dados(datos: dict[str, Any], *, event_id: str | None, timestamp: str | None) -> Any:
+    """`Evento` de una tirada. `id`/`timestamp` se sellan si el PLAN los fija."""
+    kwargs: dict[str, Any] = {"tool": "dados.tirar", "datos": datos}
+    if event_id is not None:
+        kwargs["id"] = event_id
+    if timestamp is not None:
+        kwargs["timestamp"] = timestamp
+    return crear_evento("dados_tirados", **kwargs)
+
+
+def _calcular_tirar(
+    args: dict[str, Any], *, event_id: str | None = None, timestamp: str | None = None
+) -> ResultadoHerramienta:
+    """Cálculo PURO de `dados.tirar` (PLAN): consume el RNG y sella el evento.
+
+    Es EVENT-ONLY (`after_state` `EVENT_SET`): no muta estado de dominio. El valor
+    aleatorio se consume **aquí**; APPLY/recovery reusan el evento sellado y nunca
+    vuelven a tirar (`timestamp`/`id` deterministas si el PLAN los aporta).
+    """
+    expr = args.get("expresion")
+    modo = args.get("modo", "normal")
+    semilla = args.get("semilla")
+    if not isinstance(expr, str):
+        return ResultadoHerramienta(ok=False, errores=["'expresion' debe ser string"])
+    try:
+        if modo == "normal":
+            r = tirar(expr, semilla=semilla)
+        elif modo == "ventaja":
+            r = tirar_ventaja(expr, semilla=semilla)
+        elif modo == "desventaja":
+            r = tirar_desventaja(expr, semilla=semilla)
+        else:
+            return ResultadoHerramienta(ok=False, errores=[f"modo desconocido: {modo!r}"])
+    except ValueError as e:
+        return ResultadoHerramienta(ok=False, errores=[str(e)])
+
+    evt = _evento_dados(
+        {
+            "expresion": r.expresion,
+            "dados": r.dados,
+            "modificador": r.modificador,
+            "total": r.total,
+            "tipo": r.tipo.value,
+            "critico": r.critico,
+            "pifia": r.pifia,
+            "semilla": semilla,
+        },
+        event_id=event_id,
+        timestamp=timestamp,
+    )
+    return ResultadoHerramienta(
+        ok=True,
+        datos={
+            "expresion": r.expresion,
+            "dados": r.dados,
+            "dados_descartados": r.dados_descartados,
+            "modificador": r.modificador,
+            "total": r.total,
+            "tipo": r.tipo.value,
+            "critico": r.critico,
+            "pifia": r.pifia,
+        },
+        eventos=[evt],
+    )
+
+
+def planificar_dados(ctx: ContextoPlanificacion, inv: Invocacion) -> PlanInvocacion:
+    """Planificador PURO de `dados.tirar` (EVENT-ONLY): sella la tirada (W9)."""
+    resultado = _calcular_tirar(
+        inv.args_canonicos,
+        event_id=f"ev:{inv.invocation_id}:0",
+        timestamp=ctx.timestamp,
+    )
+    if not resultado.ok:
+        return plan_dominio(
+            tool=inv.tool_name,
+            args_canonicos=inv.args_canonicos,
+            ctx=ctx,
+            ok=False,
+            datos={},
+            errores=resultado.errores,
         )
-        return ResultadoHerramienta(
-            ok=True,
-            datos={
-                "expresion": r.expresion,
-                "dados": r.dados,
-                "dados_descartados": r.dados_descartados,
-                "modificador": r.modificador,
-                "total": r.total,
-                "tipo": r.tipo.value,
-                "critico": r.critico,
-                "pifia": r.pifia,
-            },
-            eventos=[evt],
-        )
+    return plan_dominio(
+        tool=inv.tool_name,
+        args_canonicos=inv.args_canonicos,
+        ctx=ctx,
+        ok=True,
+        datos=resultado.datos,
+        errores=[],
+        eventos=tuple(resultado.eventos),
+    )
+
+
+def crear_planificador_dados() -> PlanificadorTool:
+    return lambda ctx, inv: planificar_dados(ctx, inv)
 
 
 def crear_tool_dados() -> _ToolDados:

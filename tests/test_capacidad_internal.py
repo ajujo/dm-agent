@@ -431,19 +431,31 @@ def test_rechazo_no_usa_primitivas_de_escritura(tmp_path: Path, monkeypatch: Any
 
 
 # --------------------------------------------------------------------------- #
-# W9 boundary intacto
+# Frontera W8b -> W9 (cruce legítimo por diseño de la wave)
 # --------------------------------------------------------------------------- #
 
 
-def test_w9_boundary_intacto() -> None:
-    """W8b registra pero no rutea: sin dispatch INTERNAL productivo ni ctx.tx/JOIN."""
+def test_w9_cruza_frontera_sin_gate_externo() -> None:
+    """W9 conecta ctx.tx/JOIN y FASE 0 al bucle, pero el gate EXTERNAL permanece.
+
+    W8b dejó el registro INTERNAL probado y sin uso productivo ("registra pero no
+    rutea"); W9 implementa ese routing. Es un **cruce legítimo** de la frontera: el bucle
+    pasa a importar el binding (FASE 0 bloque C) y el turno durable. Lo que **no** cambia
+    es la garantía del gate: el bucle externo no llama a `dispatch_interno` ni nombra
+    `turno.confirmar` como vía de ejecución (el COMMIT lo despacha el coordinador, W5).
+    """
     nucleo = Path(__file__).resolve().parents[1] / "src" / "dm_agent" / "nucleo"
     bucle = (nucleo / "bucle.py").read_text(encoding="utf-8")
     agente = (nucleo / "agente.py").read_text(encoding="utf-8")
-    # Registro productivo W8b (NK11.8): sí presente, con el gate ya en vigor.
+    # Registro productivo W8b (NK11.8): presente, con el gate ya en vigor.
     assert "TurnoConfirmar" in bucle
     assert "campaña_autoridad" in bucle
-    # Routing/uso productivo INTERNAL y ctx.tx/JOIN siguen siendo W9.
+    # W9: el bucle consume la FASE 0 (binding) y el turno durable.
+    assert "turno_durable" in bucle, "bucle.py: el turno durable (W9) no está conectado"
+    assert "binding_campana" in bucle, "bucle.py: FASE 0 (bloque C) no se consume en W9"
+    # La vía EXTERNAL no gana una puerta INTERNAL: ni el bucle ni el agente despachan
+    # INTERNAL directamente (lo hace el coordinador en el COMMIT, NK11.8).
     for texto, nombre in ((bucle, "bucle.py"), (agente, "agente.py")):
-        assert "dispatch_interno" not in texto, f"{nombre}: la vía INTERNAL productiva es W9"
-        assert "binding_campana" not in texto, f"{nombre}: W8b no importa el binding en el bucle"
+        assert "dispatch_interno" not in texto, (
+            f"{nombre}: la vía INTERNAL productiva es del coordinador"
+        )

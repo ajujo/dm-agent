@@ -1158,6 +1158,11 @@ class ContextoUnidad:
                 u.effects_enrolled += 1
         # 3) el plan append-only.
         u.tool_plans.append(nuevo_plan)
+        # NK3-ter: en `TOOL` el sellado del `ToolInvocationPlan` es la fase `TOOL_PLAN`
+        # ("falta sellar el plan antes de cualquier efecto mutante"). Se publica junto
+        # con el `S.tool_call` INTENT y el plan, en la misma escritura atómica.
+        if str(u.tipo_unidad) == "TOOL":
+            u.fase_ejecucion = FaseEjecucion.TOOL_PLAN
         self._publicar(u, base_esperada=base)
         return u
 
@@ -1498,6 +1503,7 @@ class CoordinadorUnidad:
         campaña_id: str,
         *,
         ejecutor_replay: EjecutorReplay | None = None,
+        despachador_interno: Callable[..., Any] | None = None,
     ) -> None:
         self.raiz = Path(raiz_storage)
         self.campaña_id = campaña_id
@@ -1506,6 +1512,12 @@ class CoordinadorUnidad:
         #: **no** puede re-ejecutarlo: fail-closed (`RECOVERY_REQUIRED`), nunca no-op.
         #: W4 no contiene productores físicos; W6 inyecta los reales.
         self._ejecutor_replay = ejecutor_replay
+        #: Seam programática **INTERNAL** (NK11.8) para `turno.confirmar`, inyectada por
+        #: el borde W9 (`RegistroHerramientas.dispatch_interno`). Si es `None` (montajes
+        #: W4-W8b sin registro cableado) se conserva la instanciación directa de W5; el
+        #: camino productivo **siempre** la aporta, de modo que el commit usa la "vía
+        #: normal del registro" y no una instancia directa.
+        self._despachador_interno = despachador_interno
 
     def _ejecutar_replay(self, efecto: EfectoPersistido) -> None:
         """Invoca el ejecutor de replay inyectado (orquestación, NK6.1 paso 2a).
@@ -1689,6 +1701,11 @@ class CoordinadorUnidad:
                 )
         nuevo = actual.model_copy(deep=True)
         nuevo.tool_batches.append(batch.model_copy(deep=True))
+        # NK3-ter: una respuesta del LLM con `tool_calls` en un `NORMAL` pasa el turno a
+        # `EN_ESPERA_DE_TOOL` (hay un `LLMToolBatch` pendiente de procesar). La
+        # transición se publica **junto** con el batch, en la misma escritura atómica.
+        if str(nuevo.tipo_unidad) == "NORMAL":
+            nuevo.fase_ejecucion = FaseEjecucion.EN_ESPERA_DE_TOOL
         self._publicar_unidad(nuevo, base_esperada=actual)
         return nuevo
 
@@ -1831,6 +1848,14 @@ class CoordinadorUnidad:
             )
 
         nuevo = construir_snapshot_aplicado(actual, effect_seq, real)
+        # NK3-ter regla 4: la fase avanza en la MISMA escritura atómica que el efecto que
+        # la provoca. `_fase_tras_aplicar` deriva el «próximo ítem normativo» del efecto
+        # aplicado y del tipo de unidad (nunca de heurísticas de disco).
+        fase = _fase_tras_aplicar(nuevo, effect_seq)
+        if fase is None and str(nuevo.tipo_unidad) == "NORMAL":
+            fase = _fase_normal_tras_aplicar(nuevo)
+        if fase is not None and nuevo.fase_ejecucion != fase:
+            nuevo.fase_ejecucion = fase
         self._publicar_unidad(nuevo, base_esperada=actual)
         return nuevo
 
@@ -2528,6 +2553,39 @@ class CoordinadorUnidad:
         self.ejecutar_efecto(preparado)
         return self.publicar_efecto(preparado)
 
+    def cerrar_ejecucion(self, u: TurnoPendiente) -> TurnoPendiente:
+        """Cierre de ejecución de la unidad: publica `fase_ejecucion := COMPLETA` (W9).
+
+        El **productor de cierre de la clase** (NK3-bis/NK3-ter) es el único que publica
+        `COMPLETA`, junto con (o inmediatamente después de) el último efecto obligatorio.
+        W9 lo expone aquí como una **escritura atómica única** sobre el `U` vigente: no
+        reconstruye `TARGET` ni escribe `M` (eso es `PREPARE`/`COMMIT`, W5).
+
+        `validar_U` (§NK12.2 e-ter) sigue comprobando en el COMMIT que la forma de
+        `COMPLETA` es coherente con el tipo (p. ej. `NORMAL` con su `S.assistant`), de modo
+        que un cierre prematuro NO puede colarse hasta `M`.
+
+        Raises:
+            ErrorUnidadDesincronizada: el durable no coincide con `u` (autoridad W4).
+        """
+        actual = self._cargar_actual_exigiendo(u)
+        # Idempotencia (F-43): si ya está COMPLETA no se reescribe; un retry no duplica
+        # ni diverge (el commit revalida con `validar_U`).
+        if actual.fase_ejecucion == FaseEjecucion.COMPLETA:
+            return actual
+        nuevo = actual.model_copy(deep=True)
+        nuevo.fase_ejecucion = FaseEjecucion.COMPLETA
+        # Guarda local (F-11): el cierre no puede publicar una forma que `validar_U`
+        # rechaza (p. ej. `NORMAL` sin `S.assistant`, NK12.2 e-ter). Deriva de la misma
+        # autoridad que usa el COMMIT; no reimplementa la validación.
+        ok_forma, motivo_forma = validar_u_gate(nuevo, self.campaña_id)
+        if not ok_forma:
+            raise ErrorPublicacionUnidad(
+                f"cierre de ejecución rechazado por `validar_U` (fail-closed, F-11): {motivo_forma}"
+            )
+        self._publicar_unidad(nuevo, base_esperada=actual)
+        return nuevo
+
     # -- W7: ejecución y recovery de planes de invocación ------------------- #
 
     def _producir_por_seq(self, effect_seq: int) -> TurnoPendiente:
@@ -2904,11 +2962,35 @@ class CoordinadorUnidad:
         return ResultadoCommit(preflight=estado_preflight, despachos=despachos)
 
     def _despachar_confirmar(self, target: EstadoPartida, evento: Evento) -> None:
-        """Despacho del PREDECESSOR: una llamada a `turno.confirmar` vía R0-03 (NK11.8).
+        """Despacho del PREDECESSOR: una llamada a `turno.confirmar` (NK11.8).
 
-        La tool se instancia/importa **directamente** (no vía `RegistroHerramientas`):
-        la vía programática interna que W8b hará inalcanzable desde `/tool`/LLM.
+        W9 usa la **vía normal del registro**: `RegistroHerramientas.dispatch_interno`
+        con capacidad `INTERNAL` hardcodeada en el seam (el payload no la selecciona),
+        manteniendo la lógica de commit en W5. Sin registro inyectado (montajes
+        W4-W8b) se conserva la instanciación directa de W5; el borde productivo
+        (`TurnoDurable`) **siempre** inyecta el seam.
         """
+        u = self.leer_unidad()
+        if self._despachador_interno is not None:
+            try:
+                resultado = self._despachador_interno(
+                    "turno.confirmar",
+                    self._contexto,
+                    campaña_id=self.campaña_id,
+                    target=target.model_dump(mode="json"),
+                    eventos=[evento.model_dump(mode="json")],
+                    tipo_unidad=str(u.tipo_unidad),
+                    turno_tx_id=u.turno_tx_id,
+                )
+            except KeyError:
+                # Registro sin `turno.confirmar` (montajes W4-W8b que no registran la
+                # tool INTERNAL): se conserva la vía directa de W5. El borde productivo
+                # SIEMPRE la registra (W8b), así que el camino real usa el seam.
+                resultado = None
+            if resultado is not None:
+                if not resultado.ok:
+                    raise ErrorCommit(f"turno.confirmar falló: {resultado.errores} (NK11.8)")
+                return
         from dm_agent.herramientas.turno import TurnoConfirmar
 
         tool = TurnoConfirmar(self._transiciones())
@@ -2917,8 +2999,8 @@ class CoordinadorUnidad:
             campaña_id=self.campaña_id,
             target=target,
             eventos=[evento],
-            tipo_unidad=str(self.leer_unidad().tipo_unidad),
-            turno_tx_id=self.leer_unidad().turno_tx_id,
+            tipo_unidad=str(u.tipo_unidad),
+            turno_tx_id=u.turno_tx_id,
         )
         if not resultado.ok:
             raise ErrorCommit(f"turno.confirmar falló: {resultado.errores} (NK11.8)")
@@ -3002,6 +3084,61 @@ def _efectos_en_orden(u: TurnoPendiente) -> list[EfectoPersistido]:
     efectos += [sub.efecto for sub in u.suboperaciones]
     efectos.sort(key=lambda e: e.effect_seq)
     return efectos
+
+
+def _nombre_efecto(u: TurnoPendiente, effect_seq: int) -> str | None:
+    """Nombre del dueño (operación/suboperación) de un `effect_seq`, o `None`.
+
+    Es un dato **estructural de `U`** (no una heurística de disco): la fase NK3-ter se
+    deriva del trabajo lógico que el efecto representa, y su dueño es lo que lo nombra.
+    """
+    for op in u.operaciones:
+        if op.efecto is not None and op.efecto.effect_seq == effect_seq:
+            return op.nombre
+    for sub in u.suboperaciones:
+        if sub.efecto.effect_seq == effect_seq:
+            return sub.nombre
+    return None
+
+
+def _fase_tras_aplicar(u: TurnoPendiente, effect_seq: int) -> FaseEjecucion | None:
+    """Fase que provoca un efecto `APPLIED`, según NK3-ter (o `None` si no avanza).
+
+    Sólo modela las transiciones que el kernel asigna al **productor de cada efecto
+    obligatorio**; no infiere trabajo del disco. `NORMAL` con batches se resuelve aparte
+    (`_fase_normal_tras_aplicar`) porque su avance depende de que el batch esté completo.
+    """
+    nombre = _nombre_efecto(u, effect_seq) or ""
+    tipo = str(u.tipo_unidad)
+    if tipo == "NORMAL":
+        if nombre == "S.user":
+            return FaseEjecucion.PRODUCIENDO
+        if nombre == "S.assistant":
+            return FaseEjecucion.COMPLETA
+        return None
+    if tipo == "TOOL":
+        if nombre == "S.tool_call" or nombre.startswith("tool_call:"):
+            return FaseEjecucion.PRODUCIENDO
+        if nombre == "S.tool_result" or nombre.startswith("tool_result:"):
+            return FaseEjecucion.COMPLETA
+        return None
+    if tipo in ("CONTROL_NUEVA", "CONTROL_BOOTSTRAP") and nombre == "sesion.crear":
+        return FaseEjecucion.COMPLETA
+    return None
+
+
+def _fase_normal_tras_aplicar(u: TurnoPendiente) -> FaseEjecucion | None:
+    """`NORMAL`: tras completar **todos** los batches durables vuelve a `PRODUCIENDO`.
+
+    Es la corrección F-08/H17 llevada al observable durable: completado el batch, el
+    próximo ítem normativo es la nueva inferencia del modelo (no `EN_ESPERA_DE_TOOL`, que
+    exigiría un `ToolCall` pendiente).
+    """
+    if not u.tool_batches:
+        return None
+    if all(_batch_completo(u, b) for b in u.tool_batches):
+        return FaseEjecucion.PRODUCIENDO
+    return None
 
 
 def _evento_byte_a_byte_en_e(u: TurnoPendiente, e_bytes: bytes, evento: Evento) -> bool:

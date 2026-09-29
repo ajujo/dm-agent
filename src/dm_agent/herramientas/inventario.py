@@ -32,12 +32,19 @@ from pydantic import ValidationError
 
 from dm_agent.esquemas.evento import Evento, crear_evento
 from dm_agent.esquemas.ficha import Ficha, ObjetoInventario
+from dm_agent.esquemas.unidad import Invocacion
 from dm_agent.estado.eventos import RegistroEventosEstado
 from dm_agent.estado.gestor import ErrorEstado, ErrorEstadoNoEncontrado, GestorEstado
+from dm_agent.estado.planificacion import (
+    ContextoPlanificacion,
+    PlanificadorTool,
+    PlanInvocacion,
+)
 from dm_agent.estado.transicion import GestorTransiciones
 from dm_agent.herramientas.base import ResultadoHerramienta
 from dm_agent.herramientas.dados import tirar as tirar_dados
 from dm_agent.herramientas.hp_xp import estado_vital
+from dm_agent.herramientas.planificadores_dominio import plan_dominio, transicion_ficha
 from dm_agent.nucleo.mutaciones import MutadorFicha, guardar_ficha_sin_conmutador
 
 _ACTOR_DM = "dm"
@@ -54,6 +61,43 @@ def _cantidad_positiva(valor: Any) -> tuple[int | None, ResultadoHerramienta | N
     if valor <= 0:
         return None, ResultadoHerramienta(ok=False, errores=["'cantidad' debe ser > 0"])
     return valor, None
+
+
+def cargar_ficha(
+    gestor: GestorEstado, campaña_id: str | None, personaje_id: str | None
+) -> tuple[Ficha | None, ResultadoHerramienta | None]:
+    """Lectura pura de una ficha (misma semántica de errores que la tool)."""
+    if not campaña_id or not personaje_id:
+        return None, ResultadoHerramienta(
+            ok=False, errores=["faltan 'campaña_id' y/o 'personaje_id'"]
+        )
+    if not gestor.existe_campaña(campaña_id):
+        return None, ResultadoHerramienta(ok=False, errores=[f"campaña no existe: {campaña_id!r}"])
+    try:
+        return gestor.cargar_ficha(campaña_id, personaje_id), None
+    except ErrorEstadoNoEncontrado:
+        return None, ResultadoHerramienta(ok=False, errores=[f"ficha no existe: {personaje_id!r}"])
+    except ErrorEstado as e:
+        return None, ResultadoHerramienta(ok=False, errores=[f"ficha inválida: {e}"])
+
+
+def _salida_inventario(ficha: Ficha) -> dict[str, Any]:
+    return {
+        "personaje_id": ficha.id,
+        "inventario": [o.model_dump(mode="json") for o in ficha.inventario],
+    }
+
+
+def _evento_inventario(nombre: str, tipo: str, datos: dict[str, Any]) -> Evento:
+    """Constructor único del evento de una mutación de inventario."""
+    return crear_evento(
+        tipo,
+        actor=_ACTOR_DM,
+        objetivo=datos.get("personaje_id"),
+        tool=nombre,
+        motivo=datos.get("motivo"),
+        datos=datos,
+    )
 
 
 class _ToolInventarioBase:
@@ -85,83 +129,17 @@ class _ToolInventarioBase:
     def _cargar(
         self, campaña_id: str | None, personaje_id: str | None
     ) -> tuple[Ficha | None, ResultadoHerramienta | None]:
-        if not campaña_id or not personaje_id:
-            return None, ResultadoHerramienta(
-                ok=False, errores=["faltan 'campaña_id' y/o 'personaje_id'"]
-            )
-        if not self.gestor.existe_campaña(campaña_id):
-            return None, ResultadoHerramienta(
-                ok=False, errores=[f"campaña no existe: {campaña_id!r}"]
-            )
-        try:
-            return self.gestor.cargar_ficha(campaña_id, personaje_id), None
-        except ErrorEstadoNoEncontrado:
-            return None, ResultadoHerramienta(
-                ok=False, errores=[f"ficha no existe: {personaje_id!r}"]
-            )
-        except ErrorEstado as e:
-            return None, ResultadoHerramienta(ok=False, errores=[f"ficha inválida: {e}"])
+        return cargar_ficha(self.gestor, campaña_id, personaje_id)
 
-    def _guardar_con_inventario(
-        self, campaña_id: str, ficha: Ficha, inventario: list[dict[str, Any]]
-    ) -> Ficha:
-        """El candidato con el inventario cambiado, **sin escribirlo**.
+    def _persistir(self, campaña_id: str, actualizada: Ficha, eventos: Sequence[Evento]) -> None:
+        """Persiste el candidato con sus eventos ya sellados (APPLY; no decide nada).
 
-        Devuelve el candidato y no persiste nada: quien persiste es `_comitar`, que lo
-        comita junto con su evento. Separar las dos cosas es lo que permitía escribir la
-        ficha y después fallar el `append`, dejando un inventario cambiado en el log de
-        nadie.
-        """
-        return Ficha.model_validate({**ficha.model_dump(), "inventario": inventario})
-
-    def _evento(self, tipo: str, datos: dict[str, Any]) -> Evento:
-        """El evento canónico de una mutación de inventario.
-
-        Un solo constructor para las dos vías (transición y camino directo): si cada
-        una montara su `crear_evento` por separado, el `tipo`, el `actor` o el payload
-        podrían divergir sin que ningún test lo notara, y el log contaría hechos
-        distintos según cómo estuvo cableada la campaña.
-
-        Lleva `tool` puesto porque el conmutador la lee para nombrar el pendiente: un
-        evento construido sin `tool` y rotulado más tarde sería un evento que viajó
-        por el sistema sin dueño.
-        """
-        return crear_evento(
-            tipo,
-            actor=_ACTOR_DM,
-            objetivo=datos.get("personaje_id"),
-            tool=self.nombre,
-            motivo=datos.get("motivo"),
-            datos=datos,
-        )
-
-    def _registrar(self, campaña_id: str, tipo: str, datos: dict[str, Any]) -> None:
-        """Registra un evento que **no** muta estado.
-
-        Va al conmutador si lo hay: un evento suelto también deja pendiente y es
-        recuperable por `id` en lugar de perderse si el proceso cae entre la decisión
-        y el `append`.
-        """
-        self._mutar.registrar(campaña_id, self._evento(tipo, datos))
-
-    def _comitar(
-        self,
-        campaña_id: str,
-        actualizada: Ficha,
-        tipo: str,
-        datos: dict[str, Any],
-        eventos_extra: Sequence[Evento] = (),
-    ) -> None:
-        """Estado + evento(s) en una sola transición.
-
-        `eventos_extra` es para la única mutación que narra dos hechos a la vez (usar
-        un consumible: se consume **y** cura). Van en la misma transición porque son
-        una sola escritura de la misma ficha; comitarlos por separado dejaría un
-        pendiente a medias con el objeto ya consumido y la curación sin registrar.
-
-        `TransicionInterrumpida` se propaga: quien la convierte en `ok=False` es el
-        `ejecutar` de la tool, que sabe qué datos devolver. El camino sin conmutador
-        no la levanta nunca —escribe y apenda como siempre.
+        Camino sin conmutador: el primitivo central (`nucleo/mutaciones.py`), no un
+        `guardar_ficha` de esta clase. Once herramientas necesitan el mismo camino
+        directo; tenerlo copiado en cada una es la politica de I-2 duplicada, y la
+        auditoria de rutas no tendria un unico sitio al que exigirle cuenta. Los hechos
+        viajan con la ficha: mismo orden (estado, luego log) y mismo dedupe por `id` que
+        aplica la reparacion. Con conmutador: `MutadorFicha`.
         """
         if self._conmutador is None:
             # Sin conmutador: el primitivo central (`nucleo/mutaciones.py`), no un
@@ -171,21 +149,14 @@ class _ToolInventarioBase:
             # exigirle cuenta. Los hechos viajan con la ficha: mismo orden (estado,
             # luego log) y mismo dedupe por `id` que aplica la reparacion.
             guardar_ficha_sin_conmutador(
-                self.gestor,
-                self.eventos,
-                campaña_id,
-                actualizada,
-                [self._evento(tipo, datos), *eventos_extra],
+                self.gestor, self.eventos, campaña_id, actualizada, list(eventos)
             )
             return
-        self._mutar.ficha(campaña_id, actualizada, [self._evento(tipo, datos), *eventos_extra])
+        self._mutar.ficha(campaña_id, actualizada, list(eventos))
 
     @staticmethod
     def _salida(ficha: Ficha) -> dict[str, Any]:
-        return {
-            "personaje_id": ficha.id,
-            "inventario": [o.model_dump(mode="json") for o in ficha.inventario],
-        }
+        return _salida_inventario(ficha)
 
 
 class _ToolInventarioListar(_ToolInventarioBase):
@@ -209,6 +180,67 @@ class _ToolInventarioListar(_ToolInventarioBase):
         return ResultadoHerramienta(ok=True, datos=self._salida(ficha))
 
 
+def _calcular_inventario_anadir(
+    gestor: GestorEstado, args: dict[str, Any], *, nombre: str
+) -> tuple[ResultadoHerramienta, Ficha | None, list[Evento]]:
+    """Cálculo PURO de `inventario.añadir` (PLAN; no escribe)."""
+    objeto = args.get("objeto")
+    if not isinstance(objeto, dict):
+        return ResultadoHerramienta(ok=False, errores=["'objeto' debe ser un objeto"]), None, []
+    try:
+        nuevo = ObjetoInventario.model_validate(objeto)
+    except ValidationError as e:
+        return (
+            ResultadoHerramienta(
+                ok=False,
+                errores=[
+                    f"{'.'.join(str(x) for x in err['loc'])}: {err['msg']}" for err in e.errors()
+                ],
+            ),
+            None,
+            [],
+        )
+
+    ficha, err = cargar_ficha(gestor, args.get("campaña_id"), args.get("personaje_id"))
+    if err:
+        return err, None, []
+    assert ficha is not None
+    motivo = args.get("motivo")
+
+    inventario = [o.model_dump() for o in ficha.inventario]
+    existente = next((o for o in inventario if o["id"] == nuevo.id), None)
+    if existente is not None:
+        cantidad_antes = existente["cantidad"]
+        existente["cantidad"] += nuevo.cantidad
+        if nuevo.descripcion:  # actualiza descripción solo si viene no vacía
+            existente["descripcion"] = nuevo.descripcion
+        cantidad_despues = existente["cantidad"]
+    else:
+        inventario.append(nuevo.model_dump())
+        cantidad_antes = 0
+        cantidad_despues = nuevo.cantidad
+
+    actualizada = Ficha.model_validate({**ficha.model_dump(), "inventario": inventario})
+    evento = _evento_inventario(
+        nombre,
+        "objeto_añadido",
+        {
+            "personaje_id": ficha.id,
+            "objeto_id": nuevo.id,
+            "nombre": nuevo.nombre,
+            "cantidad": nuevo.cantidad,
+            "cantidad_antes": cantidad_antes,
+            "cantidad_despues": cantidad_despues,
+            "motivo": motivo,
+        },
+    )
+    return (
+        ResultadoHerramienta(ok=True, datos=_salida_inventario(actualizada)),
+        actualizada,
+        [evento],
+    )
+
+
 class _ToolInventarioAñadir(_ToolInventarioBase):
     nombre = "inventario.añadir"
     descripcion = (
@@ -229,55 +261,77 @@ class _ToolInventarioAñadir(_ToolInventarioBase):
     }
 
     def ejecutar(self, ctx: Any, **args: Any) -> ResultadoHerramienta:
-        objeto = args.get("objeto")
-        if not isinstance(objeto, dict):
-            return ResultadoHerramienta(ok=False, errores=["'objeto' debe ser un objeto"])
-        try:
-            nuevo = ObjetoInventario.model_validate(objeto)
-        except ValidationError as e:
-            return ResultadoHerramienta(
+        resultado, actualizada, eventos = _calcular_inventario_anadir(
+            self.gestor, args, nombre=self.nombre
+        )
+        if actualizada is not None:
+            self._persistir(args["campaña_id"], actualizada, eventos)
+        return resultado
+
+
+def _calcular_inventario_quitar(
+    gestor: GestorEstado, args: dict[str, Any], *, nombre: str
+) -> tuple[ResultadoHerramienta, Ficha | None, list[Evento]]:
+    """Cálculo PURO de `inventario.quitar` (PLAN; no escribe)."""
+    cantidad, err = _cantidad_positiva(args.get("cantidad"))
+    if err:
+        return err, None, []
+    objeto_id = args.get("objeto_id")
+    if not objeto_id:
+        return ResultadoHerramienta(ok=False, errores=["falta 'objeto_id'"]), None, []
+
+    ficha, err = cargar_ficha(gestor, args.get("campaña_id"), args.get("personaje_id"))
+    if err:
+        return err, None, []
+    assert ficha is not None and cantidad is not None
+    motivo = args.get("motivo")
+
+    inventario = [o.model_dump() for o in ficha.inventario]
+    obj = next((o for o in inventario if o["id"] == objeto_id), None)
+    if obj is None:
+        return (
+            ResultadoHerramienta(ok=False, errores=[f"objeto no existe: {objeto_id!r}"]),
+            None,
+            [],
+        )
+    if cantidad > obj["cantidad"]:
+        return (
+            ResultadoHerramienta(
                 ok=False,
                 errores=[
-                    f"{'.'.join(str(x) for x in err['loc'])}: {err['msg']}" for err in e.errors()
+                    f"no se puede quitar {cantidad}: solo hay {obj['cantidad']} de {objeto_id!r}"
                 ],
-            )
-
-        ficha, err = self._cargar(args.get("campaña_id"), args.get("personaje_id"))
-        if err:
-            return err
-        assert ficha is not None
-        campaña_id = args["campaña_id"]
-        motivo = args.get("motivo")
-
-        inventario = [o.model_dump() for o in ficha.inventario]
-        existente = next((o for o in inventario if o["id"] == nuevo.id), None)
-        if existente is not None:
-            cantidad_antes = existente["cantidad"]
-            existente["cantidad"] += nuevo.cantidad
-            if nuevo.descripcion:  # actualiza descripción solo si viene no vacía
-                existente["descripcion"] = nuevo.descripcion
-            cantidad_despues = existente["cantidad"]
-        else:
-            inventario.append(nuevo.model_dump())
-            cantidad_antes = 0
-            cantidad_despues = nuevo.cantidad
-
-        actualizada = self._guardar_con_inventario(campaña_id, ficha, inventario)
-        self._comitar(
-            campaña_id,
-            actualizada,
-            "objeto_añadido",
-            {
-                "personaje_id": ficha.id,
-                "objeto_id": nuevo.id,
-                "nombre": nuevo.nombre,
-                "cantidad": nuevo.cantidad,
-                "cantidad_antes": cantidad_antes,
-                "cantidad_despues": cantidad_despues,
-                "motivo": motivo,
-            },
+            ),
+            None,
+            [],
         )
-        return ResultadoHerramienta(ok=True, datos=self._salida(actualizada))
+
+    cantidad_antes = obj["cantidad"]
+    if cantidad == obj["cantidad"]:
+        inventario = [o for o in inventario if o["id"] != objeto_id]
+    else:
+        obj["cantidad"] -= cantidad
+    cantidad_despues = cantidad_antes - cantidad
+
+    actualizada = Ficha.model_validate({**ficha.model_dump(), "inventario": inventario})
+    evento = _evento_inventario(
+        nombre,
+        "objeto_quitado",
+        {
+            "personaje_id": ficha.id,
+            "objeto_id": objeto_id,
+            "nombre": obj["nombre"],
+            "cantidad": cantidad,
+            "cantidad_antes": cantidad_antes,
+            "cantidad_despues": cantidad_despues,
+            "motivo": motivo,
+        },
+    )
+    return (
+        ResultadoHerramienta(ok=True, datos=_salida_inventario(actualizada)),
+        actualizada,
+        [evento],
+    )
 
 
 class _ToolInventarioQuitar(_ToolInventarioBase):
@@ -301,55 +355,58 @@ class _ToolInventarioQuitar(_ToolInventarioBase):
     }
 
     def ejecutar(self, ctx: Any, **args: Any) -> ResultadoHerramienta:
-        cantidad, err = _cantidad_positiva(args.get("cantidad"))
-        if err:
-            return err
-        objeto_id = args.get("objeto_id")
-        if not objeto_id:
-            return ResultadoHerramienta(ok=False, errores=["falta 'objeto_id'"])
-
-        ficha, err = self._cargar(args.get("campaña_id"), args.get("personaje_id"))
-        if err:
-            return err
-        assert ficha is not None and cantidad is not None
-        campaña_id = args["campaña_id"]
-        motivo = args.get("motivo")
-
-        inventario = [o.model_dump() for o in ficha.inventario]
-        obj = next((o for o in inventario if o["id"] == objeto_id), None)
-        if obj is None:
-            return ResultadoHerramienta(ok=False, errores=[f"objeto no existe: {objeto_id!r}"])
-        if cantidad > obj["cantidad"]:
-            return ResultadoHerramienta(
-                ok=False,
-                errores=[
-                    f"no se puede quitar {cantidad}: solo hay {obj['cantidad']} de {objeto_id!r}"
-                ],
-            )
-
-        cantidad_antes = obj["cantidad"]
-        if cantidad == obj["cantidad"]:
-            inventario = [o for o in inventario if o["id"] != objeto_id]
-        else:
-            obj["cantidad"] -= cantidad
-        cantidad_despues = cantidad_antes - cantidad
-
-        actualizada = self._guardar_con_inventario(campaña_id, ficha, inventario)
-        self._comitar(
-            campaña_id,
-            actualizada,
-            "objeto_quitado",
-            {
-                "personaje_id": ficha.id,
-                "objeto_id": objeto_id,
-                "nombre": obj["nombre"],
-                "cantidad": cantidad,
-                "cantidad_antes": cantidad_antes,
-                "cantidad_despues": cantidad_despues,
-                "motivo": motivo,
-            },
+        resultado, actualizada, eventos = _calcular_inventario_quitar(
+            self.gestor, args, nombre=self.nombre
         )
-        return ResultadoHerramienta(ok=True, datos=self._salida(actualizada))
+        if actualizada is not None:
+            self._persistir(args["campaña_id"], actualizada, eventos)
+        return resultado
+
+
+def _calcular_inventario_equipar(
+    gestor: GestorEstado,
+    args: dict[str, Any],
+    *,
+    nombre: str,
+    equipar: bool,
+    tipo_evento: str,
+) -> tuple[ResultadoHerramienta, Ficha | None, list[Evento]]:
+    """Cálculo PURO de `inventario.equipar`/`desequipar` (PLAN; no escribe)."""
+    objeto_id = args.get("objeto_id")
+    if not objeto_id:
+        return ResultadoHerramienta(ok=False, errores=["falta 'objeto_id'"]), None, []
+    ficha, err = cargar_ficha(gestor, args.get("campaña_id"), args.get("personaje_id"))
+    if err:
+        return err, None, []
+    assert ficha is not None
+    motivo = args.get("motivo")
+
+    inventario = [o.model_dump() for o in ficha.inventario]
+    obj = next((o for o in inventario if o["id"] == objeto_id), None)
+    if obj is None:
+        return (
+            ResultadoHerramienta(ok=False, errores=[f"objeto no existe: {objeto_id!r}"]),
+            None,
+            [],
+        )
+    obj["equipado"] = equipar
+
+    actualizada = Ficha.model_validate({**ficha.model_dump(), "inventario": inventario})
+    evento = _evento_inventario(
+        nombre,
+        tipo_evento,
+        {
+            "personaje_id": ficha.id,
+            "objeto_id": objeto_id,
+            "nombre": obj["nombre"],
+            "motivo": motivo,
+        },
+    )
+    return (
+        ResultadoHerramienta(ok=True, datos=_salida_inventario(actualizada)),
+        actualizada,
+        [evento],
+    )
 
 
 class _ToolInventarioEquipar(_ToolInventarioBase):
@@ -373,35 +430,16 @@ class _ToolInventarioEquipar(_ToolInventarioBase):
     }
 
     def ejecutar(self, ctx: Any, **args: Any) -> ResultadoHerramienta:
-        objeto_id = args.get("objeto_id")
-        if not objeto_id:
-            return ResultadoHerramienta(ok=False, errores=["falta 'objeto_id'"])
-        ficha, err = self._cargar(args.get("campaña_id"), args.get("personaje_id"))
-        if err:
-            return err
-        assert ficha is not None
-        campaña_id = args["campaña_id"]
-        motivo = args.get("motivo")
-
-        inventario = [o.model_dump() for o in ficha.inventario]
-        obj = next((o for o in inventario if o["id"] == objeto_id), None)
-        if obj is None:
-            return ResultadoHerramienta(ok=False, errores=[f"objeto no existe: {objeto_id!r}"])
-        obj["equipado"] = self._equipar
-
-        actualizada = self._guardar_con_inventario(campaña_id, ficha, inventario)
-        self._comitar(
-            campaña_id,
-            actualizada,
-            self._tipo_evento,
-            {
-                "personaje_id": ficha.id,
-                "objeto_id": objeto_id,
-                "nombre": obj["nombre"],
-                "motivo": motivo,
-            },
+        resultado, actualizada, eventos = _calcular_inventario_equipar(
+            self.gestor,
+            args,
+            nombre=self.nombre,
+            equipar=self._equipar,
+            tipo_evento=self._tipo_evento,
         )
-        return ResultadoHerramienta(ok=True, datos=self._salida(actualizada))
+        if actualizada is not None:
+            self._persistir(args["campaña_id"], actualizada, eventos)
+        return resultado
 
 
 class _ToolInventarioDesequipar(_ToolInventarioEquipar):
@@ -431,6 +469,187 @@ _POCIONES_CURACION = frozenset(
 def _es_pocion_curacion(nombre: str) -> bool:
     """Devuelve True si el nombre del objeto coincide con una poción de curación."""
     return _normalizar_nombre(nombre) in _POCIONES_CURACION
+
+
+def _calcular_usar_consumible_curacion(
+    gestor: GestorEstado, args: dict[str, Any], *, nombre: str
+) -> tuple[ResultadoHerramienta, Ficha | None, list[Evento]]:
+    """Cálculo PURO de `inventario.usar_consumible_curacion` (PLAN; no escribe).
+
+    Consume RNG (`tirar_dados`) si no hay `cantidad_curacion` explícita: ese valor queda
+    sellado en el evento `curacion_aplicada` y en el resultado, de modo que el APPLY y la
+    recovery no vuelven a tirar. Produce **dos** eventos (`consumible_usado` +
+    `curacion_aplicada`) en UNA sola transición de ficha.
+    """
+    campaña_id = args.get("campaña_id")
+    personaje_id = args.get("personaje_id")
+    if not campaña_id or not personaje_id:
+        return (
+            ResultadoHerramienta(ok=False, errores=["faltan 'campaña_id' y/o 'personaje_id'"]),
+            None,
+            [],
+        )
+
+    item_nombre = args.get("item_nombre", "poción de curación")
+    cantidad_curacion = args.get("cantidad_curacion")
+    motivo = args.get("motivo", "")
+
+    # Validar cantidad_curacion si viene explícitamente.
+    if cantidad_curacion is not None:
+        if isinstance(cantidad_curacion, bool) or not isinstance(cantidad_curacion, int):
+            return (
+                ResultadoHerramienta(ok=False, errores=["'cantidad_curacion' debe ser un entero"]),
+                None,
+                [],
+            )
+        if cantidad_curacion <= 0:
+            return (
+                ResultadoHerramienta(ok=False, errores=["'cantidad_curacion' debe ser > 0"]),
+                None,
+                [],
+            )
+
+    ficha, err = cargar_ficha(gestor, campaña_id, personaje_id)
+    if err:
+        return err, None, []
+    assert ficha is not None
+
+    # Buscar poción en inventario por nombre (insensible a acentos/case).
+    inventario = [o.model_dump() for o in ficha.inventario]
+    obj_idx = None
+    nombre_busqueda = _normalizar_nombre(item_nombre)
+    for i, o in enumerate(inventario):
+        if _es_pocion_curacion(o["nombre"]):
+            # Si se proporcionó un nombre específico, coincidencia exacta primero.
+            if nombre_busqueda and _normalizar_nombre(o["nombre"]) == nombre_busqueda:
+                obj_idx = i
+                break
+            # De lo contrario, usar la primera poción encontrada.
+            if obj_idx is None:
+                obj_idx = i
+
+    if obj_idx is None:
+        return (
+            ResultadoHerramienta(
+                ok=False,
+                errores=[f"No se encontró una poción de curación en el inventario de {ficha.id}."],
+            ),
+            None,
+            [],
+        )
+
+    obj = inventario[obj_idx]
+    cantidad_antes = obj["cantidad"]
+
+    # Determinar curación: explícita o 2d4+2.
+    curacion_formula = None
+    curacion_tirada = None
+    if cantidad_curacion is None:
+        tirada = tirar_dados("2d4+2")
+        cantidad_curacion = tirada.total
+        curacion_formula = "2d4+2"
+        curacion_tirada = {
+            "dados": tirada.dados,
+            "modificador": tirada.modificador,
+            "total": tirada.total,
+        }
+
+    # Consumir 1 unidad.
+    if cantidad_antes <= 1:
+        inventario.pop(obj_idx)
+    else:
+        inventario[obj_idx]["cantidad"] -= 1
+    cantidad_despues = cantidad_antes - 1
+
+    # Aplicar curación.
+    hp_antes = ficha.hp_actual
+    hp_despues = min(ficha.hp_max, hp_antes + cantidad_curacion)
+    curacion_aplicada = hp_despues - hp_antes
+
+    exitos_antes = getattr(ficha, "salvaciones_muerte_exitos", 0)
+    fallos_antes = getattr(ficha, "salvaciones_muerte_fallos", 0)
+    estabilizado_antes = getattr(ficha, "estabilizado", False)
+    ev_antes = estado_vital(hp_antes, ficha.hp_max, exitos_antes, fallos_antes, estabilizado_antes)
+
+    dump = ficha.model_dump()
+    dump["hp_actual"] = hp_despues
+    dump["inventario"] = inventario
+
+    if hp_antes == 0 and hp_despues > 0:
+        dump["salvaciones_muerte_exitos"] = 0
+        dump["salvaciones_muerte_fallos"] = 0
+        dump["estabilizado"] = False
+
+    actualizada = Ficha.model_validate(dump)
+
+    exitos_despues = getattr(actualizada, "salvaciones_muerte_exitos", 0)
+    fallos_despues = getattr(actualizada, "salvaciones_muerte_fallos", 0)
+    estabilizado_despues = getattr(actualizada, "estabilizado", False)
+    ev_despues = estado_vital(
+        hp_despues, actualizada.hp_max, exitos_despues, fallos_despues, estabilizado_despues
+    )
+
+    # Los dos hechos de un mismo consumo (se consume el objeto y se cura el HP) van en
+    # **una** transición: dos escrituras de la misma ficha serían dos oportunidades de
+    # quedarse a medias.
+    evento_uso = _evento_inventario(
+        nombre,
+        "consumible_usado",
+        {
+            "personaje_id": ficha.id,
+            "objeto_id": obj["id"],
+            "item_nombre": obj["nombre"],
+            "cantidad_consumida": 1,
+            "cantidad_antes": cantidad_antes,
+            "cantidad_despues": cantidad_despues,
+            "motivo": motivo,
+        },
+    )
+    evento_curacion = _evento_inventario(
+        nombre,
+        "curacion_aplicada",
+        {
+            "cantidad": cantidad_curacion,
+            "curacion_aplicada": curacion_aplicada,
+            "hp_antes": hp_antes,
+            "hp_despues": hp_despues,
+            "fuente": obj["nombre"],
+            "formula": curacion_formula,
+            "motivo": motivo,
+        },
+    )
+
+    data: dict[str, Any] = {
+        "personaje_id": ficha.id,
+        "item_nombre": obj["nombre"],
+        "consumido": True,
+        "cantidad_consumida": 1,
+        "hp_antes": hp_antes,
+        "hp_despues": hp_despues,
+        "hp_max": actualizada.hp_max,
+        "curacion_solicitada": cantidad_curacion,
+        "curacion_aplicada": curacion_aplicada,
+        "fuente": obj["nombre"],
+        "inventario_actualizado": True,
+        "estado_vital_antes": ev_antes,
+        "estado_vital_despues": ev_despues,
+        "estabilizado": estabilizado_despues,
+        "salvaciones_muerte": {
+            "exitos": exitos_despues,
+            "fallos": fallos_despues,
+        },
+        "motivo": motivo,
+    }
+
+    if curacion_formula is not None:
+        data["curacion_formula"] = curacion_formula
+        data["curacion_tirada"] = curacion_tirada
+
+    return (
+        ResultadoHerramienta(ok=True, datos=data),
+        actualizada,
+        [evento_uso, evento_curacion],
+    )
 
 
 class _ToolUsarConsumibleCuracion(_ToolInventarioBase):
@@ -474,167 +693,138 @@ class _ToolUsarConsumibleCuracion(_ToolInventarioBase):
     }
 
     def ejecutar(self, ctx: Any, **args: Any) -> ResultadoHerramienta:
-        campaña_id = args.get("campaña_id")
-        personaje_id = args.get("personaje_id")
-        if not campaña_id or not personaje_id:
-            return ResultadoHerramienta(
-                ok=False, errores=["faltan 'campaña_id' y/o 'personaje_id'"]
-            )
-
-        item_nombre = args.get("item_nombre", "poción de curación")
-        cantidad_curacion = args.get("cantidad_curacion")
-        motivo = args.get("motivo", "")
-
-        # Validar cantidad_curacion si viene explícitamente
-        if cantidad_curacion is not None:
-            if isinstance(cantidad_curacion, bool) or not isinstance(cantidad_curacion, int):
-                return ResultadoHerramienta(
-                    ok=False, errores=["'cantidad_curacion' debe ser un entero"]
-                )
-            if cantidad_curacion <= 0:
-                return ResultadoHerramienta(ok=False, errores=["'cantidad_curacion' debe ser > 0"])
-
-        ficha, err = self._cargar(campaña_id, personaje_id)
-        if err:
-            return err
-        assert ficha is not None
-
-        # Buscar poción en inventario por nombre (insensible a acentos/case)
-        inventario = [o.model_dump() for o in ficha.inventario]
-        obj_idx = None
-        nombre_busqueda = _normalizar_nombre(item_nombre)
-        for i, o in enumerate(inventario):
-            if _es_pocion_curacion(o["nombre"]):
-                # Si se proporcionó un nombre específico, intentar coincidencia exacta primero
-                if nombre_busqueda and _normalizar_nombre(o["nombre"]) == nombre_busqueda:
-                    obj_idx = i
-                    break
-                # De lo contrario, usar la primera poción encontrada
-                if obj_idx is None:
-                    obj_idx = i
-
-        if obj_idx is None:
-            return ResultadoHerramienta(
-                ok=False,
-                errores=[f"No se encontró una poción de curación en el inventario de {ficha.id}."],
-            )
-
-        obj = inventario[obj_idx]
-        cantidad_antes = obj["cantidad"]
-
-        # Determinar curación: explícita o 2d4+2
-        curacion_formula = None
-        curacion_tirada = None
-        if cantidad_curacion is None:
-            tirada = tirar_dados("2d4+2")
-            cantidad_curacion = tirada.total
-            curacion_formula = "2d4+2"
-            curacion_tirada = {
-                "dados": tirada.dados,
-                "modificador": tirada.modificador,
-                "total": tirada.total,
-            }
-
-        # Consumir 1 unidad
-        if cantidad_antes <= 1:
-            inventario.pop(obj_idx)
-        else:
-            inventario[obj_idx]["cantidad"] -= 1
-        cantidad_despues = cantidad_antes - 1
-
-        # Aplicar curación
-        hp_antes = ficha.hp_actual
-        hp_despues = min(ficha.hp_max, hp_antes + cantidad_curacion)
-        curacion_aplicada = hp_despues - hp_antes
-
-        # Estado vital antes
-        exitos_antes = getattr(ficha, "salvaciones_muerte_exitos", 0)
-        fallos_antes = getattr(ficha, "salvaciones_muerte_fallos", 0)
-        estabilizado_antes = getattr(ficha, "estabilizado", False)
-        ev_antes = estado_vital(
-            hp_antes, ficha.hp_max, exitos_antes, fallos_antes, estabilizado_antes
+        resultado, actualizada, eventos = _calcular_usar_consumible_curacion(
+            self.gestor, args, nombre=self.nombre
         )
+        if actualizada is not None:
+            self._persistir(args["campaña_id"], actualizada, eventos)
+        return resultado
 
-        # Construir nueva ficha con HP e inventario actualizados
-        dump = ficha.model_dump()
-        dump["hp_actual"] = hp_despues
-        dump["inventario"] = inventario
 
-        # Limpiar estabilización y resetear salvaciones si cura desde 0 HP
-        if hp_antes == 0 and hp_despues > 0:
-            dump["salvaciones_muerte_exitos"] = 0
-            dump["salvaciones_muerte_fallos"] = 0
-            dump["estabilizado"] = False
+def planificar_inventario_anadir(
+    gestor: GestorEstado, ctx: ContextoPlanificacion, inv: Invocacion
+) -> PlanInvocacion:
+    """Planificador PURO de `inventario.añadir` (W9; sólo lee la ficha)."""
+    resultado, actualizada, eventos = _calcular_inventario_anadir(
+        gestor, inv.args_canonicos, nombre="inventario.añadir"
+    )
+    return _plan_inventario(inv, ctx, resultado, actualizada, eventos, nombre="inventario.añadir")
 
-        actualizada = Ficha.model_validate(dump)
 
-        # Estado vital después
-        exitos_despues = getattr(actualizada, "salvaciones_muerte_exitos", 0)
-        fallos_despues = getattr(actualizada, "salvaciones_muerte_fallos", 0)
-        estabilizado_despues = getattr(actualizada, "estabilizado", False)
-        ev_despues = estado_vital(
-            hp_despues, actualizada.hp_max, exitos_despues, fallos_despues, estabilizado_despues
+def planificar_inventario_quitar(
+    gestor: GestorEstado, ctx: ContextoPlanificacion, inv: Invocacion
+) -> PlanInvocacion:
+    """Planificador PURO de `inventario.quitar` (W9; sólo lee la ficha)."""
+    resultado, actualizada, eventos = _calcular_inventario_quitar(
+        gestor, inv.args_canonicos, nombre="inventario.quitar"
+    )
+    return _plan_inventario(inv, ctx, resultado, actualizada, eventos, nombre="inventario.quitar")
+
+
+def planificar_inventario_equipar(
+    gestor: GestorEstado, ctx: ContextoPlanificacion, inv: Invocacion
+) -> PlanInvocacion:
+    """Planificador PURO de `inventario.equipar` (W9; sólo lee la ficha)."""
+    resultado, actualizada, eventos = _calcular_inventario_equipar(
+        gestor,
+        inv.args_canonicos,
+        nombre="inventario.equipar",
+        equipar=True,
+        tipo_evento="objeto_equipado",
+    )
+    return _plan_inventario(inv, ctx, resultado, actualizada, eventos, nombre="inventario.equipar")
+
+
+def planificar_inventario_desequipar(
+    gestor: GestorEstado, ctx: ContextoPlanificacion, inv: Invocacion
+) -> PlanInvocacion:
+    """Planificador PURO de `inventario.desequipar` (W9; sólo lee la ficha)."""
+    resultado, actualizada, eventos = _calcular_inventario_equipar(
+        gestor,
+        inv.args_canonicos,
+        nombre="inventario.desequipar",
+        equipar=False,
+        tipo_evento="objeto_desequipado",
+    )
+    return _plan_inventario(
+        inv, ctx, resultado, actualizada, eventos, nombre="inventario.desequipar"
+    )
+
+
+def planificar_usar_consumible_curacion(
+    gestor: GestorEstado, ctx: ContextoPlanificacion, inv: Invocacion
+) -> PlanInvocacion:
+    """Planificador PURO de `inventario.usar_consumible_curacion` (W9).
+
+    Multi-evento: UNA transición de ficha con DOS eventos sellados en el mismo plan.
+    """
+    resultado, actualizada, eventos = _calcular_usar_consumible_curacion(
+        gestor, inv.args_canonicos, nombre="inventario.usar_consumible_curacion"
+    )
+    return _plan_inventario(
+        inv,
+        ctx,
+        resultado,
+        actualizada,
+        eventos,
+        nombre="inventario.usar_consumible_curacion",
+    )
+
+
+def _plan_inventario(
+    inv: Invocacion,
+    ctx: ContextoPlanificacion,
+    resultado: ResultadoHerramienta,
+    actualizada: Ficha | None,
+    eventos: list[Evento],
+    *,
+    nombre: str,
+) -> PlanInvocacion:
+    """Ensambla el plan puro: 0 efectos si fallo, 1 transición de ficha si muta."""
+    if not resultado.ok or actualizada is None:
+        return plan_dominio(
+            tool=inv.tool_name,
+            args_canonicos=inv.args_canonicos,
+            ctx=ctx,
+            ok=False,
+            datos={},
+            errores=resultado.errores,
         )
+    dominio = transicion_ficha(
+        inv.args_canonicos["campaña_id"],
+        actualizada,
+        tuple(eventos),
+        nombre=nombre,
+    )
+    return plan_dominio(
+        tool=inv.tool_name,
+        args_canonicos=inv.args_canonicos,
+        ctx=ctx,
+        ok=True,
+        datos=resultado.datos,
+        errores=resultado.errores,
+        dominios=(dominio,),
+    )
 
-        # Los dos hechos de un mismo consumo (se consume el objeto y se cura el HP)
-        # se comitan con la ficha en **una** transición: dos escrituras de la misma
-        # ficha serían dos oportunidades de quedarse a medias.
-        self._comitar(
-            campaña_id,
-            actualizada,
-            "consumible_usado",
-            {
-                "personaje_id": ficha.id,
-                "objeto_id": obj["id"],
-                "item_nombre": obj["nombre"],
-                "cantidad_consumida": 1,
-                "cantidad_antes": cantidad_antes,
-                "cantidad_despues": cantidad_despues,
-                "motivo": motivo,
-            },
-            eventos_extra=[
-                self._evento(
-                    "curacion_aplicada",
-                    {
-                        "cantidad": cantidad_curacion,
-                        "curacion_aplicada": curacion_aplicada,
-                        "hp_antes": hp_antes,
-                        "hp_despues": hp_despues,
-                        "fuente": obj["nombre"],
-                        "formula": curacion_formula,
-                        "motivo": motivo,
-                    },
-                )
-            ],
-        )
 
-        data: dict[str, Any] = {
-            "personaje_id": ficha.id,
-            "item_nombre": obj["nombre"],
-            "consumido": True,
-            "cantidad_consumida": 1,
-            "hp_antes": hp_antes,
-            "hp_despues": hp_despues,
-            "hp_max": actualizada.hp_max,
-            "curacion_solicitada": cantidad_curacion,
-            "curacion_aplicada": curacion_aplicada,
-            "fuente": obj["nombre"],
-            "inventario_actualizado": True,
-            "estado_vital_antes": ev_antes,
-            "estado_vital_despues": ev_despues,
-            "estabilizado": estabilizado_despues,
-            "salvaciones_muerte": {
-                "exitos": exitos_despues,
-                "fallos": fallos_despues,
-            },
-            "motivo": motivo,
-        }
+def crear_planificador_inventario_anadir(gestor: GestorEstado) -> PlanificadorTool:
+    return lambda ctx, inv: planificar_inventario_anadir(gestor, ctx, inv)
 
-        if curacion_formula is not None:
-            data["curacion_formula"] = curacion_formula
-            data["curacion_tirada"] = curacion_tirada
 
-        return ResultadoHerramienta(ok=True, datos=data)
+def crear_planificador_inventario_quitar(gestor: GestorEstado) -> PlanificadorTool:
+    return lambda ctx, inv: planificar_inventario_quitar(gestor, ctx, inv)
+
+
+def crear_planificador_inventario_equipar(gestor: GestorEstado) -> PlanificadorTool:
+    return lambda ctx, inv: planificar_inventario_equipar(gestor, ctx, inv)
+
+
+def crear_planificador_inventario_desequipar(gestor: GestorEstado) -> PlanificadorTool:
+    return lambda ctx, inv: planificar_inventario_desequipar(gestor, ctx, inv)
+
+
+def crear_planificador_usar_consumible_curacion(gestor: GestorEstado) -> PlanificadorTool:
+    return lambda ctx, inv: planificar_usar_consumible_curacion(gestor, ctx, inv)
 
 
 def crear_tools_inventario(

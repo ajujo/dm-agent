@@ -1,0 +1,732 @@
+"""Turno durable productivo (W9): NORMAL / TOOL / CONTROL_* sobre el coordinador.
+
+Este módulo es el **consumer productivo** de las capas ya cerradas:
+
+- **W4** `CoordinadorUnidad` (BEGIN/JOIN, productores, recovery, clean-abort);
+- **W5** COMMIT (`preparar_commit`/`commit_unidad`) y `turno.confirmar` **INTERNAL**
+  (el coordinador la despacha por la vía programática; el bucle **nunca** la llama por
+  `dispatch_api` EXTERNAL, NK11.1/NK11.8);
+- **W6** productores físicos `S`/`N`/`E`/CREATE;
+- **W7** `LLMToolBatch` + `ToolInvocationPlan` + `RegistroPlanificadores` + recovery;
+- **W8a/W8b** FASE 0 (schema/capacidad/binding) y el gate `INTERNAL`.
+
+**Frontera de la wave.** W9 **conecta** estas capas al bucle: FASE 0 antes del BEGIN,
+`BEGIN` externo único, `ctx.tx` compartido por el turno, batch durable del LLM, plan por
+invocación, APPLY ruteado, `S.tool_result` desde la receta, cierre de ejecución y COMMIT.
+**No** reimplementa ninguna de esas autoridades.
+
+**Boundary honesto (bloque C/D).** El kernel exige que **toda** escritura real de una tool
+aparezca preinscrita como `EfectoPersistido` (NK4.7-quater). W7 extrajo los primeros
+planificadores **puros** (`consecuencia.resolver_caida`, `exploracion.resolver_accion`,
+`exploracion.tirada_habilidad`, `escena.transicionar`) y W9 completó el routing de las tools
+`PUBLIC` mutantes reales. Una tool **sin planificador puro** (nueva, no registrada) no puede
+sellar su `S.tool_result` antes de ejecutarla; el kernel (NK4.7-bis regla 8) manda **STOP**
+en ese caso. Aquí se materializa como `ErrorImpactoArquitecturaPlan`: la unidad **no** se abre
+con una tool no separable, en vez de mutar por una vía oculta.
+
+Autoridad: kernel R1-05 NK3/NK3-ter/NK4.6/NK4.7-bis/NK4.8/NK8.2/NK8.4/NK11.1/NK11.8/NK9;
+PLAN §W9.
+"""
+
+from __future__ import annotations
+
+import json
+from datetime import UTC, datetime
+from pathlib import Path
+from typing import Any
+
+from pydantic import ValidationError
+
+from dm_agent.esquemas.unidad import FaseEjecucion, Invocacion
+from dm_agent.estado.commit import ErrorCommit
+from dm_agent.estado.coordinador import (
+    CoordinadorUnidad,
+    EjecutorReplayReal,
+    ErrorUnidadDesincronizada,
+    Llamador,
+)
+from dm_agent.estado.gestor import (
+    ErrorEstadoInvalido,
+    ErrorEstadoNoEncontrado,
+    GestorEstado,
+)
+from dm_agent.estado.planificacion import (
+    ContextoPlanificacion,
+    ErrorPlanificacionUnidad,
+    LlamadaLLM,
+    PlanInvocacion,
+    RegistroPlanificadores,
+    construir_llm_tool_batch,
+)
+from dm_agent.herramientas.base import CAPACIDAD_INTERNAL, capacidad_de
+from dm_agent.herramientas.planificadores import crear_registro_planificadores
+from dm_agent.herramientas.planificadores_lectura import crear_registro_planificadores_lectura
+from dm_agent.herramientas.registro import HerramientaNoRegistrada
+from dm_agent.nucleo.binding_campana import validar_binding_de_despacho
+
+__all__ = [
+    "ErrorTurnoDurable",
+    "ErrorImpactoArquitecturaPlan",
+    "TurnoDurable",
+]
+
+
+class ErrorTurnoDurable(Exception):
+    """Error base del turno durable (W9)."""
+
+
+class ErrorImpactoArquitecturaPlan(ErrorTurnoDurable):
+    """Una tool mutante real no es separable PLAN→APPLY (NK4.7-bis regla 8).
+
+    `TOOL PLAN ARCHITECTURE IMPACT SUSPECTED`: se nombra la herramienta concreta y se
+    **fail-closed** (cero mutación oculta), en vez de dejar que un writer directo burle el
+    plan. No es una degradación silenciosa: la unidad no se abre.
+    """
+
+    def __init__(self, tool: str) -> None:
+        self.tool = tool
+        super().__init__(
+            f"TOOL PLAN ARCHITECTURE IMPACT SUSPECTED: la tool {tool!r} no tiene planificador "
+            "puro y su APPLY no puede separarse de su resultado sin cambiar el comportamiento "
+            "de producto (NK4.7-bis regla 8). Toda `PUBLIC` mutante real está ruteada por un "
+            "planificador puro; una tool nueva sin planner es de su propia wave. Fail-closed: "
+            "cero mutación oculta."
+        )
+
+
+#: Mensaje de cierre cuando el modelo alcanza el máximo de iteraciones sin respuesta.
+_AVISO_LIMITE = (
+    "[El Director se ha enredado resolviendo herramientas y ha alcanzado el límite de "
+    "iteraciones en este turno. Reformula tu acción.]"
+)
+#: Mensaje seguro para una respuesta vacía sin tool calls (F6.3-B).
+_AVISO_VACIO = (
+    "No he recibido una respuesta útil del modelo ni se ha ejecutado ninguna herramienta. "
+    "Repite la instrucción de forma más directa o usa una sola herramienta."
+)
+
+
+def _ahora() -> str:
+    """Timestamp sellado **una vez** para el plan/commit (nunca deriva identidad, NK1.10)."""
+    return datetime.now(UTC).isoformat()
+
+
+class TurnoDurable:
+    """Orquesta una unidad durable (NORMAL / TOOL / CONTROL_*) sobre el coordinador.
+
+    Una instancia por campaña (sin estado global). El `agente` es el `AgenteDM` del bucle:
+    aporta el `cliente`, la `sesion`, la selección de tools y la construcción de `messages`
+    (memoria narrativa + contexto operativo). El turno durable **no** duplica esa lógica.
+    """
+
+    def __init__(
+        self,
+        *,
+        raiz_storage: Path | str,
+        campaña_id: str,
+        gestor: GestorEstado,
+        agente: Any,
+        planificadores: RegistroPlanificadores | None = None,
+        entidades: Any | None = None,
+        combate: Any | None = None,
+        resumidor: Any | None = None,
+        cierre: Any | None = None,
+        dir_sesiones: Path | str | None = None,
+    ) -> None:
+        self.raiz = Path(raiz_storage)
+        self.campaña_id = campaña_id
+        self.gestor = gestor
+        self.agente = agente
+        self._entidades = entidades
+        self._combate = combate
+        self._resumidor = resumidor
+        self._cierre = cierre
+        self._dir_sesiones = dir_sesiones
+        # Registro combinado: planificadores puros reales (W7 + W9) + planificadores
+        # read-only (W9). Toda tool `PUBLIC` con planificador tiene routing normativo;
+        # las que no lo tienen se rechazan en la admisión de la respuesta (D-W9-03).
+        self.planificadores = planificadores or self._registro_planificadores(gestor, agente)
+
+    def _registro_planificadores(self, gestor: GestorEstado, agente: Any) -> RegistroPlanificadores:
+        """Fusiona los planificadores mutantes W7/W9 con los read-only W9."""
+        base = crear_registro_planificadores(
+            gestor,
+            entidades=self._entidades,
+            combate=self._combate,
+            resumidor=self._resumidor,
+            cierre=self._cierre,
+            dir_sesiones=self._dir_sesiones,
+        )
+        registro = getattr(agente, "registro", None)
+        if registro is not None:
+            for nombre, planificador in crear_registro_planificadores_lectura(registro).items():
+                base.registrar(nombre, planificador)
+        return base
+
+    # -- disponibilidad / autoridad de sesión -------------------------------- #
+
+    def disponible(self) -> bool:
+        """¿Está el storage listo para el camino durable (M v2 con sesión ligada)?
+
+        Sin `M` v2 confirmado no hay ancla de commit: ese arranque es de **W11**
+        (bootstrap/reconciliación). W9 **no** adelanta W11: cuando no hay `M`, el bucle
+        conserva el camino previo (documentado en el borde).
+        """
+        try:
+            m = self.gestor.cargar_estado_partida(self.campaña_id)
+        except (ErrorEstadoInvalido, ErrorEstadoNoEncontrado, ValidationError, OSError, ValueError):
+            # M ausente/ilegible ⇒ no disponible: el arranque (bootstrap) es de W11.
+            return False
+        return m.version_schema == 2 and bool(m.sesion_id)
+
+    def _sesion_id(self) -> str:
+        m = self.gestor.cargar_estado_partida(self.campaña_id)
+        sid = m.sesion_id
+        if not sid:
+            raise ErrorTurnoDurable(
+                "M.sesion_id es None: no hay sesión objetivo durable (W11 bootstrap)"
+            )
+        return sid
+
+    def _coordinador(self) -> CoordinadorUnidad:
+        registro = getattr(self.agente, "registro", None)
+        return CoordinadorUnidad(
+            self.raiz,
+            self.campaña_id,
+            ejecutor_replay=EjecutorReplayReal(self.raiz, self.campaña_id),
+            # F-07: el COMMIT usa la seam INTERNAL del registro (NK11.8), no una
+            # instanciación directa de `TurnoConfirmar`.
+            despachador_interno=(registro.dispatch_interno if registro is not None else None),
+        )
+
+    def _commit(self, co: CoordinadorUnidad, *, timestamp: str) -> None:
+        """COMMIT de la unidad, traduciendo el fail-closed a `ErrorTurnoDurable` (M1).
+
+        NK11.9: un `RECOVERY_REQUIRED`/fail-closed **de unidad** en caliente no mata el
+        REPL. Los errores del seam de commit (`ErrorCommit`, que incluye
+        `ErrorPrepareIlegal`) y la desincronización CURRENT se traducen a la
+        representación recuperable de W9 conservando `__cause__`; el pending y el
+        estado durable quedan intactos (cero escrituras). No se captura `ErrorUnidad`
+        en bloque (no se ocultan bugs de programación, §28).
+        """
+        try:
+            co.commit_unidad(co.leer_unidad(), timestamp=timestamp)
+        except (ErrorCommit, ErrorUnidadDesincronizada) as exc:
+            raise ErrorTurnoDurable(
+                f"commit de la unidad no concluyó: {exc} (fail-closed, NK11.9)"
+            ) from exc
+
+    # -- entrada productiva: NORMAL ------------------------------------------ #
+
+    def ejecutar_normal(self, entrada_usuario: str, *, timestamp: str | None = None) -> str:
+        """Turno conversacional `NORMAL` (NK8.4): BEGIN → … → COMPLETA → COMMIT.
+
+        - FASE 0: el texto del usuario no es una tool call; no hay schema que validar. La
+          validación de schema por `ToolCall` del LLM es `JOIN-FASE-0` (en `_aplicar_llm`).
+        - `BEGIN NORMAL` **externo único**; una `U` previa pendiente se recupera antes
+          (W9 recovery del propio turno, no el arranque de W11).
+        - `S.user` por el producer; bucle del modelo con batch durable; `S.assistant`;
+          cierre de ejecución; COMMIT (`turno := turno_base + 1`).
+        """
+        ts = timestamp or _ahora()
+        co = self._coordinador()
+        self._recuperar_pendiente(co)
+        sid = self._sesion_id()
+        tx = co.begin_unidad(
+            "NORMAL",
+            sesion_predecesora_id=sid,
+            sesion_objetivo_id=sid,
+            llamador=Llamador.EXTERNO,
+        )
+        ctx = co.contexto
+        assert ctx is not None
+        co.producir_efecto(co.preparar_s_user(entrada_usuario, timestamp=ts, session_id=sid))
+        final = self._bucle_llm(co, sid, entrada_usuario, ts)
+        co.producir_efecto(co.preparar_s_assistant(final, timestamp=ts, session_id=sid))
+        co.cerrar_ejecucion(co.leer_unidad())
+        self._commit(co, timestamp=ts)
+        del tx
+        return final
+
+    def _bucle_llm(self, co: CoordinadorUnidad, sid: str, entrada_usuario: str, ts: str) -> str:
+        """Bucle del modelo del turno `NORMAL`: 0..N rondas con tool calls (F-08).
+
+        Cada respuesta del LLM con `tool_calls` publica **un** `LLMToolBatch` durable en
+        `U.tool_batches` (append-only, orden de round); la lista y el orden de
+        `tool_calls` quedan fijados durablemente antes de la primera tool call. El bucle
+        termina cuando el modelo responde **sin** `tool_calls` (assistant final). El
+        recovery de un batch ya durable continúa sin re-llamar al LLM (NK4.7-bis).
+        """
+        agente = self.agente
+        # El camino durable apenda `S` por el coordinador: refrescar la vista en memoria
+        # antes de construir el historial del modelo (si no, se reenviaría una vista stale).
+        agente.sesion.invalidar_cache()
+        tools = agente._tools_para_turno(entrada_usuario)
+        messages = agente._messages_base()
+        for iteracion in range(agente.max_iter_turno):
+            resp = agente.cliente.chat(messages, tools=tools)
+            if not resp.tiene_tool_calls:
+                content = (resp.content or "").strip()
+                if not content:
+                    content = _AVISO_VACIO
+                return content
+            # Admisión de la respuesta ANTES de publicar su batch (FASE 0 + planabilidad,
+            # D-W9-03): si **alguna** invocación no es admisible no se publica ningún
+            # batch durable (rechazo de respuesta completa), de modo que nunca queda un
+            # batch con una invocación sin plan que bloquee al siguiente. Cero mutación
+            # durable de esa respuesta (la decisión es pura, sin escrituras).
+            rechazo = self._admitir_respuesta(co, resp)
+            if rechazo is not None:
+                messages.append(
+                    {
+                        "role": "assistant",
+                        "content": resp.content,
+                        "tool_calls": [
+                            {
+                                "id": tc.id,
+                                "type": "function",
+                                "function": {
+                                    "name": tc.nombre_api,
+                                    "arguments": tc.argumentos_json,
+                                },
+                            }
+                            for tc in resp.tool_calls
+                        ],
+                    }
+                )
+                for tc, error in zip(resp.tool_calls, rechazo, strict=True):
+                    messages.append(
+                        {
+                            "role": "tool",
+                            "tool_call_id": tc.id or tc.nombre_api,
+                            "name": tc.nombre_api,
+                            "content": json.dumps(error, ensure_ascii=False),
+                        }
+                    )
+                continue
+            # Cada ronda con tool_calls publica su propio batch durable (F-08). La
+            # `response_identity` (= ordinal de iteración dentro de la unidad) distingue
+            # batches; un retry de la MISMA respuesta reusa el mismo `batch_id`.
+            batch = self._publicar_batch(co, resp, iteracion)
+            messages.append(
+                {
+                    "role": "assistant",
+                    "content": resp.content,
+                    "tool_calls": [
+                        {
+                            "id": tc.id,
+                            "type": "function",
+                            "function": {"name": tc.nombre_api, "arguments": tc.argumentos_json},
+                        }
+                        for tc in resp.tool_calls
+                    ],
+                }
+            )
+            for inv in batch.invocaciones:
+                resultado = self._aplicar_invocacion(co, inv, sid, ts)
+                messages.append(
+                    {
+                        "role": "tool",
+                        "tool_call_id": inv.model_tool_call_id or inv.invocation_id,
+                        "name": inv.tool_name,
+                        "content": json.dumps(resultado, ensure_ascii=False),
+                    }
+                )
+        return _AVISO_LIMITE
+
+    # -- entrada productiva: TOOL (/tool) ------------------------------------ #
+
+    def ejecutar_tool(
+        self,
+        nombre_api: str,
+        argumentos: dict[str, Any],
+        *,
+        timestamp: str | None = None,
+    ) -> dict[str, Any]:
+        """Unidad `TOOL` de un `/tool` directo (NK8.4): **siempre** abre unidad.
+
+        Mute o no, un `/tool` registra `tool_call`/`tool_result`; su `turno := turno_base`
+        (no es turno conversacional). FASE 0 se aplica en el borde del bucle (W8a/W8b)
+        antes del BEGIN; aquí se asume ya validada.
+        """
+        ts = timestamp or _ahora()
+        co = self._coordinador()
+        self._recuperar_pendiente(co)
+        sid = self._sesion_id()
+        co.begin_unidad(
+            "TOOL",
+            sesion_predecesora_id=sid,
+            sesion_objetivo_id=sid,
+            llamador=Llamador.EXTERNO,
+        )
+        batch = construir_llm_tool_batch(
+            campaña_id=self.campaña_id,
+            turno_tx_id=co.leer_unidad().turno_tx_id,
+            response_identity="tool-directo",
+            llamadas=[
+                LlamadaLLM(
+                    tool_name=nombre_api, args_canonicos=dict(argumentos), model_tool_call_id=None
+                )
+            ],
+        )
+        co.publicar_tool_batch(batch)
+        inv = batch.invocaciones[0]
+        resultado = self._aplicar_invocacion(co, inv, sid, ts)
+        co.cerrar_ejecucion(co.leer_unidad())
+        self._commit(co, timestamp=ts)
+        return resultado
+
+    # -- entradas productivas: CONTROL_NUEVA / CONTROL_CIERRE ---------------- #
+
+    def ejecutar_control_nueva(self, *, timestamp: str | None = None) -> str:
+        """`CONTROL_NUEVA` (`/nueva`, NK8.4): crea la sesión objetivo y la activa.
+
+        `sesion_id` planificado por el protocolo (no por el reloj); la `CREATE_BACKED` es
+        el efecto especial requerido; `turno := turno_base` (no es turno conversacional).
+        Devuelve el id de la sesión nueva.
+        """
+        import uuid
+
+        ts = timestamp or _ahora()
+        co = self._coordinador()
+        self._recuperar_pendiente(co)
+        predecesora = self._sesion_id()
+        sesion_nueva = "sesion-" + uuid.uuid4().hex
+        co.begin_unidad(
+            "CONTROL_NUEVA",
+            sesion_predecesora_id=predecesora,
+            sesion_objetivo_id=sesion_nueva,
+            llamador=Llamador.EXTERNO,
+        )
+        co.producir_efecto(
+            co.preparar_create(
+                ruta=f"sesiones/{sesion_nueva}.jsonl",
+                id_esperado=sesion_nueva,
+                timestamp=ts,
+            )
+        )
+        co.cerrar_ejecucion(co.leer_unidad())
+        self._commit(co, timestamp=ts)
+        return sesion_nueva
+
+    def ejecutar_control_cierre(self, entradas: list[Any], *, timestamp: str | None = None) -> None:
+        """`CONTROL_CIERRE` (`/cerrar`, NK8.4): 2 × entrada narrativa + COMMIT.
+
+        Cada entrada es una operación `APPEND_BACKED` con su `PruebaAppend` completa
+        (bytes y `timestamp` sellados ANTES del efecto). `turno := turno_base`.
+        """
+        ts = timestamp or _ahora()
+        co = self._coordinador()
+        self._recuperar_pendiente(co)
+        sid = self._sesion_id()
+        co.begin_unidad(
+            "CONTROL_CIERRE",
+            sesion_predecesora_id=sid,
+            sesion_objetivo_id=sid,
+            llamador=Llamador.EXTERNO,
+        )
+        for entrada in entradas:
+            co.producir_efecto(co.preparar_n(entrada))
+        co.cerrar_ejecucion(co.leer_unidad())
+        self._commit(co, timestamp=ts)
+
+    # -- batch / plan / APPLY ------------------------------------------------- #
+
+    def _publicar_batch(self, co: CoordinadorUnidad, resp: Any, iteracion: int) -> Any:
+        """PUBLICA el `LLMToolBatch` durable de la respuesta del LLM (NK4.7-bis paso 0).
+
+        `response_identity` = ordinal de iteración **dentro de la unidad** (estable para
+        retry de la MISMA respuesta, distinto para otra): nunca `uuid4`/reloj/`hash()`.
+        """
+        llamadas = [
+            LlamadaLLM(
+                tool_name=tc.nombre_api,
+                args_canonicos=dict(tc.argumentos),
+                model_tool_call_id=tc.id or None,
+            )
+            for tc in resp.tool_calls
+        ]
+        batch = construir_llm_tool_batch(
+            campaña_id=self.campaña_id,
+            turno_tx_id=co.leer_unidad().turno_tx_id,
+            response_identity=f"iter-{iteracion}",
+            llamadas=llamadas,
+        )
+        co.publicar_tool_batch(batch)
+        return batch
+
+    def _aplicar_invocacion(
+        self, co: CoordinadorUnidad, inv: Invocacion, sid: str, ts: str
+    ) -> dict[str, Any]:
+        """JOIN-FASE-0 → PLAN (puro) → publicar plan durable → APPLY (W7/W9).
+
+        `JOIN-FASE-0` (NK11.1): en el despacho de **cada** `ToolCall` del modelo y antes
+        de **cualquier** efecto de esa tool: resolución por el mismo registro → capacidad
+        (bloque B) → schema (bloque A, mismo validador W8a) → binding (bloque C). Si falla
+        ⇒ `ok=False` **sin** INTENT, **sin** suboperación y **sin** efecto; la unidad sigue.
+
+        Si pasa: PLAN puro → plan durable → `ejecutar_invocacion`. El `S.tool_result`
+        **no** se reconstruye: sale de la receta pre-sellada del plan. Una invocación sin
+        planificador puro es fail-closed (`ErrorImpactoArquitecturaPlan`).
+        """
+        fallo = self._join_fase_0(co, inv.tool_name, inv.args_canonicos)
+        if fallo is not None:
+            return fallo
+        # Retry/recovery: si el plan durable YA existe, NO se vuelve a planificar. El
+        # planner puro puede consumir RNG/LLM (sellados en la receta); re-invocarlo en un
+        # retry produciría bytes distintos y violaría §47/§52 (no reroll / 0 LLM extra).
+        u = co.leer_unidad()
+        plan_durable = next((p for p in u.tool_plans if p.invocation_id == inv.invocation_id), None)
+        if plan_durable is None:
+            planificador = self._planificador_para(inv)
+            if planificador is None:
+                raise ErrorImpactoArquitecturaPlan(inv.tool_name)
+            ctx = co.contexto
+            assert ctx is not None
+            ctx_plan = ContextoPlanificacion(
+                self.campaña_id,
+                u.turno_tx_id,
+                sid,
+                timestamp=ts,
+            )
+            try:
+                plan: PlanInvocacion = planificador(ctx_plan, inv)
+                ctx.publicar_invocacion_planificada(inv, plan)
+            except ErrorPlanificacionUnidad as exc:  # pragma: no cover - fail-closed propagado
+                raise ErrorTurnoDurable(
+                    f"planificación de {inv.tool_name!r} no concluyó: {exc}"
+                ) from exc
+        co.ejecutar_invocacion(inv)
+        # El resultado sale de la receta DURABLE (no de la variable local), para que el
+        # retry devuelva exactamente lo sellado la primera vez.
+        plan_final = next(
+            p for p in co.leer_unidad().tool_plans if p.invocation_id == inv.invocation_id
+        )
+        resultado = plan_final.tool_result_canonico.get("resultado")
+        return resultado if isinstance(resultado, dict) else {"resultado": resultado}
+
+    def _planificador_para(self, inv: Invocacion) -> Any | None:
+        """Planificador puro de la invocación, o `None` si no está migrada (W7/W9).
+
+        El vocabulario de la invocación es el **nombre API** (NK4.7-bis: `tool_name` es
+        `nombre_api`); el `RegistroPlanificadores` interno está keyed por **nombre
+        interno**. W9 resuelve el puente por el **mismo** registro (sin lista paralela) y
+        devuelve el planificador; el `plan.tool` que produce sigue siendo el nombre API
+        (lo sella `plan_desde_calculo` con `inv.tool_name`).
+        """
+        registro_herramientas = getattr(self.agente, "registro", None)
+        if registro_herramientas is None:
+            return None
+        try:
+            interno = registro_herramientas.nombre_api_a_interno(inv.tool_name)
+        except HerramientaNoRegistrada:
+            return None
+        if not self.planificadores.contiene(interno):
+            return None
+        return self.planificadores.obtener(interno)
+
+    def _tiene_planificador(self, nombre_api: str) -> bool:
+        """¿La tool (por nombre API) tiene planificador puro registrado? (W9)."""
+        try:
+            interno = self.agente.registro.nombre_api_a_interno(nombre_api)
+        except HerramientaNoRegistrada:
+            return False
+        return self.planificadores.contiene(interno)
+
+    def _admitir_respuesta(self, co: CoordinadorUnidad, resp: Any) -> list[dict[str, Any]] | None:
+        """Admisión atómica de una respuesta del LLM **antes** de publicar su batch.
+
+        FASE 0 read-only (lookup/capacidad/schema/binding, bloques A/B/C) + planabilidad:
+        si **todas** las `tool_calls` pasan, devuelve `None` y el batch puede publicarse.
+        Si alguna falla, devuelve un resultado de error por invocación (rechazo de la
+        respuesta completa) **sin escribir nada**: es la alternativa normativa del
+        prompt §6 a un marcador durable de invocación rechazada (que el kernel no define,
+        §5). No se ejecuta ninguna tool durante la admisión (PLAN puro).
+        """
+        resultados: list[dict[str, Any] | None] = []
+        for tc in resp.tool_calls:
+            fallo = self._join_fase_0(co, tc.nombre_api, dict(tc.argumentos))
+            if fallo is None and not self._tiene_planificador(tc.nombre_api):
+                # Tool sin planificador puro registrado (p. ej. una tool nueva):
+                # fail-closed; cero mutación y el turno continúa. No es un owner futuro.
+                fallo = {
+                    "error": (
+                        f"herramienta sin planificador puro (W9): "
+                        f"{tc.nombre_api} no puede ejecutarse por el camino durable "
+                        "(cero mutación)"
+                    )
+                }
+            resultados.append(fallo)
+        if not any(fallo is not None for fallo in resultados):
+            return None
+        salida: list[dict[str, Any]] = []
+        for fallo in resultados:
+            if fallo is not None:
+                salida.append(fallo)
+            else:
+                salida.append(
+                    {
+                        "error": (
+                            "respuesta rechazada: otra invocación de la misma respuesta no "
+                            "pasó la admisión; no se ejecutó ninguna (cero mutación durable)"
+                        )
+                    }
+                )
+        return salida
+
+    def _join_fase_0(
+        self, co: CoordinadorUnidad, tool_name: str, args_canonicos: dict[str, Any]
+    ) -> dict[str, Any] | None:
+        """Validación pura de FASE 0 de un `ToolCall` del LLM (NK11.1 JOIN-FASE-0).
+
+        Devuelve un resultado de error (`ok=False`) si la tool debe rechazarse sin efecto,
+        o `None` si puede planificarse. Reutiliza el registro y el validador reales
+        (W8a) y el gate de capacidad/binding de W8b: **no** hay un segundo validador ni
+        una segunda lista de nombres.
+        """
+        registro = self.agente.registro
+        try:
+            h = registro.resolver(tool_name)
+        except HerramientaNoRegistrada:
+            return {"error": f"herramienta desconocida: {tool_name}"}
+        if capacidad_de(h) == CAPACIDAD_INTERNAL:
+            # Una tool INTERNAL jamás es invocable por el LLM (NK11.1/NK11.8).
+            return {"error": f"herramienta no accesible: {tool_name}"}
+        validacion = registro.validar_argumentos(tool_name, args_canonicos)
+        if not validacion.ok:
+            return {"error": validacion.mensaje()}
+        binding = validar_binding_de_despacho(
+            args_canonicos,
+            co.contexto,
+            autoridad_registro=getattr(registro, "campaña_autoridad", None),
+        )
+        if not binding.ok:
+            return {"error": binding.mensaje()}
+        return None
+
+    # -- recovery del propio turno (W9) -------------------------------------- #
+
+    def _recovery_planificadores(self) -> Any:
+        """Adaptador de recovery que resuelve el planificador por **nombre API**.
+
+        `U.tool_batches` guarda el `tool_name` API (el que emite el LLM), pero el
+        registro interno está keyed por nombre interno. El camino normal resuelve el
+        puente en `_planificador_para`; la recovery debe hacer lo mismo, o un batch
+        interrumpido entre su publicación y la de su plan no podría continuarse.
+        """
+        turno = self
+
+        class _RegistroPorApi:
+            def planificar(self, ctx: Any, inv: Invocacion) -> PlanInvocacion:
+                # El `tool_name` durable es el nombre API en producto, pero los montajes
+                # de test usan el nombre interno: si el registro ya lo contiene, se usa
+                # directo; si no, se resuelve el puente API→interno.
+                if turno.planificadores.contiene(inv.tool_name):
+                    return turno.planificadores.obtener(inv.tool_name)(ctx, inv)
+                planificador = turno._planificador_para(inv)
+                if planificador is None:
+                    raise ErrorPlanificacionUnidad(
+                        f"no hay planificador puro para {inv.tool_name!r} (fail-closed, W9)"
+                    )
+                return planificador(ctx, inv)
+
+        return _RegistroPorApi()
+
+    def _recuperar_pendiente(self, co: CoordinadorUnidad) -> None:
+        """Si hay una `U` previa pendiente, la recupera antes de abrir una nueva unidad.
+
+        No es el arranque de W11 (sin scan/reconciliación completa): es la recuperación del
+        **turno** cuando el path productivo ya tiene `U`. Re-adjudica los efectos y, si hay
+        batch durable, **continúa** las invocaciones sin volver a llamar al LLM (W7). Si la
+        unidad queda completa, la cierra y commitea; si no, fail-closed.
+        """
+        if not co.ruta_pending.exists():
+            return
+        from dm_agent.estado.coordinador import EstadoRecovery
+
+        # JOIN a la unidad existente (NK3): recuperar es una operación INTERNA sobre la
+        # `U` vigente; sin contexto, los productores de recovery fallarían (NK4.6 regla 6).
+        existente = co.leer_unidad()
+        co.begin_unidad(
+            str(existente.tipo_unidad),
+            sesion_predecesora_id=existente.sesion_predecesora_id,
+            sesion_objetivo_id=existente.sesion_objetivo_id,
+            llamador=Llamador.INTERNO,
+            turno_tx_id_esperado=existente.turno_tx_id,
+        )
+        co.reparar_r0_03()
+        u = co.leer_unidad()
+        for dueno in list(u.operaciones) + list(u.suboperaciones):
+            efecto = dueno.efecto
+            if efecto is None:
+                continue
+            res = co.recover_effect(co.leer_unidad(), efecto.effect_seq)
+            if res.estado is EstadoRecovery.RECOVERY_REQUIRED:
+                raise ErrorTurnoDurable(
+                    f"recovery del turno pendiente no concluyó: {res.motivo} (fail-closed, W9)"
+                )
+        u = co.leer_unidad()
+        if u.tool_batches:
+            try:
+                u = co.reanudar_invocaciones(self._recovery_planificadores())
+            except ErrorPlanificacionUnidad as exc:
+                # F-09: la recovery puede levantar `ErrorPlanificacionUnidad`; se traduce
+                # a `ErrorTurnoDurable` para que el REPL la trate como recuperable
+                # (NK11.9) en lugar de morir con una excepción no capturada. No se declara
+                # éxito, no se borra el pending y no se finge avance: la `U` queda intacta.
+                raise ErrorTurnoDurable(
+                    f"recovery del batch durable no concluyó: {exc} (fail-closed, W9)"
+                ) from exc
+        # Cierre: la unidad puede quedar sin `S.assistant` (un `NORMAL` interrumpido).
+        # NK3-ter regla 5 manda **continuar** el trabajo lógico desde la fase: si todos
+        # los efectos y batches están completos y solo falta el `S.assistant`, se produce
+        # una **nueva inferencia** del modelo (no un replay del batch anterior, F-08) y se
+        # cierra el turno. Otro tipo/fase no terminal se falla cerrado.
+        u = co.leer_unidad()
+        if str(u.fase_ejecucion) == FaseEjecucion.COMPLETA.value:
+            self._commit(co, timestamp=_ahora())
+            return
+        if self._normal_incompleto_por_assistant(u):
+            sid = self._sesion_id()
+            final = self._bucle_llm(co, sid, self._ultimo_user(), _ahora())
+            co.producir_efecto(co.preparar_s_assistant(final, timestamp=_ahora(), session_id=sid))
+            co.cerrar_ejecucion(co.leer_unidad())
+            self._commit(co, timestamp=_ahora())
+            return
+        raise ErrorTurnoDurable(
+            f"turno pendiente con fase {u.fase_ejecucion} no terminal: requiere continuar el "
+            "bucle del modelo; fail-closed en W9 (cero escritura, U intacta)"
+        )
+
+    @staticmethod
+    def _normal_incompleto_por_assistant(u: Any) -> bool:
+        """`NORMAL` en `PRODUCENDO` con `S.user` APPLIED y sin `S.assistant` (F-10)."""
+        if str(u.tipo_unidad) != "NORMAL":
+            return False
+        if str(u.fase_ejecucion) != FaseEjecucion.PRODUCIENDO.value:
+            return False
+        nombres = {op.nombre for op in u.operaciones if op.efecto is not None}
+        if "S.assistant" in nombres:
+            return False
+        return "S.user" in nombres
+
+    def _ultimo_user(self) -> str:
+        """Último contenido `user` del historial (`S` ya aplicado), para el bucle."""
+        self.agente.sesion.invalidar_cache()
+        for ev in reversed(self.agente.sesion.historial()):
+            if ev.get("tipo") == "user":
+                return str(ev.get("content", ""))
+        return ""
+
+    # -- query read-only ------------------------------------------------------ #
+
+    def turno_actual(self) -> int:
+        """Turno conversacional confirmado (`M.turno`)."""
+        return self.gestor.cargar_estado_partida(self.campaña_id).turno
+
+    def fase_unidad(self) -> str | None:
+        """Fase durable de la unidad en curso, si existe (para instrumentación/tests)."""
+        co = self._coordinador()
+        if not co.ruta_pending.exists():
+            return None
+        return str(co.leer_unidad().fase_ejecucion)

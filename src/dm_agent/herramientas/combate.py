@@ -76,16 +76,55 @@ from dm_agent.esquemas.combate import (
 )
 from dm_agent.esquemas.evento import Evento, crear_evento
 from dm_agent.esquemas.ficha import Ficha
+from dm_agent.esquemas.unidad import Invocacion
 from dm_agent.estado.combate import ErrorCombateNoEncontrado, GestorCombateNarrativo
 from dm_agent.estado.eventos import RegistroEventosEstado
 from dm_agent.estado.gestor import ErrorEstado, ErrorEstadoNoEncontrado, GestorEstado
+from dm_agent.estado.planificacion import ContextoPlanificacion, PlanificadorTool, PlanInvocacion
 from dm_agent.estado.transicion import GestorTransiciones
 from dm_agent.herramientas.base import ResultadoHerramienta
 from dm_agent.herramientas.dados import tirar as tirar_dados
 from dm_agent.herramientas.hp_xp import estado_vital
+from dm_agent.herramientas.planificadores_dominio import (
+    plan_dominio,
+    transicion_combate,
+    transicion_ficha,
+)
 from dm_agent.nucleo.mutaciones import MutadorCombate, MutadorFicha
 
 _ACTOR_DM = "dm"
+
+
+def _evento(nombre: str, tipo: str, objetivo: str | None, motivo: str | None, datos: Any) -> Evento:
+    """Evento canónico de combate (espejo puro de `_ToolCombateBase._evento`).
+
+    `actor` y `tool` los fija la familia, no cada call site: si un evento de combate
+    pudiera registrar otro actor según quién lo escribiera, el log no diría nada
+    fiable. `motivo` se pasa como campo de primer nivel.
+    """
+    return crear_evento(
+        tipo,
+        actor=_ACTOR_DM,
+        objetivo=objetivo,
+        tool=nombre,
+        motivo=motivo,
+        datos=datos,
+    )
+
+
+def _cargar_combate(
+    gestor: GestorCombateNarrativo, campaña_id: str | None, combate_id: str | None
+) -> tuple[CombateNarrativo | None, ResultadoHerramienta | None]:
+    """Carga pura de un combate (espejo de `_ToolCombateBase._cargar`)."""
+    if not campaña_id or not combate_id:
+        return None, ResultadoHerramienta(
+            ok=False, errores=["faltan 'campaña_id' y/o 'combate_id'"]
+        )
+    try:
+        return gestor.cargar(campaña_id, combate_id), None
+    except ErrorCombateNoEncontrado:
+        return None, ResultadoHerramienta(ok=False, errores=[f"combate no existe: {combate_id!r}"])
+
 
 _PROPS_ENEMIGO: dict[str, Any] = {
     "id": {"type": "string"},
@@ -448,6 +487,67 @@ class _ToolCombateBase:
             )
 
 
+def _calcular_iniciar(
+    gestor: GestorCombateNarrativo, args: dict[str, Any], *, nombre: str
+) -> tuple[ResultadoHerramienta, CombateNarrativo | None, list[Evento], dict[str, Any] | None]:
+    """Cálculo PURO de `combate.iniciar` (PLAN; no escribe)."""
+    campaña_id = args.get("campaña_id")
+    personaje_id = args.get("personaje_id")
+    if not campaña_id or not personaje_id:
+        return (
+            ResultadoHerramienta(ok=False, errores=["faltan 'campaña_id' y/o 'personaje_id'"]),
+            None,
+            [],
+            None,
+        )
+
+    activo = gestor.cargar_activo(campaña_id)
+    if activo is not None and activo.estado not in ("terminado", "cancelado"):
+        return (
+            ResultadoHerramienta(
+                ok=False,
+                errores=[
+                    f"ya hay un combate activo en {campaña_id!r}: {activo.id!r} "
+                    f"(estado={activo.estado!r}); termínalo antes de iniciar otro"
+                ],
+            ),
+            None,
+            [],
+            None,
+        )
+
+    try:
+        enemigos = [EnemigoCombate.model_validate(e) for e in args.get("enemigos", [])]
+        combate = CombateNarrativo(
+            id=_generar_id_combate(),
+            campaña_id=campaña_id,
+            sesion_id=args.get("sesion_id"),
+            personaje_id=personaje_id,
+            estado="activo",
+            descripcion_escena=args.get("descripcion_escena", ""),
+            enemigos=enemigos,
+        )
+    except ValidationError as e:
+        return ResultadoHerramienta(ok=False, errores=_errores_validacion(e)), None, [], None
+
+    evento = _evento(
+        nombre,
+        "combate_iniciado",
+        combate.id,
+        None,
+        {
+            "campaña_id": campaña_id,
+            "combate_id": combate.id,
+            "personaje_id": personaje_id,
+            "num_enemigos": len(combate.enemigos),
+        },
+    )
+    resultado = ResultadoHerramienta(ok=True, datos={"combate": combate.model_dump(mode="json")})
+    # `marcar` se aplica antes del append y la reparación lo replaya incondicional.
+    referencia = {"accion": "marcar", "combate_id": combate.id}
+    return resultado, combate, [evento], referencia
+
+
 class _ToolIniciar(_ToolCombateBase):
     nombre = "combate.iniciar"
     descripcion = (
@@ -469,59 +569,14 @@ class _ToolIniciar(_ToolCombateBase):
     }
 
     def ejecutar(self, ctx: Any, **args: Any) -> ResultadoHerramienta:
-        campaña_id = args.get("campaña_id")
-        personaje_id = args.get("personaje_id")
-        if not campaña_id or not personaje_id:
-            return ResultadoHerramienta(
-                ok=False, errores=["faltan 'campaña_id' y/o 'personaje_id'"]
-            )
-
-        activo = self.gestor.cargar_activo(campaña_id)
-        if activo is not None and activo.estado not in ("terminado", "cancelado"):
-            return ResultadoHerramienta(
-                ok=False,
-                errores=[
-                    f"ya hay un combate activo en {campaña_id!r}: {activo.id!r} "
-                    f"(estado={activo.estado!r}); termínalo antes de iniciar otro"
-                ],
-            )
-
-        try:
-            enemigos = [EnemigoCombate.model_validate(e) for e in args.get("enemigos", [])]
-            combate = CombateNarrativo(
-                id=_generar_id_combate(),
-                campaña_id=campaña_id,
-                sesion_id=args.get("sesion_id"),
-                personaje_id=personaje_id,
-                estado="activo",
-                descripcion_escena=args.get("descripcion_escena", ""),
-                enemigos=enemigos,
-            )
-        except ValidationError as e:
-            return ResultadoHerramienta(ok=False, errores=_errores_validacion(e))
-
-        self._mutar(self.gestor).combate(
-            campaña_id,
-            combate,
-            [
-                self._evento(
-                    "combate_iniciado",
-                    combate.id,
-                    None,
-                    {
-                        "campaña_id": campaña_id,
-                        "combate_id": combate.id,
-                        "personaje_id": personaje_id,
-                        "num_enemigos": len(combate.enemigos),
-                    },
-                )
-            ],
-            # El puntero a `activo.json` es parte de la transición y no un paso aparte:
-            # `marcar` se aplica antes del append y la reparación lo replaya
-            # incondicional, que es lo que hace idempotente un reintento.
-            referencia={"accion": "marcar", "combate_id": combate.id},
+        resultado, combate, eventos, referencia = _calcular_iniciar(
+            self.gestor, args, nombre=self.nombre
         )
-        return ResultadoHerramienta(ok=True, datos={"combate": combate.model_dump(mode="json")})
+        if combate is not None:
+            self._mutar(self.gestor).combate(
+                args["campaña_id"], combate, eventos, referencia=referencia
+            )
+        return resultado
 
 
 class _ToolEstado(_ToolCombateBase):
@@ -559,6 +614,54 @@ class _ToolEstado(_ToolCombateBase):
         return ResultadoHerramienta(ok=True, datos={"combate": combate.model_dump(mode="json")})
 
 
+def _calcular_anadir_enemigo(
+    gestor: GestorCombateNarrativo, args: dict[str, Any], *, nombre: str
+) -> tuple[ResultadoHerramienta, CombateNarrativo | None, list[Evento], dict[str, Any] | None]:
+    """Cálculo PURO de `combate.añadir_enemigo` (PLAN; no escribe)."""
+    campaña_id = args.get("campaña_id")
+    combate, err = _cargar_combate(gestor, campaña_id, args.get("combate_id"))
+    if err:
+        return err, None, [], None
+    assert combate is not None
+
+    try:
+        enemigo = EnemigoCombate.model_validate(args.get("enemigo") or {})
+    except ValidationError as e:
+        return ResultadoHerramienta(ok=False, errores=_errores_validacion(e)), None, [], None
+
+    if any(e.id == enemigo.id for e in combate.enemigos):
+        return (
+            ResultadoHerramienta(
+                ok=False, errores=[f"ya existe un enemigo con id {enemigo.id!r} en este combate"]
+            ),
+            None,
+            [],
+            None,
+        )
+
+    combate_actualizado = combate.model_copy(update={"enemigos": [*combate.enemigos, enemigo]})
+    evento = _evento(
+        nombre,
+        "enemigo_añadido",
+        enemigo.id,
+        None,
+        {
+            "campaña_id": campaña_id,
+            "combate_id": combate.id,
+            "enemigo_id": enemigo.id,
+            "nombre": enemigo.nombre,
+        },
+    )
+    return (
+        ResultadoHerramienta(
+            ok=True, datos={"combate": combate_actualizado.model_dump(mode="json")}
+        ),
+        combate_actualizado,
+        [evento],
+        None,
+    )
+
+
 class _ToolAñadirEnemigo(_ToolCombateBase):
     nombre = "combate.añadir_enemigo"
     descripcion = "Añade un enemigo simple a un combate existente. Rechaza id de enemigo duplicado."
@@ -575,44 +678,76 @@ class _ToolAñadirEnemigo(_ToolCombateBase):
     }
 
     def ejecutar(self, ctx: Any, **args: Any) -> ResultadoHerramienta:
-        campaña_id = args.get("campaña_id")
-        combate, err = self._cargar(campaña_id, args.get("combate_id"))
-        if err:
-            return err
-        assert combate is not None
-        campaña_id = args["campaña_id"]
-
-        try:
-            enemigo = EnemigoCombate.model_validate(args.get("enemigo") or {})
-        except ValidationError as e:
-            return ResultadoHerramienta(ok=False, errores=_errores_validacion(e))
-
-        if any(e.id == enemigo.id for e in combate.enemigos):
-            return ResultadoHerramienta(
-                ok=False, errores=[f"ya existe un enemigo con id {enemigo.id!r} en este combate"]
-            )
-
-        combate_actualizado = combate.model_copy(update={"enemigos": [*combate.enemigos, enemigo]})
-        self._mutar(self.gestor).combate(
-            campaña_id,
-            combate_actualizado,
-            [
-                self._evento(
-                    "enemigo_añadido",
-                    enemigo.id,
-                    None,
-                    {
-                        "campaña_id": campaña_id,
-                        "combate_id": combate.id,
-                        "enemigo_id": enemigo.id,
-                        "nombre": enemigo.nombre,
-                    },
-                )
-            ],
+        resultado, combate, eventos, _referencia = _calcular_anadir_enemigo(
+            self.gestor, args, nombre=self.nombre
         )
-        return ResultadoHerramienta(
-            ok=True, datos={"combate": combate_actualizado.model_dump(mode="json")}
+        if combate is not None:
+            self._mutar(self.gestor).combate(args["campaña_id"], combate, eventos)
+        return resultado
+
+
+def _calcular_dano_enemigo(
+    gestor: GestorCombateNarrativo, args: dict[str, Any], *, nombre: str
+) -> tuple[ResultadoHerramienta, CombateNarrativo | None, list[Evento], dict[str, Any] | None]:
+    """Cálculo PURO de `combate.daño_enemigo` (PLAN; no escribe)."""
+    cantidad, err = _cantidad_positiva(args)
+    if err:
+        return err, None, [], None
+    campaña_id = args.get("campaña_id")
+    combate, error_carga = _cargar_combate(gestor, campaña_id, args.get("combate_id"))
+    if error_carga:
+        return error_carga, None, [], None
+    assert combate is not None and cantidad is not None
+
+    enemigo_id = args.get("enemigo_id")
+    enemigo = next((e for e in combate.enemigos if e.id == enemigo_id), None)
+    if enemigo is None:
+        return (
+            ResultadoHerramienta(
+                ok=False, errores=[f"enemigo no existe en este combate: {enemigo_id!r}"]
+            ),
+            None,
+            [],
+            None,
         )
+
+    hp_antes = enemigo.hp_actual
+    hp_despues = max(0, hp_antes - cantidad)
+    nuevo_estado = _estado_tras_daño(hp_despues, enemigo.hp_max)
+    enemigo_actualizado = enemigo.model_copy(
+        update={"hp_actual": hp_despues, "estado": nuevo_estado}
+    )
+    nuevos_enemigos = [enemigo_actualizado if e.id == enemigo_id else e for e in combate.enemigos]
+    combate_actualizado = combate.model_copy(update={"enemigos": nuevos_enemigos})
+    motivo = args.get("motivo")
+    evento = _evento(
+        nombre,
+        "daño_enemigo",
+        enemigo_id,
+        motivo,
+        {
+            "campaña_id": campaña_id,
+            "combate_id": combate.id,
+            "enemigo_id": enemigo_id,
+            "cantidad": cantidad,
+            "hp_antes": hp_antes,
+            "hp_despues": hp_despues,
+            "estado": nuevo_estado,
+            "motivo": motivo,
+        },
+    )
+    resultado = ResultadoHerramienta(
+        ok=True,
+        datos={
+            "combate_id": combate.id,
+            "enemigo_id": enemigo_id,
+            "hp_antes": hp_antes,
+            "hp_despues": hp_despues,
+            "estado": nuevo_estado,
+            "combate": combate_actualizado.model_dump(mode="json"),
+        },
+    )
+    return resultado, combate_actualizado, [evento], None
 
 
 class _ToolDañoEnemigo(_ToolCombateBase):
@@ -636,66 +771,46 @@ class _ToolDañoEnemigo(_ToolCombateBase):
     }
 
     def ejecutar(self, ctx: Any, **args: Any) -> ResultadoHerramienta:
-        cantidad, err = _cantidad_positiva(args)
-        if err:
-            return err
-        campaña_id = args.get("campaña_id")
-        combate, err = self._cargar(campaña_id, args.get("combate_id"))
-        if err:
-            return err
-        assert combate is not None and cantidad is not None
-        campaña_id = args["campaña_id"]
+        resultado, combate, eventos, _referencia = _calcular_dano_enemigo(
+            self.gestor, args, nombre=self.nombre
+        )
+        if combate is not None:
+            self._mutar(self.gestor).combate(args["campaña_id"], combate, eventos)
+        return resultado
 
-        enemigo_id = args.get("enemigo_id")
-        enemigo = next((e for e in combate.enemigos if e.id == enemigo_id), None)
-        if enemigo is None:
-            return ResultadoHerramienta(
-                ok=False, errores=[f"enemigo no existe en este combate: {enemigo_id!r}"]
-            )
 
-        hp_antes = enemigo.hp_actual
-        hp_despues = max(0, hp_antes - cantidad)
-        nuevo_estado = _estado_tras_daño(hp_despues, enemigo.hp_max)
-        enemigo_actualizado = enemigo.model_copy(
-            update={"hp_actual": hp_despues, "estado": nuevo_estado}
-        )
-        nuevos_enemigos = [
-            enemigo_actualizado if e.id == enemigo_id else e for e in combate.enemigos
-        ]
-        combate_actualizado = combate.model_copy(update={"enemigos": nuevos_enemigos})
-        motivo = args.get("motivo")
-        self._mutar(self.gestor).combate(
-            campaña_id,
-            combate_actualizado,
-            [
-                self._evento(
-                    "daño_enemigo",
-                    enemigo_id,
-                    motivo,
-                    {
-                        "campaña_id": campaña_id,
-                        "combate_id": combate.id,
-                        "enemigo_id": enemigo_id,
-                        "cantidad": cantidad,
-                        "hp_antes": hp_antes,
-                        "hp_despues": hp_despues,
-                        "estado": nuevo_estado,
-                        "motivo": motivo,
-                    },
-                )
-            ],
-        )
-        return ResultadoHerramienta(
-            ok=True,
-            datos={
-                "combate_id": combate.id,
-                "enemigo_id": enemigo_id,
-                "hp_antes": hp_antes,
-                "hp_despues": hp_despues,
-                "estado": nuevo_estado,
-                "combate": combate_actualizado.model_dump(mode="json"),
-            },
-        )
+def _calcular_terminar(
+    gestor: GestorCombateNarrativo, args: dict[str, Any], *, nombre: str
+) -> tuple[ResultadoHerramienta, CombateNarrativo | None, list[Evento], dict[str, Any] | None]:
+    """Cálculo PURO de `combate.terminar` (PLAN; no escribe)."""
+    campaña_id = args.get("campaña_id")
+    combate, err = _cargar_combate(gestor, campaña_id, args.get("combate_id"))
+    if err:
+        return err, None, [], None
+    assert combate is not None
+
+    combate_actualizado = combate.model_copy(update={"estado": "terminado"})
+    resultado = args.get("resultado")
+    motivo = args.get("motivo")
+    evento = _evento(
+        nombre,
+        "combate_terminado",
+        combate.id,
+        motivo,
+        {
+            "campaña_id": campaña_id,
+            "combate_id": combate.id,
+            "resultado": resultado,
+            "motivo": motivo,
+        },
+    )
+    salida = ResultadoHerramienta(
+        ok=True, datos={"combate": combate_actualizado.model_dump(mode="json")}
+    )
+    # `limpiar` como referencia: el conmutador solo la aplica si el combate activo
+    # **es** este combate, y en la reparación se replaya condicionada al `combate_id`.
+    referencia = {"accion": "limpiar", "combate_id": combate.id}
+    return salida, combate_actualizado, [evento], referencia
 
 
 class _ToolTerminar(_ToolCombateBase):
@@ -718,46 +833,137 @@ class _ToolTerminar(_ToolCombateBase):
     }
 
     def ejecutar(self, ctx: Any, **args: Any) -> ResultadoHerramienta:
-        campaña_id = args.get("campaña_id")
-        combate, err = self._cargar(campaña_id, args.get("combate_id"))
-        if err:
-            return err
-        assert combate is not None
-        campaña_id = args["campaña_id"]
-
-        combate_actualizado = combate.model_copy(update={"estado": "terminado"})
-
-        # Los dos args que van al evento se leen aquí, no dentro del payload: `resultado`
-        # y `motivo` son parte del hecho narrado y el conmutador los recibe como
-        # argumentos nominales del evento, así que leerlos tarde ocultaría que un
-        # `terminar` sin `resultado` registra el hecho con `resultado=None`.
-        resultado = args.get("resultado")
-        motivo = args.get("motivo")
-        # `limpiar` como referencia: el conmutador solo la aplica si el combate activo
-        # **es** este combate, que es la misma condición que antes se comprobaba a mano
-        # con `cargar_activo`. Ahora forma parte de la transición y en la reparación
-        # se replaya condicionada al `combate_id`.
-        self._mutar(self.gestor).combate(
-            campaña_id,
-            combate_actualizado,
-            [
-                self._evento(
-                    "combate_terminado",
-                    combate.id,
-                    motivo,
-                    {
-                        "campaña_id": campaña_id,
-                        "combate_id": combate.id,
-                        "resultado": resultado,
-                        "motivo": motivo,
-                    },
-                )
-            ],
-            referencia={"accion": "limpiar", "combate_id": combate.id},
+        resultado, combate, eventos, referencia = _calcular_terminar(
+            self.gestor, args, nombre=self.nombre
         )
-        return ResultadoHerramienta(
-            ok=True, datos={"combate": combate_actualizado.model_dump(mode="json")}
+        if combate is not None:
+            self._mutar(self.gestor).combate(
+                args["campaña_id"], combate, eventos, referencia=referencia
+            )
+        return resultado
+
+
+def _calcular_tirar_iniciativa(
+    gestor: GestorCombateNarrativo, args: dict[str, Any], *, nombre: str
+) -> tuple[ResultadoHerramienta, CombateNarrativo | None, list[Evento], dict[str, Any] | None]:
+    """Cálculo PURO de `combate.tirar_iniciativa` (PLAN; RNG se consume aquí)."""
+    campaña_id = args.get("campaña_id")
+    combate, err = _cargar_combate(gestor, campaña_id, args.get("combate_id"))
+    if err:
+        return err, None, [], None
+    assert combate is not None
+
+    personaje = args.get("personaje")
+    if not isinstance(personaje, dict) or not personaje.get("id"):
+        return ResultadoHerramienta(ok=False, errores=["falta 'personaje.id'"]), None, [], None
+    personaje_id = personaje["id"]
+    if personaje_id != combate.personaje_id:
+        return (
+            ResultadoHerramienta(
+                ok=False,
+                errores=[
+                    f"'personaje.id' ({personaje_id!r}) no coincide con el personaje del "
+                    f"combate ({combate.personaje_id!r})"
+                ],
+            ),
+            None,
+            [],
+            None,
         )
+    mod_pj, error_mod = _validar_mod_destreza(personaje.get("mod_destreza"))
+    if error_mod:
+        return ResultadoHerramienta(ok=False, errores=[error_mod]), None, [], None
+    assert mod_pj is not None
+
+    overrides_raw = args.get("enemigos", [])
+    overrides: dict[str, Any] = {}
+    for o in overrides_raw:
+        if not isinstance(o, dict) or not o.get("id"):
+            return (
+                ResultadoHerramienta(
+                    ok=False, errores=["cada entrada de 'enemigos' requiere 'id'"]
+                ),
+                None,
+                [],
+                None,
+            )
+        overrides[o["id"]] = o
+
+    semilla = args.get("semilla")
+    idx_semilla = 0
+
+    iniciativa_pj = _tirar_d20(mod_pj, _semilla_participante(semilla, idx_semilla))
+    idx_semilla += 1
+    entradas = [
+        EntradaIniciativa(
+            participante_id=personaje_id,
+            nombre=personaje.get("nombre", str(personaje_id)),
+            tipo="personaje",
+            iniciativa=iniciativa_pj,
+            es_personaje=True,
+        )
+    ]
+
+    nuevos_enemigos = []
+    for enemigo in combate.enemigos:
+        override = overrides.get(enemigo.id)
+        if override is not None and "mod_destreza" in override:
+            mod_en, error_mod_en = _validar_mod_destreza(override["mod_destreza"])
+            if error_mod_en:
+                return ResultadoHerramienta(ok=False, errores=[error_mod_en]), None, [], None
+        else:
+            mod_en = enemigo.mod_destreza if enemigo.mod_destreza is not None else 0
+        assert mod_en is not None
+
+        iniciativa_en = _tirar_d20(mod_en, _semilla_participante(semilla, idx_semilla))
+        idx_semilla += 1
+
+        nuevos_enemigos.append(
+            enemigo.model_copy(update={"mod_destreza": mod_en, "iniciativa": iniciativa_en})
+        )
+        entradas.append(
+            EntradaIniciativa(
+                participante_id=enemigo.id,
+                nombre=enemigo.nombre,
+                tipo="enemigo",
+                iniciativa=iniciativa_en,
+                es_personaje=False,
+            )
+        )
+
+    entradas.sort(key=_orden_iniciativa_orden)
+
+    combate_actualizado = combate.model_copy(
+        update={
+            "enemigos": nuevos_enemigos,
+            "orden_iniciativa": entradas,
+            "indice_turno_actual": 0,
+            "ronda": 1,
+        }
+    )
+    evento = _evento(
+        nombre,
+        "iniciativa_tirada",
+        combate.id,
+        None,
+        {
+            "campaña_id": campaña_id,
+            "combate_id": combate.id,
+            "orden_iniciativa": [e.model_dump(mode="json") for e in entradas],
+            "ronda": 1,
+        },
+    )
+    resultado = ResultadoHerramienta(
+        ok=True,
+        datos={
+            "combate_id": combate.id,
+            "orden_iniciativa": [e.model_dump(mode="json") for e in entradas],
+            "indice_turno_actual": 0,
+            "ronda": 1,
+            "combate": combate_actualizado.model_dump(mode="json"),
+        },
+    )
+    return resultado, combate_actualizado, [evento], None
 
 
 class _ToolTirarIniciativa(_ToolCombateBase):
@@ -806,118 +1012,12 @@ class _ToolTirarIniciativa(_ToolCombateBase):
     }
 
     def ejecutar(self, ctx: Any, **args: Any) -> ResultadoHerramienta:
-        campaña_id = args.get("campaña_id")
-        combate, err = self._cargar(campaña_id, args.get("combate_id"))
-        if err:
-            return err
-        assert combate is not None
-        campaña_id = args["campaña_id"]
-
-        personaje = args.get("personaje")
-        if not isinstance(personaje, dict) or not personaje.get("id"):
-            return ResultadoHerramienta(ok=False, errores=["falta 'personaje.id'"])
-        personaje_id = personaje["id"]
-        if personaje_id != combate.personaje_id:
-            return ResultadoHerramienta(
-                ok=False,
-                errores=[
-                    f"'personaje.id' ({personaje_id!r}) no coincide con el personaje del "
-                    f"combate ({combate.personaje_id!r})"
-                ],
-            )
-        mod_pj, error_mod = _validar_mod_destreza(personaje.get("mod_destreza"))
-        if error_mod:
-            return ResultadoHerramienta(ok=False, errores=[error_mod])
-        assert mod_pj is not None
-
-        overrides_raw = args.get("enemigos", [])
-        overrides: dict[str, Any] = {}
-        for o in overrides_raw:
-            if not isinstance(o, dict) or not o.get("id"):
-                return ResultadoHerramienta(
-                    ok=False, errores=["cada entrada de 'enemigos' requiere 'id'"]
-                )
-            overrides[o["id"]] = o
-
-        semilla = args.get("semilla")
-        idx_semilla = 0
-
-        iniciativa_pj = _tirar_d20(mod_pj, _semilla_participante(semilla, idx_semilla))
-        idx_semilla += 1
-        entradas = [
-            EntradaIniciativa(
-                participante_id=personaje_id,
-                nombre=personaje.get("nombre", str(personaje_id)),
-                tipo="personaje",
-                iniciativa=iniciativa_pj,
-                es_personaje=True,
-            )
-        ]
-
-        nuevos_enemigos = []
-        for enemigo in combate.enemigos:
-            override = overrides.get(enemigo.id)
-            if override is not None and "mod_destreza" in override:
-                mod_en, error_mod_en = _validar_mod_destreza(override["mod_destreza"])
-                if error_mod_en:
-                    return ResultadoHerramienta(ok=False, errores=[error_mod_en])
-            else:
-                mod_en = enemigo.mod_destreza if enemigo.mod_destreza is not None else 0
-            assert mod_en is not None
-
-            iniciativa_en = _tirar_d20(mod_en, _semilla_participante(semilla, idx_semilla))
-            idx_semilla += 1
-
-            nuevos_enemigos.append(
-                enemigo.model_copy(update={"mod_destreza": mod_en, "iniciativa": iniciativa_en})
-            )
-            entradas.append(
-                EntradaIniciativa(
-                    participante_id=enemigo.id,
-                    nombre=enemigo.nombre,
-                    tipo="enemigo",
-                    iniciativa=iniciativa_en,
-                    es_personaje=False,
-                )
-            )
-
-        entradas.sort(key=_orden_iniciativa_orden)
-
-        combate_actualizado = combate.model_copy(
-            update={
-                "enemigos": nuevos_enemigos,
-                "orden_iniciativa": entradas,
-                "indice_turno_actual": 0,
-                "ronda": 1,
-            }
+        resultado, combate, eventos, _referencia = _calcular_tirar_iniciativa(
+            self.gestor, args, nombre=self.nombre
         )
-        self._mutar(self.gestor).combate(
-            campaña_id,
-            combate_actualizado,
-            [
-                self._evento(
-                    "iniciativa_tirada",
-                    combate.id,
-                    None,
-                    {
-                        "campaña_id": campaña_id,
-                        "combate_id": combate.id,
-                        "orden_iniciativa": [e.model_dump(mode="json") for e in entradas],
-                        "ronda": 1,
-                    },
-                )
-            ],
-        )
-        return ResultadoHerramienta(
-            ok=True,
-            datos={
-                "combate_id": combate.id,
-                "orden_iniciativa": [e.model_dump(mode="json") for e in entradas],
-                "indice_turno_actual": 0,
-                "ronda": 1,
-                "combate": combate_actualizado.model_dump(mode="json"),
-            },
-        )
+        if combate is not None:
+            self._mutar(self.gestor).combate(args["campaña_id"], combate, eventos)
+        return resultado
 
 
 class _ToolTurnoActual(_ToolCombateBase):
@@ -959,6 +1059,81 @@ class _ToolTurnoActual(_ToolCombateBase):
         )
 
 
+def _calcular_avanzar_turno(
+    gestor: GestorCombateNarrativo, args: dict[str, Any], *, nombre: str
+) -> tuple[ResultadoHerramienta, CombateNarrativo | None, list[Evento], dict[str, Any] | None]:
+    """Cálculo PURO de `combate.avanzar_turno` (PLAN; no escribe)."""
+    campaña_id = args.get("campaña_id")
+    combate, err = _cargar_combate(gestor, campaña_id, args.get("combate_id"))
+    if err:
+        return err, None, [], None
+    assert combate is not None
+
+    if not combate.orden_iniciativa:
+        return (
+            ResultadoHerramienta(
+                ok=False, errores=[f"no se ha tirado iniciativa en {combate.id!r}"]
+            ),
+            None,
+            [],
+            None,
+        )
+
+    entrada_anterior = combate.orden_iniciativa[combate.indice_turno_actual]
+    total_entradas = len(combate.orden_iniciativa)
+    nuevo_indice = combate.indice_turno_actual
+    nueva_ronda = combate.ronda
+    entrada_actual = entrada_anterior
+    saltados: list[str] = []
+    # F6.5-D: avanza al menos una vez, y sigue saltando enemigos derrotados
+    # (nunca personajes) hasta encontrar uno activo o agotar la vuelta
+    # completa al orden de iniciativa (todos los enemigos derrotados).
+    for _ in range(total_entradas):
+        nuevo_indice += 1
+        if nuevo_indice >= total_entradas:
+            nuevo_indice = 0
+            nueva_ronda += 1
+        entrada_actual = combate.orden_iniciativa[nuevo_indice]
+        if not _entrada_es_enemigo_derrotado(combate, entrada_actual):
+            break
+        saltados.append(entrada_actual.participante_id)
+
+    combate_actualizado = combate.model_copy(
+        update={"indice_turno_actual": nuevo_indice, "ronda": nueva_ronda}
+    )
+    motivo = args.get("motivo")
+    evento = _evento(
+        nombre,
+        "turno_avanzado",
+        entrada_actual.participante_id,
+        motivo,
+        {
+            "campaña_id": campaña_id,
+            "combate_id": combate.id,
+            "turno_anterior": entrada_anterior.participante_id,
+            "turno_actual": entrada_actual.participante_id,
+            "ronda": nueva_ronda,
+            "motivo": motivo,
+            "enemigos_derrotados_saltados": saltados,
+        },
+    )
+    todos_derrotados = _todos_los_enemigos_derrotados(combate_actualizado)
+    resultado = ResultadoHerramienta(
+        ok=True,
+        datos={
+            "combate_id": combate.id,
+            "turno_actual": entrada_actual.model_dump(mode="json"),
+            "indice_turno_actual": nuevo_indice,
+            "ronda": nueva_ronda,
+            "enemigos_derrotados_saltados": saltados,
+            "todos_los_enemigos_derrotados": todos_derrotados,
+            "deberia_terminar_combate": todos_derrotados,
+            "combate": combate_actualizado.model_dump(mode="json"),
+        },
+    )
+    return resultado, combate_actualizado, [evento], None
+
+
 class _ToolAvanzarTurno(_ToolCombateBase):
     nombre = "combate.avanzar_turno"
     descripcion = (
@@ -978,75 +1153,195 @@ class _ToolAvanzarTurno(_ToolCombateBase):
     }
 
     def ejecutar(self, ctx: Any, **args: Any) -> ResultadoHerramienta:
-        campaña_id = args.get("campaña_id")
-        combate, err = self._cargar(campaña_id, args.get("combate_id"))
-        if err:
-            return err
-        assert combate is not None
-        campaña_id = args["campaña_id"]
+        resultado, combate, eventos, _referencia = _calcular_avanzar_turno(
+            self.gestor, args, nombre=self.nombre
+        )
+        if combate is not None:
+            self._mutar(self.gestor).combate(args["campaña_id"], combate, eventos)
+        return resultado
 
-        if not combate.orden_iniciativa:
-            return ResultadoHerramienta(
-                ok=False, errores=[f"no se ha tirado iniciativa en {combate.id!r}"]
+
+def _calcular_atacar_enemigo(
+    gestor: GestorCombateNarrativo, args: dict[str, Any], *, nombre: str
+) -> tuple[ResultadoHerramienta, CombateNarrativo | None, list[Evento], dict[str, Any] | None]:
+    """Cálculo PURO de `combate.atacar_enemigo` (PLAN; RNG se consume aquí).
+
+    Un **fallo** (pifia o CA no superada) no muta el combate: devuelve `combate=None`
+    con el resultado `ok=True`, igual que la tool no llama al conmutador en ese caso.
+    """
+    campaña_id = args.get("campaña_id")
+    combate, err = _cargar_combate(gestor, campaña_id, args.get("combate_id"))
+    if err:
+        return err, None, [], None
+    assert combate is not None
+
+    atacante_id = args.get("atacante_id")
+    enemigo_id = args.get("enemigo_id")
+    if not atacante_id or not enemigo_id:
+        return (
+            ResultadoHerramienta(ok=False, errores=["faltan 'atacante_id' y/o 'enemigo_id'"]),
+            None,
+            [],
+            None,
+        )
+
+    enemigo = next((e for e in combate.enemigos if e.id == enemigo_id), None)
+    if enemigo is None:
+        return (
+            ResultadoHerramienta(
+                ok=False, errores=[f"enemigo no existe en este combate: {enemigo_id!r}"]
+            ),
+            None,
+            [],
+            None,
+        )
+
+    # F6.5.2c: avisos no bloqueantes para ataques fuera del flujo normal.
+    avisos: list[str] = []
+
+    if not combate.orden_iniciativa:
+        avisos.append("no se ha tirado iniciativa")
+    elif combate.orden_iniciativa:
+        entrada_actual = combate.orden_iniciativa[
+            combate.indice_turno_actual % len(combate.orden_iniciativa)
+        ]
+        if entrada_actual.participante_id != atacante_id:
+            avisos.append(
+                f"el atacante '{atacante_id}' no coincide con el turno actual "
+                f"'{entrada_actual.participante_id}'"
             )
 
-        entrada_anterior = combate.orden_iniciativa[combate.indice_turno_actual]
-        total_entradas = len(combate.orden_iniciativa)
-        nuevo_indice = combate.indice_turno_actual
-        nueva_ronda = combate.ronda
-        entrada_actual = entrada_anterior
-        saltados: list[str] = []
-        # F6.5-D: avanza al menos una vez, y sigue saltando enemigos derrotados
-        # (nunca personajes) hasta encontrar uno activo o agotar la vuelta
-        # completa al orden de iniciativa (todos los enemigos derrotados).
-        for _ in range(total_entradas):
-            nuevo_indice += 1
-            if nuevo_indice >= total_entradas:
-                nuevo_indice = 0
-                nueva_ronda += 1
-            entrada_actual = combate.orden_iniciativa[nuevo_indice]
-            if not _entrada_es_enemigo_derrotado(combate, entrada_actual):
-                break
-            saltados.append(entrada_actual.participante_id)
+    if _enemigo_derrotado(enemigo):
+        avisos.append(f"el enemigo objetivo '{enemigo_id}' ya está derrotado")
 
-        combate_actualizado = combate.model_copy(
-            update={"indice_turno_actual": nuevo_indice, "ronda": nueva_ronda}
+    if _todos_los_enemigos_derrotados(combate):
+        avisos.append("todos los enemigos están derrotados; debería terminar el combate")
+
+    modificador, error_mod = _validar_modificador_ataque(args.get("modificador_ataque"))
+    if error_mod:
+        return ResultadoHerramienta(ok=False, errores=[error_mod]), None, [], None
+    assert modificador is not None
+
+    modo_tirada, error_modo = _validar_modo_tirada(args.get("modo_tirada"))
+    if error_modo:
+        return ResultadoHerramienta(ok=False, errores=[error_modo]), None, [], None
+    assert modo_tirada is not None
+
+    mod_situacional, error_sit = _validar_modificador_situacional(
+        args.get("modificador_situacional")
+    )
+    if error_sit:
+        return ResultadoHerramienta(ok=False, errores=[error_sit]), None, [], None
+    assert mod_situacional is not None
+
+    dano_expr = args.get("dano")
+    if not isinstance(dano_expr, str) or not dano_expr.strip():
+        return (
+            ResultadoHerramienta(
+                ok=False, errores=["'dano' debe ser una expresión de dados no vacía (ej. '1d8+3')"]
+            ),
+            None,
+            [],
+            None,
         )
-        motivo = args.get("motivo")
-        self._mutar(self.gestor).combate(
-            campaña_id,
-            combate_actualizado,
-            [
-                self._evento(
-                    "turno_avanzado",
-                    entrada_actual.participante_id,
-                    motivo,
-                    {
-                        "campaña_id": campaña_id,
-                        "combate_id": combate.id,
-                        "turno_anterior": entrada_anterior.participante_id,
-                        "turno_actual": entrada_actual.participante_id,
-                        "ronda": nueva_ronda,
-                        "motivo": motivo,
-                        "enemigos_derrotados_saltados": saltados,
-                    },
-                )
-            ],
+
+    tipo_dano = args.get("tipo_dano")
+    motivo = args.get("motivo")
+    motivo_modificador = args.get("motivo_modificador")
+    ataque, error_dado = _resolver_ataque(
+        atacante_id=atacante_id,
+        objetivo_id=enemigo_id,
+        modo_tirada=modo_tirada,
+        modificador_ataque=modificador,
+        modificador_situacional=mod_situacional,
+        ca_objetivo=enemigo.ca,
+        dano_expr=dano_expr,
+        tipo_dano=tipo_dano,
+        motivo=motivo,
+        motivo_modificador=motivo_modificador,
+        semilla=args.get("semilla"),
+    )
+    if error_dado:
+        return error_dado, None, [], None
+    assert ataque is not None
+
+    hp_antes = enemigo.hp_actual
+    hp_despues = hp_antes
+    nuevo_estado = enemigo.estado
+    combate_actualizado = combate
+    eventos: list[Evento] = []
+    if ataque.impacta:
+        hp_despues = max(0, hp_antes - ataque.dano)
+        nuevo_estado = _estado_tras_daño(hp_despues, enemigo.hp_max)
+        enemigo_actualizado = enemigo.model_copy(
+            update={"hp_actual": hp_despues, "estado": nuevo_estado}
         )
-        todos_derrotados = _todos_los_enemigos_derrotados(combate_actualizado)
-        return ResultadoHerramienta(
-            ok=True,
-            datos={
-                "combate_id": combate.id,
-                "turno_actual": entrada_actual.model_dump(mode="json"),
-                "indice_turno_actual": nuevo_indice,
-                "ronda": nueva_ronda,
-                "enemigos_derrotados_saltados": saltados,
-                "todos_los_enemigos_derrotados": todos_derrotados,
-                "deberia_terminar_combate": todos_derrotados,
-                "combate": combate_actualizado.model_dump(mode="json"),
-            },
-        )
+        nuevos_enemigos = [
+            enemigo_actualizado if e.id == enemigo_id else e for e in combate.enemigos
+        ]
+        combate_actualizado = combate.model_copy(update={"enemigos": nuevos_enemigos})
+        eventos = [
+            _evento(
+                nombre,
+                "ataque_enemigo_resuelto",
+                enemigo_id,
+                motivo,
+                {
+                    "campaña_id": campaña_id,
+                    "combate_id": combate.id,
+                    "atacante_id": atacante_id,
+                    "objetivo_id": enemigo_id,
+                    "modo_tirada": ataque.modo_tirada,
+                    "tiradas_d20": ataque.tiradas_d20,
+                    "tirada_d20": ataque.tirada_d20,
+                    "modificador_ataque": modificador,
+                    "modificador_situacional": mod_situacional,
+                    "total_ataque": ataque.total_ataque,
+                    "ca_objetivo": enemigo.ca,
+                    "impacta": ataque.impacta,
+                    "critico": ataque.critico,
+                    "pifia": ataque.pifia,
+                    "dano": ataque.dano,
+                    "tipo_dano": tipo_dano,
+                    "hp_antes": hp_antes,
+                    "hp_despues": hp_despues,
+                    "motivo": motivo,
+                    "motivo_modificador": motivo_modificador,
+                },
+            )
+        ]
+    todos_derrotados = _todos_los_enemigos_derrotados(combate_actualizado)
+    if todos_derrotados and not any("todos los enemigos están derrotados" in a for a in avisos):
+        avisos.append("todos los enemigos están derrotados; debería terminar el combate")
+    resultado = ResultadoHerramienta(
+        ok=True,
+        datos={
+            "combate_id": combate.id,
+            "atacante_id": atacante_id,
+            "enemigo_id": enemigo_id,
+            "modo_tirada": ataque.modo_tirada,
+            "tiradas_d20": ataque.tiradas_d20,
+            "tirada_d20": ataque.tirada_d20,
+            "modificador_ataque": modificador,
+            "modificador_situacional": mod_situacional,
+            "total_ataque": ataque.total_ataque,
+            "ca_objetivo": enemigo.ca,
+            "impacta": ataque.impacta,
+            "critico": ataque.critico,
+            "pifia": ataque.pifia,
+            "dano": ataque.dano,
+            "tipo_dano": tipo_dano,
+            "hp_antes": hp_antes,
+            "hp_despues": hp_despues,
+            "estado": nuevo_estado,
+            "motivo_modificador": motivo_modificador,
+            "todos_los_enemigos_derrotados": todos_derrotados,
+            "deberia_terminar_combate": todos_derrotados,
+            "avisos": avisos,
+            "combate": combate_actualizado.model_dump(mode="json"),
+        },
+    )
+    return resultado, combate_actualizado if ataque.impacta else None, eventos, None
 
 
 class _ToolAtacarEnemigo(_ToolCombateBase):
@@ -1103,171 +1398,207 @@ class _ToolAtacarEnemigo(_ToolCombateBase):
     }
 
     def ejecutar(self, ctx: Any, **args: Any) -> ResultadoHerramienta:
-        campaña_id = args.get("campaña_id")
-        combate, err = self._cargar(campaña_id, args.get("combate_id"))
-        if err:
-            return err
-        assert combate is not None
-        campaña_id = args["campaña_id"]
+        resultado, combate, eventos, _referencia = _calcular_atacar_enemigo(
+            self.gestor, args, nombre=self.nombre
+        )
+        if combate is not None:
+            self._mutar(self.gestor).combate(args["campaña_id"], combate, eventos)
+        return resultado
 
-        atacante_id = args.get("atacante_id")
-        enemigo_id = args.get("enemigo_id")
-        if not atacante_id or not enemigo_id:
-            return ResultadoHerramienta(ok=False, errores=["faltan 'atacante_id' y/o 'enemigo_id'"])
 
-        enemigo = next((e for e in combate.enemigos if e.id == enemigo_id), None)
-        if enemigo is None:
-            return ResultadoHerramienta(
+def _calcular_atacar_personaje(
+    gestor: GestorCombateNarrativo,
+    gestor_estado: GestorEstado,
+    args: dict[str, Any],
+    *,
+    nombre: str,
+) -> tuple[ResultadoHerramienta, Ficha | None, list[Evento]]:
+    """Cálculo PURO de `combate.atacar_personaje` (PLAN; RNG se consume aquí).
+
+    Devuelve `(resultado, ficha_candidata | None, eventos)`. Un impacto muta la `Ficha`
+    (candidata != None) con el evento dentro de su transición; un fallo NO muta estado y
+    devuelve solo el evento (event-only), igual que la tool usa `registrar_evento`.
+    """
+    campaña_id = args.get("campaña_id")
+    combate, err = _cargar_combate(gestor, campaña_id, args.get("combate_id"))
+    if err:
+        return err, None, []
+    assert combate is not None
+
+    enemigo_id = args.get("enemigo_id")
+    personaje_id = args.get("personaje_id")
+    if not enemigo_id or not personaje_id:
+        return (
+            ResultadoHerramienta(ok=False, errores=["faltan 'enemigo_id' y/o 'personaje_id'"]),
+            None,
+            [],
+        )
+
+    enemigo = next((e for e in combate.enemigos if e.id == enemigo_id), None)
+    if enemigo is None:
+        return (
+            ResultadoHerramienta(
                 ok=False, errores=[f"enemigo no existe en este combate: {enemigo_id!r}"]
-            )
-
-        # F6.5.2c: avisos no bloqueantes para ataques fuera del flujo normal.
-        # No bloquean el ataque: se resuelve igualmente por flexibilidad narrativa.
-        avisos: list[str] = []
-
-        if not combate.orden_iniciativa:
-            avisos.append("no se ha tirado iniciativa")
-        elif combate.orden_iniciativa:
-            # Hay iniciativa: verificamos si es el turno del atacante.
-            entrada_actual = combate.orden_iniciativa[
-                combate.indice_turno_actual % len(combate.orden_iniciativa)
-            ]
-            if entrada_actual.participante_id != atacante_id:
-                avisos.append(
-                    f"el atacante '{atacante_id}' no coincide con el turno actual '{entrada_actual.participante_id}'"
-                )
-
-        if _enemigo_derrotado(enemigo):
-            avisos.append(f"el enemigo objetivo '{enemigo_id}' ya está derrotado")
-
-        if _todos_los_enemigos_derrotados(combate):
-            avisos.append("todos los enemigos están derrotados; debería terminar el combate")
-
-        modificador, error_mod = _validar_modificador_ataque(args.get("modificador_ataque"))
-        if error_mod:
-            return ResultadoHerramienta(ok=False, errores=[error_mod])
-        assert modificador is not None
-
-        modo_tirada, error_modo = _validar_modo_tirada(args.get("modo_tirada"))
-        if error_modo:
-            return ResultadoHerramienta(ok=False, errores=[error_modo])
-        assert modo_tirada is not None
-
-        mod_situacional, error_sit = _validar_modificador_situacional(
-            args.get("modificador_situacional")
+            ),
+            None,
+            [],
         )
-        if error_sit:
-            return ResultadoHerramienta(ok=False, errores=[error_sit])
-        assert mod_situacional is not None
-
-        dano_expr = args.get("dano")
-        if not isinstance(dano_expr, str) or not dano_expr.strip():
-            return ResultadoHerramienta(
-                ok=False, errores=["'dano' debe ser una expresión de dados no vacía (ej. '1d8+3')"]
-            )
-
-        tipo_dano = args.get("tipo_dano")
-        motivo = args.get("motivo")
-        motivo_modificador = args.get("motivo_modificador")
-        resultado, error_dado = _resolver_ataque(
-            atacante_id=atacante_id,
-            objetivo_id=enemigo_id,
-            modo_tirada=modo_tirada,
-            modificador_ataque=modificador,
-            modificador_situacional=mod_situacional,
-            ca_objetivo=enemigo.ca,
-            dano_expr=dano_expr,
-            tipo_dano=tipo_dano,
-            motivo=motivo,
-            motivo_modificador=motivo_modificador,
-            semilla=args.get("semilla"),
-        )
-        if error_dado:
-            return error_dado
-        assert resultado is not None
-
-        hp_antes = enemigo.hp_actual
-        hp_despues = hp_antes
-        nuevo_estado = enemigo.estado
-        combate_actualizado = combate
-        if resultado.impacta:
-            hp_despues = max(0, hp_antes - resultado.dano)
-            nuevo_estado = _estado_tras_daño(hp_despues, enemigo.hp_max)
-            enemigo_actualizado = enemigo.model_copy(
-                update={"hp_actual": hp_despues, "estado": nuevo_estado}
-            )
-            nuevos_enemigos = [
-                enemigo_actualizado if e.id == enemigo_id else e for e in combate.enemigos
-            ]
-            combate_actualizado = combate.model_copy(update={"enemigos": nuevos_enemigos})
-            self._mutar(self.gestor).combate(
-                campaña_id,
-                combate_actualizado,
-                [
-                    self._evento(
-                        "ataque_enemigo_resuelto",
-                        enemigo_id,
-                        motivo,
-                        {
-                            "campaña_id": campaña_id,
-                            "combate_id": combate.id,
-                            "atacante_id": atacante_id,
-                            "objetivo_id": enemigo_id,
-                            "modo_tirada": resultado.modo_tirada,
-                            "tiradas_d20": resultado.tiradas_d20,
-                            "tirada_d20": resultado.tirada_d20,
-                            "modificador_ataque": modificador,
-                            "modificador_situacional": mod_situacional,
-                            "total_ataque": resultado.total_ataque,
-                            "ca_objetivo": enemigo.ca,
-                            "impacta": resultado.impacta,
-                            "critico": resultado.critico,
-                            "pifia": resultado.pifia,
-                            "dano": resultado.dano,
-                            "tipo_dano": tipo_dano,
-                            "hp_antes": hp_antes,
-                            "hp_despues": hp_despues,
-                            "motivo": motivo,
-                            "motivo_modificador": motivo_modificador,
-                        },
-                    )
+    if personaje_id != combate.personaje_id:
+        return (
+            ResultadoHerramienta(
+                ok=False,
+                errores=[
+                    f"'personaje_id' ({personaje_id!r}) no coincide con el personaje del "
+                    f"combate ({combate.personaje_id!r})"
                 ],
-            )
-        todos_derrotados = _todos_los_enemigos_derrotados(combate_actualizado)
-        # F6.5.2c: si tras el ataque todos los enemigos están derrotados,
-        # se añade el aviso (puede que ya estuviera antes del ataque).
-        if todos_derrotados and not any("todos los enemigos están derrotados" in a for a in avisos):
-            avisos.append("todos los enemigos están derrotados; debería terminar el combate")
-        return ResultadoHerramienta(
-            ok=True,
-            datos={
-                "combate_id": combate.id,
-                "atacante_id": atacante_id,
-                "enemigo_id": enemigo_id,
-                "modo_tirada": resultado.modo_tirada,
-                "tiradas_d20": resultado.tiradas_d20,
-                "tirada_d20": resultado.tirada_d20,
-                "modificador_ataque": modificador,
-                "modificador_situacional": mod_situacional,
-                "total_ataque": resultado.total_ataque,
-                "ca_objetivo": enemigo.ca,
-                "impacta": resultado.impacta,
-                "critico": resultado.critico,
-                "pifia": resultado.pifia,
-                "dano": resultado.dano,
-                "tipo_dano": tipo_dano,
-                "hp_antes": hp_antes,
-                "hp_despues": hp_despues,
-                "estado": nuevo_estado,
-                "motivo_modificador": motivo_modificador,
-                # F6.5-E: solo señaliza (no termina el combate automáticamente).
-                "todos_los_enemigos_derrotados": todos_derrotados,
-                "deberia_terminar_combate": todos_derrotados,
-                # F6.5.2c: avisos no bloqueantes para ataques fuera del flujo normal.
-                "avisos": avisos,
-                "combate": combate_actualizado.model_dump(mode="json"),
-            },
+            ),
+            None,
+            [],
         )
+
+    # F6.5.3a: avisos no bloqueantes para ataques fuera del flujo normal.
+    avisos: list[str] = []
+
+    if not combate.orden_iniciativa:
+        avisos.append("no se ha tirado iniciativa")
+    elif combate.orden_iniciativa:
+        entrada_actual = combate.orden_iniciativa[
+            combate.indice_turno_actual % len(combate.orden_iniciativa)
+        ]
+        if entrada_actual.participante_id != enemigo_id:
+            avisos.append(
+                f"el atacante '{enemigo_id}' no coincide con el turno actual "
+                f"'{entrada_actual.participante_id}'"
+            )
+
+    campana_id_str = str(campaña_id)
+    if not gestor_estado.existe_campaña(campana_id_str):
+        return (
+            ResultadoHerramienta(ok=False, errores=[f"campaña no existe: {campaña_id!r}"]),
+            None,
+            [],
+        )
+    try:
+        ficha = gestor_estado.cargar_ficha(campana_id_str, personaje_id)
+    except ErrorEstadoNoEncontrado:
+        return (
+            ResultadoHerramienta(ok=False, errores=[f"ficha no existe: {personaje_id!r}"]),
+            None,
+            [],
+        )
+    except ErrorEstado as e:
+        return ResultadoHerramienta(ok=False, errores=[f"ficha inválida: {e}"]), None, []
+
+    modificador, error_mod = _validar_modificador_ataque(args.get("modificador_ataque"))
+    if error_mod:
+        return ResultadoHerramienta(ok=False, errores=[error_mod]), None, []
+    assert modificador is not None
+
+    modo_tirada, error_modo = _validar_modo_tirada(args.get("modo_tirada"))
+    if error_modo:
+        return ResultadoHerramienta(ok=False, errores=[error_modo]), None, []
+    assert modo_tirada is not None
+
+    mod_situacional, error_sit = _validar_modificador_situacional(
+        args.get("modificador_situacional")
+    )
+    if error_sit:
+        return ResultadoHerramienta(ok=False, errores=[error_sit]), None, []
+    assert mod_situacional is not None
+
+    dano_expr = args.get("dano")
+    if not isinstance(dano_expr, str) or not dano_expr.strip():
+        return (
+            ResultadoHerramienta(
+                ok=False, errores=["'dano' debe ser una expresión de dados no vacía (ej. '1d6+2')"]
+            ),
+            None,
+            [],
+        )
+
+    tipo_dano = args.get("tipo_dano")
+    motivo = args.get("motivo")
+    motivo_modificador = args.get("motivo_modificador")
+    ataque, error_dado = _resolver_ataque(
+        atacante_id=enemigo_id,
+        objetivo_id=personaje_id,
+        modo_tirada=modo_tirada,
+        modificador_ataque=modificador,
+        modificador_situacional=mod_situacional,
+        ca_objetivo=ficha.ca,
+        dano_expr=dano_expr,
+        tipo_dano=tipo_dano,
+        motivo=motivo,
+        motivo_modificador=motivo_modificador,
+        semilla=args.get("semilla"),
+    )
+    if error_dado:
+        return error_dado, None, []
+    assert ataque is not None
+
+    hp_antes = ficha.hp_actual
+    hp_despues = hp_antes
+    ficha_actualizada: Ficha | None = None
+    if ataque.impacta:
+        hp_despues = max(0, hp_antes - ataque.dano)
+        ficha_actualizada = Ficha.model_validate({**ficha.model_dump(), "hp_actual": hp_despues})
+
+    evento = _evento(
+        nombre,
+        "ataque_personaje_resuelto",
+        personaje_id,
+        motivo,
+        {
+            "campaña_id": campaña_id,
+            "combate_id": combate.id,
+            "atacante_id": enemigo_id,
+            "objetivo_id": personaje_id,
+            "modo_tirada": ataque.modo_tirada,
+            "tiradas_d20": ataque.tiradas_d20,
+            "tirada_d20": ataque.tirada_d20,
+            "modificador_ataque": modificador,
+            "modificador_situacional": mod_situacional,
+            "total_ataque": ataque.total_ataque,
+            "ca_objetivo": ficha.ca,
+            "impacta": ataque.impacta,
+            "critico": ataque.critico,
+            "pifia": ataque.pifia,
+            "dano": ataque.dano,
+            "tipo_dano": tipo_dano,
+            "hp_antes": hp_antes,
+            "hp_despues": hp_despues,
+            "motivo": motivo,
+            "motivo_modificador": motivo_modificador,
+        },
+    )
+    resultado = ResultadoHerramienta(
+        ok=True,
+        datos={
+            "combate_id": combate.id,
+            "enemigo_id": enemigo_id,
+            "personaje_id": personaje_id,
+            "modo_tirada": ataque.modo_tirada,
+            "tiradas_d20": ataque.tiradas_d20,
+            "tirada_d20": ataque.tirada_d20,
+            "modificador_ataque": modificador,
+            "modificador_situacional": mod_situacional,
+            "total_ataque": ataque.total_ataque,
+            "ca_objetivo": ficha.ca,
+            "impacta": ataque.impacta,
+            "critico": ataque.critico,
+            "pifia": ataque.pifia,
+            "dano": ataque.dano,
+            "tipo_dano": tipo_dano,
+            "hp_antes": hp_antes,
+            "hp_despues": hp_despues,
+            "estado_vital": estado_vital(
+                hp_despues, ficha.hp_max, 0, 0, getattr(ficha, "estabilizado", False)
+            ),
+            "motivo_modificador": motivo_modificador,
+            "avisos": avisos,
+        },
+    )
+    return resultado, ficha_actualizada, [evento]
 
 
 class _ToolAtacarPersonaje(_ToolCombateBase):
@@ -1355,176 +1686,93 @@ class _ToolAtacarPersonaje(_ToolCombateBase):
         return MutadorFicha(self.gestor_estado, self.eventos, transiciones=self._conmutador)
 
     def ejecutar(self, ctx: Any, **args: Any) -> ResultadoHerramienta:
-        campaña_id = args.get("campaña_id")
-        combate, err = self._cargar(campaña_id, args.get("combate_id"))
-        if err:
-            return err
-        assert combate is not None
-        campaña_id = args["campaña_id"]
-
-        enemigo_id = args.get("enemigo_id")
-        personaje_id = args.get("personaje_id")
-        if not enemigo_id or not personaje_id:
-            return ResultadoHerramienta(
-                ok=False, errores=["faltan 'enemigo_id' y/o 'personaje_id'"]
-            )
-
-        enemigo = next((e for e in combate.enemigos if e.id == enemigo_id), None)
-        if enemigo is None:
-            return ResultadoHerramienta(
-                ok=False, errores=[f"enemigo no existe en este combate: {enemigo_id!r}"]
-            )
-        if personaje_id != combate.personaje_id:
-            return ResultadoHerramienta(
-                ok=False,
-                errores=[
-                    f"'personaje_id' ({personaje_id!r}) no coincide con el personaje del "
-                    f"combate ({combate.personaje_id!r})"
-                ],
-            )
-
-        # F6.5.3a: avisos no bloqueantes para ataques fuera del flujo normal.
-        # Simétrico a _ToolAtacarEnemigo: el atacante es el enemigo.
-        avisos: list[str] = []
-
-        if not combate.orden_iniciativa:
-            avisos.append("no se ha tirado iniciativa")
-        elif combate.orden_iniciativa:
-            entrada_actual = combate.orden_iniciativa[
-                combate.indice_turno_actual % len(combate.orden_iniciativa)
-            ]
-            if entrada_actual.participante_id != enemigo_id:
-                avisos.append(
-                    f"el atacante '{enemigo_id}' no coincide con el turno actual "
-                    f"'{entrada_actual.participante_id}'"
-                )
-
-        if not self.gestor_estado.existe_campaña(campaña_id):
-            return ResultadoHerramienta(ok=False, errores=[f"campaña no existe: {campaña_id!r}"])
-        try:
-            ficha = self.gestor_estado.cargar_ficha(campaña_id, personaje_id)
-        except ErrorEstadoNoEncontrado:
-            return ResultadoHerramienta(ok=False, errores=[f"ficha no existe: {personaje_id!r}"])
-        except ErrorEstado as e:
-            return ResultadoHerramienta(ok=False, errores=[f"ficha inválida: {e}"])
-
-        modificador, error_mod = _validar_modificador_ataque(args.get("modificador_ataque"))
-        if error_mod:
-            return ResultadoHerramienta(ok=False, errores=[error_mod])
-        assert modificador is not None
-
-        modo_tirada, error_modo = _validar_modo_tirada(args.get("modo_tirada"))
-        if error_modo:
-            return ResultadoHerramienta(ok=False, errores=[error_modo])
-        assert modo_tirada is not None
-
-        mod_situacional, error_sit = _validar_modificador_situacional(
-            args.get("modificador_situacional")
+        resultado, ficha_actualizada, eventos = _calcular_atacar_personaje(
+            self.gestor, self.gestor_estado, args, nombre=self.nombre
         )
-        if error_sit:
-            return ResultadoHerramienta(ok=False, errores=[error_sit])
-        assert mod_situacional is not None
+        if ficha_actualizada is not None and eventos:
+            self._mutar_ficha().ficha(args["campaña_id"], ficha_actualizada, eventos)
+        elif eventos:
+            self._mutar(self.gestor_estado).registrar_evento(args["campaña_id"], eventos[0])
+        return resultado
 
-        dano_expr = args.get("dano")
-        if not isinstance(dano_expr, str) or not dano_expr.strip():
-            return ResultadoHerramienta(
-                ok=False, errores=["'dano' debe ser una expresión de dados no vacía (ej. '1d6+2')"]
+
+def _calcular_registrar_accion_turno(
+    gestor: GestorCombateNarrativo, args: dict[str, Any], *, nombre: str
+) -> tuple[ResultadoHerramienta, CombateNarrativo | None, list[Evento], dict[str, Any] | None]:
+    """Cálculo PURO de `combate.registrar_accion_turno` (PLAN; no escribe)."""
+    campaña_id = args.get("campaña_id")
+    combate, err = _cargar_combate(gestor, campaña_id, args.get("combate_id"))
+    if err:
+        return err, None, [], None
+    assert combate is not None
+
+    turno_participante_id = args.get("turno_participante_id")
+    tipo = args.get("tipo")
+    if not turno_participante_id or not tipo:
+        return (
+            ResultadoHerramienta(ok=False, errores=["faltan 'turno_participante_id' y/o 'tipo'"]),
+            None,
+            [],
+            None,
+        )
+
+    descripcion = args.get("descripcion", "")
+    consumida = args.get("consumida", False)
+    if not isinstance(consumida, bool):
+        return (
+            ResultadoHerramienta(ok=False, errores=["'consumida' debe ser booleano"]),
+            None,
+            [],
+            None,
+        )
+
+    try:
+        accion = AccionTurno(
+            id=_generar_id_accion(),
+            turno_participante_id=turno_participante_id,
+            tipo=tipo,
+            descripcion=descripcion,
+            consumida=consumida,
+        )
+    except ValidationError as e:
+        return ResultadoHerramienta(ok=False, errores=_errores_validacion(e)), None, [], None
+
+    aviso = None
+    if combate.orden_iniciativa:
+        entrada_actual = combate.orden_iniciativa[combate.indice_turno_actual]
+        if entrada_actual.participante_id != turno_participante_id:
+            aviso = (
+                f"'turno_participante_id' ({turno_participante_id!r}) no coincide con el "
+                f"turno actual ({entrada_actual.participante_id!r}); se registra igualmente"
             )
 
-        tipo_dano = args.get("tipo_dano")
-        motivo = args.get("motivo")
-        motivo_modificador = args.get("motivo_modificador")
-        resultado, error_dado = _resolver_ataque(
-            atacante_id=enemigo_id,
-            objetivo_id=personaje_id,
-            modo_tirada=modo_tirada,
-            modificador_ataque=modificador,
-            modificador_situacional=mod_situacional,
-            ca_objetivo=ficha.ca,
-            dano_expr=dano_expr,
-            tipo_dano=tipo_dano,
-            motivo=motivo,
-            motivo_modificador=motivo_modificador,
-            semilla=args.get("semilla"),
-        )
-        if error_dado:
-            return error_dado
-        assert resultado is not None
-
-        hp_antes = ficha.hp_actual
-        hp_despues = hp_antes
-        if resultado.impacta:
-            hp_despues = max(0, hp_antes - resultado.dano)
-            ficha_actualizada = Ficha.model_validate(
-                {**ficha.model_dump(), "hp_actual": hp_despues}
-            )
-
-        evento = self._evento(
-            "ataque_personaje_resuelto",
-            personaje_id,
-            motivo,
-            {
-                "campaña_id": campaña_id,
-                "combate_id": combate.id,
-                "atacante_id": enemigo_id,
-                "objetivo_id": personaje_id,
-                "modo_tirada": resultado.modo_tirada,
-                "tiradas_d20": resultado.tiradas_d20,
-                "tirada_d20": resultado.tirada_d20,
-                "modificador_ataque": modificador,
-                "modificador_situacional": mod_situacional,
-                "total_ataque": resultado.total_ataque,
-                "ca_objetivo": ficha.ca,
-                "impacta": resultado.impacta,
-                "critico": resultado.critico,
-                "pifia": resultado.pifia,
-                "dano": resultado.dano,
-                "tipo_dano": tipo_dano,
-                "hp_antes": hp_antes,
-                "hp_despues": hp_despues,
-                "motivo": motivo,
-                "motivo_modificador": motivo_modificador,
-            },
-        )
-        # Un ataque que impacta toca **dos** estados: la ficha del personaje y el
-        # combate. Antes escribía la ficha por su cuenta y después el evento, así que
-        # una caída entre los dos dejaba HP bajado sin hecho en el log. Con impacto se
-        # comita la ficha llevando el evento dentro de su transición; el estado del
-        # combate no cambia en este call site (solo se lee), así que no hay segunda
-        # escritura que consistencyar. Un fallo no escribe ficha y solo registra el
-        # hecho: por eso el `else` usa el mutador de combate, que aquí solo apenda.
-        if resultado.impacta:
-            self._mutar_ficha().ficha(campaña_id, ficha_actualizada, [evento])
-        else:
-            self._mutar(self.gestor_estado).registrar_evento(campaña_id, evento)
-        return ResultadoHerramienta(
-            ok=True,
-            datos={
-                "combate_id": combate.id,
-                "enemigo_id": enemigo_id,
-                "personaje_id": personaje_id,
-                "modo_tirada": resultado.modo_tirada,
-                "tiradas_d20": resultado.tiradas_d20,
-                "tirada_d20": resultado.tirada_d20,
-                "modificador_ataque": modificador,
-                "modificador_situacional": mod_situacional,
-                "total_ataque": resultado.total_ataque,
-                "ca_objetivo": ficha.ca,
-                "impacta": resultado.impacta,
-                "critico": resultado.critico,
-                "pifia": resultado.pifia,
-                "dano": resultado.dano,
-                "tipo_dano": tipo_dano,
-                "hp_antes": hp_antes,
-                "hp_despues": hp_despues,
-                "estado_vital": estado_vital(
-                    hp_despues, ficha.hp_max, 0, 0, getattr(ficha, "estabilizado", False)
-                ),
-                "motivo_modificador": motivo_modificador,
-                # F6.5.3a: avisos no bloqueantes (simétrico a _ToolAtacarEnemigo).
-                "avisos": avisos,
-            },
-        )
+    combate_actualizado = combate.model_copy(
+        update={"acciones_turno": [*combate.acciones_turno, accion]}
+    )
+    evento = _evento(
+        nombre,
+        "accion_turno_registrada",
+        turno_participante_id,
+        None,
+        {
+            "campaña_id": campaña_id,
+            "combate_id": combate.id,
+            "turno_participante_id": turno_participante_id,
+            "tipo": tipo,
+            "descripcion": descripcion,
+            "consumida": consumida,
+        },
+    )
+    resultado = ResultadoHerramienta(
+        ok=True,
+        datos={
+            "combate_id": combate.id,
+            "accion": accion.model_dump(mode="json"),
+            "aviso": aviso,
+            "combate": combate_actualizado.model_dump(mode="json"),
+        },
+    )
+    return resultado, combate_actualizado, [evento], None
 
 
 class _ToolRegistrarAccionTurno(_ToolCombateBase):
@@ -1555,76 +1803,87 @@ class _ToolRegistrarAccionTurno(_ToolCombateBase):
     }
 
     def ejecutar(self, ctx: Any, **args: Any) -> ResultadoHerramienta:
-        campaña_id = args.get("campaña_id")
-        combate, err = self._cargar(campaña_id, args.get("combate_id"))
-        if err:
-            return err
-        assert combate is not None
-        campaña_id = args["campaña_id"]
-
-        turno_participante_id = args.get("turno_participante_id")
-        tipo = args.get("tipo")
-        if not turno_participante_id or not tipo:
-            return ResultadoHerramienta(
-                ok=False, errores=["faltan 'turno_participante_id' y/o 'tipo'"]
-            )
-
-        descripcion = args.get("descripcion", "")
-        consumida = args.get("consumida", False)
-        if not isinstance(consumida, bool):
-            return ResultadoHerramienta(ok=False, errores=["'consumida' debe ser booleano"])
-
-        try:
-            accion = AccionTurno(
-                id=_generar_id_accion(),
-                turno_participante_id=turno_participante_id,
-                tipo=tipo,
-                descripcion=descripcion,
-                consumida=consumida,
-            )
-        except ValidationError as e:
-            return ResultadoHerramienta(ok=False, errores=_errores_validacion(e))
-
-        aviso = None
-        if combate.orden_iniciativa:
-            entrada_actual = combate.orden_iniciativa[combate.indice_turno_actual]
-            if entrada_actual.participante_id != turno_participante_id:
-                aviso = (
-                    f"'turno_participante_id' ({turno_participante_id!r}) no coincide con el "
-                    f"turno actual ({entrada_actual.participante_id!r}); se registra igualmente"
-                )
-
-        combate_actualizado = combate.model_copy(
-            update={"acciones_turno": [*combate.acciones_turno, accion]}
+        resultado, combate, eventos, _referencia = _calcular_registrar_accion_turno(
+            self.gestor, args, nombre=self.nombre
         )
-        self._mutar(self.gestor).combate(
-            campaña_id,
-            combate_actualizado,
-            [
-                self._evento(
-                    "accion_turno_registrada",
-                    turno_participante_id,
-                    None,
-                    {
-                        "campaña_id": campaña_id,
-                        "combate_id": combate.id,
-                        "turno_participante_id": turno_participante_id,
-                        "tipo": tipo,
-                        "descripcion": descripcion,
-                        "consumida": consumida,
-                    },
-                )
-            ],
+        if combate is not None:
+            self._mutar(self.gestor).combate(args["campaña_id"], combate, eventos)
+        return resultado
+
+
+def _calcular_proponer_reaccion(
+    gestor: GestorCombateNarrativo, args: dict[str, Any], *, nombre: str
+) -> tuple[ResultadoHerramienta, CombateNarrativo | None, list[Evento], dict[str, Any] | None]:
+    """Cálculo PURO de `combate.proponer_reaccion` (PLAN; no escribe)."""
+    campaña_id = args.get("campaña_id")
+    combate, err = _cargar_combate(gestor, campaña_id, args.get("combate_id"))
+    if err:
+        return err, None, [], None
+    assert combate is not None
+
+    tipo = args.get("tipo")
+    quien_reacciona_id = args.get("quien_reacciona_id")
+    objetivo_id = args.get("objetivo_id")
+    if not tipo or not quien_reacciona_id or not objetivo_id:
+        return (
+            ResultadoHerramienta(
+                ok=False, errores=["faltan 'tipo', 'quien_reacciona_id' y/o 'objetivo_id'"]
+            ),
+            None,
+            [],
+            None,
         )
-        return ResultadoHerramienta(
-            ok=True,
-            datos={
-                "combate_id": combate.id,
-                "accion": accion.model_dump(mode="json"),
-                "aviso": aviso,
-                "combate": combate_actualizado.model_dump(mode="json"),
-            },
+
+    turno_participante_id = (
+        combate.orden_iniciativa[combate.indice_turno_actual].participante_id
+        if combate.orden_iniciativa
+        else None
+    )
+    motivo = args.get("motivo")
+
+    try:
+        propuesta = PropuestaReaccion(
+            id=_generar_id_propuesta(),
+            combate_id=combate.id,
+            ronda=combate.ronda,
+            turno_participante_id=turno_participante_id,
+            tipo=tipo,
+            quien_reacciona_id=quien_reacciona_id,
+            objetivo_id=objetivo_id,
+            descripcion=args.get("descripcion", ""),
+            motivo=motivo,
         )
+    except ValidationError as e:
+        return ResultadoHerramienta(ok=False, errores=_errores_validacion(e)), None, [], None
+
+    combate_actualizado = combate.model_copy(
+        update={"propuestas_reaccion": [*combate.propuestas_reaccion, propuesta]}
+    )
+    evento = _evento(
+        nombre,
+        "reaccion_propuesta",
+        objetivo_id,
+        motivo,
+        {
+            "campaña_id": campaña_id,
+            "combate_id": combate.id,
+            "propuesta_id": propuesta.id,
+            "tipo": tipo,
+            "quien_reacciona_id": quien_reacciona_id,
+            "objetivo_id": objetivo_id,
+            "motivo": motivo,
+            "estado": propuesta.estado,
+        },
+    )
+    resultado = ResultadoHerramienta(
+        ok=True,
+        datos={
+            "combate_id": combate.id,
+            "propuesta": propuesta.model_dump(mode="json"),
+            "combate": combate_actualizado.model_dump(mode="json"),
+        },
+    )
+    return resultado, combate_actualizado, [evento], None
 
 
 class _ToolProponerReaccion(_ToolCombateBase):
@@ -1656,75 +1915,83 @@ class _ToolProponerReaccion(_ToolCombateBase):
     }
 
     def ejecutar(self, ctx: Any, **args: Any) -> ResultadoHerramienta:
-        campaña_id = args.get("campaña_id")
-        combate, err = self._cargar(campaña_id, args.get("combate_id"))
-        if err:
-            return err
-        assert combate is not None
-        campaña_id = args["campaña_id"]
-
-        tipo = args.get("tipo")
-        quien_reacciona_id = args.get("quien_reacciona_id")
-        objetivo_id = args.get("objetivo_id")
-        if not tipo or not quien_reacciona_id or not objetivo_id:
-            return ResultadoHerramienta(
-                ok=False, errores=["faltan 'tipo', 'quien_reacciona_id' y/o 'objetivo_id'"]
-            )
-
-        turno_participante_id = (
-            combate.orden_iniciativa[combate.indice_turno_actual].participante_id
-            if combate.orden_iniciativa
-            else None
+        resultado, combate, eventos, _referencia = _calcular_proponer_reaccion(
+            self.gestor, args, nombre=self.nombre
         )
-        motivo = args.get("motivo")
+        if combate is not None:
+            self._mutar(self.gestor).combate(args["campaña_id"], combate, eventos)
+        return resultado
 
-        try:
-            propuesta = PropuestaReaccion(
-                id=_generar_id_propuesta(),
-                combate_id=combate.id,
-                ronda=combate.ronda,
-                turno_participante_id=turno_participante_id,
-                tipo=tipo,
-                quien_reacciona_id=quien_reacciona_id,
-                objetivo_id=objetivo_id,
-                descripcion=args.get("descripcion", ""),
-                motivo=motivo,
-            )
-        except ValidationError as e:
-            return ResultadoHerramienta(ok=False, errores=_errores_validacion(e))
 
-        combate_actualizado = combate.model_copy(
-            update={"propuestas_reaccion": [*combate.propuestas_reaccion, propuesta]}
+def _calcular_resolver_reaccion(
+    gestor: GestorCombateNarrativo, args: dict[str, Any], *, nombre: str
+) -> tuple[ResultadoHerramienta, CombateNarrativo | None, list[Evento], dict[str, Any] | None]:
+    """Cálculo PURO de `combate.resolver_reaccion` (PLAN; no escribe)."""
+    campaña_id = args.get("campaña_id")
+    combate, err = _cargar_combate(gestor, campaña_id, args.get("combate_id"))
+    if err:
+        return err, None, [], None
+    assert combate is not None
+
+    propuesta_id = args.get("propuesta_id")
+    decision = args.get("decision")
+    if not propuesta_id:
+        return ResultadoHerramienta(ok=False, errores=["falta 'propuesta_id'"]), None, [], None
+    if decision not in _DECISION_A_ESTADO:
+        return (
+            ResultadoHerramienta(
+                ok=False, errores=[f"'decision' debe ser una de {_DECISIONES_REACCION}"]
+            ),
+            None,
+            [],
+            None,
         )
-        self._mutar(self.gestor).combate(
-            campaña_id,
-            combate_actualizado,
-            [
-                self._evento(
-                    "reaccion_propuesta",
-                    objetivo_id,
-                    motivo,
-                    {
-                        "campaña_id": campaña_id,
-                        "combate_id": combate.id,
-                        "propuesta_id": propuesta.id,
-                        "tipo": tipo,
-                        "quien_reacciona_id": quien_reacciona_id,
-                        "objetivo_id": objetivo_id,
-                        "motivo": motivo,
-                        "estado": propuesta.estado,
-                    },
-                )
-            ],
+
+    propuesta = next((p for p in combate.propuestas_reaccion if p.id == propuesta_id), None)
+    if propuesta is None:
+        return (
+            ResultadoHerramienta(
+                ok=False, errores=[f"propuesta no existe en este combate: {propuesta_id!r}"]
+            ),
+            None,
+            [],
+            None,
         )
-        return ResultadoHerramienta(
-            ok=True,
-            datos={
-                "combate_id": combate.id,
-                "propuesta": propuesta.model_dump(mode="json"),
-                "combate": combate_actualizado.model_dump(mode="json"),
-            },
-        )
+
+    estado_anterior = propuesta.estado
+    estado_nuevo, confirmada_nueva = _DECISION_A_ESTADO[decision]
+    propuesta_actualizada = propuesta.model_copy(
+        update={"estado": estado_nuevo, "confirmada": confirmada_nueva}
+    )
+    nuevas_propuestas = [
+        propuesta_actualizada if p.id == propuesta_id else p for p in combate.propuestas_reaccion
+    ]
+    combate_actualizado = combate.model_copy(update={"propuestas_reaccion": nuevas_propuestas})
+    motivo = args.get("motivo")
+    evento = _evento(
+        nombre,
+        "reaccion_resuelta",
+        propuesta.objetivo_id,
+        motivo,
+        {
+            "campaña_id": campaña_id,
+            "combate_id": combate.id,
+            "propuesta_id": propuesta_id,
+            "decision": decision,
+            "estado_anterior": estado_anterior,
+            "estado_nuevo": estado_nuevo,
+            "motivo": motivo,
+        },
+    )
+    resultado = ResultadoHerramienta(
+        ok=True,
+        datos={
+            "combate_id": combate.id,
+            "propuesta": propuesta_actualizada.model_dump(mode="json"),
+            "combate": combate_actualizado.model_dump(mode="json"),
+        },
+    )
+    return resultado, combate_actualizado, [evento], None
 
 
 class _ToolResolverReaccion(_ToolCombateBase):
@@ -1749,67 +2016,12 @@ class _ToolResolverReaccion(_ToolCombateBase):
     }
 
     def ejecutar(self, ctx: Any, **args: Any) -> ResultadoHerramienta:
-        campaña_id = args.get("campaña_id")
-        combate, err = self._cargar(campaña_id, args.get("combate_id"))
-        if err:
-            return err
-        assert combate is not None
-        campaña_id = args["campaña_id"]
-
-        propuesta_id = args.get("propuesta_id")
-        decision = args.get("decision")
-        if not propuesta_id:
-            return ResultadoHerramienta(ok=False, errores=["falta 'propuesta_id'"])
-        if decision not in _DECISION_A_ESTADO:
-            return ResultadoHerramienta(
-                ok=False, errores=[f"'decision' debe ser una de {_DECISIONES_REACCION}"]
-            )
-
-        propuesta = next((p for p in combate.propuestas_reaccion if p.id == propuesta_id), None)
-        if propuesta is None:
-            return ResultadoHerramienta(
-                ok=False, errores=[f"propuesta no existe en este combate: {propuesta_id!r}"]
-            )
-
-        estado_anterior = propuesta.estado
-        estado_nuevo, confirmada_nueva = _DECISION_A_ESTADO[decision]
-        propuesta_actualizada = propuesta.model_copy(
-            update={"estado": estado_nuevo, "confirmada": confirmada_nueva}
+        resultado, combate, eventos, _referencia = _calcular_resolver_reaccion(
+            self.gestor, args, nombre=self.nombre
         )
-        nuevas_propuestas = [
-            propuesta_actualizada if p.id == propuesta_id else p
-            for p in combate.propuestas_reaccion
-        ]
-        combate_actualizado = combate.model_copy(update={"propuestas_reaccion": nuevas_propuestas})
-        motivo = args.get("motivo")
-        self._mutar(self.gestor).combate(
-            campaña_id,
-            combate_actualizado,
-            [
-                self._evento(
-                    "reaccion_resuelta",
-                    propuesta.objetivo_id,
-                    motivo,
-                    {
-                        "campaña_id": campaña_id,
-                        "combate_id": combate.id,
-                        "propuesta_id": propuesta_id,
-                        "decision": decision,
-                        "estado_anterior": estado_anterior,
-                        "estado_nuevo": estado_nuevo,
-                        "motivo": motivo,
-                    },
-                )
-            ],
-        )
-        return ResultadoHerramienta(
-            ok=True,
-            datos={
-                "combate_id": combate.id,
-                "propuesta": propuesta_actualizada.model_dump(mode="json"),
-                "combate": combate_actualizado.model_dump(mode="json"),
-            },
-        )
+        if combate is not None:
+            self._mutar(self.gestor).combate(args["campaña_id"], combate, eventos)
+        return resultado
 
 
 class _ToolListarReacciones(_ToolCombateBase):
@@ -1854,6 +2066,296 @@ class _ToolListarReacciones(_ToolCombateBase):
                 "total": len(propuestas),
             },
         )
+
+
+def _plan_combate(
+    inv: Invocacion,
+    ctx: ContextoPlanificacion,
+    resultado: ResultadoHerramienta,
+    combate: CombateNarrativo | None,
+    eventos: list[Evento],
+    referencia: dict[str, Any] | None,
+    nombre: str,
+) -> PlanInvocacion:
+    """Ensambla el `PlanInvocacion` puro de una tool que muta el combate.
+
+    `combate is None` con `resultado.ok` es un desenlace sin mutación (p. ej. un ataque
+    que falla): plan `mutante=False`, cero efectos.
+    """
+    if not resultado.ok:
+        return plan_dominio(
+            tool=inv.tool_name,
+            args_canonicos=inv.args_canonicos,
+            ctx=ctx,
+            ok=False,
+            datos={},
+            errores=resultado.errores,
+        )
+    if combate is None:
+        return plan_dominio(
+            tool=inv.tool_name,
+            args_canonicos=inv.args_canonicos,
+            ctx=ctx,
+            ok=True,
+            datos=resultado.datos,
+            errores=resultado.errores,
+        )
+    dominio = transicion_combate(
+        inv.args_canonicos["campaña_id"],
+        combate,
+        tuple(eventos),
+        nombre=nombre,
+        referencia=referencia,
+    )
+    return plan_dominio(
+        tool=inv.tool_name,
+        args_canonicos=inv.args_canonicos,
+        ctx=ctx,
+        ok=True,
+        datos=resultado.datos,
+        errores=resultado.errores,
+        dominios=(dominio,),
+    )
+
+
+def planificar_iniciar(
+    gestor: GestorCombateNarrativo, ctx: ContextoPlanificacion, inv: Invocacion
+) -> PlanInvocacion:
+    resultado, combate, eventos, referencia = _calcular_iniciar(
+        gestor, inv.args_canonicos, nombre="combate.iniciar"
+    )
+    return _plan_combate(inv, ctx, resultado, combate, eventos, referencia, "combate.iniciar")
+
+
+def planificar_anadir_enemigo(
+    gestor: GestorCombateNarrativo, ctx: ContextoPlanificacion, inv: Invocacion
+) -> PlanInvocacion:
+    resultado, combate, eventos, referencia = _calcular_anadir_enemigo(
+        gestor, inv.args_canonicos, nombre="combate.añadir_enemigo"
+    )
+    return _plan_combate(
+        inv, ctx, resultado, combate, eventos, referencia, "combate.añadir_enemigo"
+    )
+
+
+def planificar_dano_enemigo(
+    gestor: GestorCombateNarrativo, ctx: ContextoPlanificacion, inv: Invocacion
+) -> PlanInvocacion:
+    resultado, combate, eventos, referencia = _calcular_dano_enemigo(
+        gestor, inv.args_canonicos, nombre="combate.daño_enemigo"
+    )
+    return _plan_combate(inv, ctx, resultado, combate, eventos, referencia, "combate.daño_enemigo")
+
+
+def planificar_terminar(
+    gestor: GestorCombateNarrativo, ctx: ContextoPlanificacion, inv: Invocacion
+) -> PlanInvocacion:
+    resultado, combate, eventos, referencia = _calcular_terminar(
+        gestor, inv.args_canonicos, nombre="combate.terminar"
+    )
+    return _plan_combate(inv, ctx, resultado, combate, eventos, referencia, "combate.terminar")
+
+
+def planificar_tirar_iniciativa(
+    gestor: GestorCombateNarrativo, ctx: ContextoPlanificacion, inv: Invocacion
+) -> PlanInvocacion:
+    resultado, combate, eventos, referencia = _calcular_tirar_iniciativa(
+        gestor, inv.args_canonicos, nombre="combate.tirar_iniciativa"
+    )
+    return _plan_combate(
+        inv, ctx, resultado, combate, eventos, referencia, "combate.tirar_iniciativa"
+    )
+
+
+def planificar_avanzar_turno(
+    gestor: GestorCombateNarrativo, ctx: ContextoPlanificacion, inv: Invocacion
+) -> PlanInvocacion:
+    resultado, combate, eventos, referencia = _calcular_avanzar_turno(
+        gestor, inv.args_canonicos, nombre="combate.avanzar_turno"
+    )
+    return _plan_combate(inv, ctx, resultado, combate, eventos, referencia, "combate.avanzar_turno")
+
+
+def planificar_atacar_enemigo(
+    gestor: GestorCombateNarrativo, ctx: ContextoPlanificacion, inv: Invocacion
+) -> PlanInvocacion:
+    resultado, combate, eventos, referencia = _calcular_atacar_enemigo(
+        gestor, inv.args_canonicos, nombre="combate.atacar_enemigo"
+    )
+    return _plan_combate(
+        inv, ctx, resultado, combate, eventos, referencia, "combate.atacar_enemigo"
+    )
+
+
+def planificar_atacar_personaje(
+    gestor: GestorCombateNarrativo,
+    gestor_estado: GestorEstado,
+    ctx: ContextoPlanificacion,
+    inv: Invocacion,
+) -> PlanInvocacion:
+    """Planificador PURO de `combate.atacar_personaje`.
+
+    Impacto ⇒ transición de `Ficha` (el evento va dentro de su transición). Fallo ⇒
+    evento suelto (EVENT_SET), sin mutación de estado.
+    """
+    resultado, ficha, eventos = _calcular_atacar_personaje(
+        gestor, gestor_estado, inv.args_canonicos, nombre="combate.atacar_personaje"
+    )
+    if not resultado.ok:
+        return plan_dominio(
+            tool=inv.tool_name,
+            args_canonicos=inv.args_canonicos,
+            ctx=ctx,
+            ok=False,
+            datos={},
+            errores=resultado.errores,
+        )
+    if ficha is not None:
+        dominio = transicion_ficha(
+            inv.args_canonicos["campaña_id"],
+            ficha,
+            tuple(eventos),
+            nombre="combate.atacar_personaje",
+        )
+        return plan_dominio(
+            tool=inv.tool_name,
+            args_canonicos=inv.args_canonicos,
+            ctx=ctx,
+            ok=True,
+            datos=resultado.datos,
+            errores=resultado.errores,
+            dominios=(dominio,),
+        )
+    return plan_dominio(
+        tool=inv.tool_name,
+        args_canonicos=inv.args_canonicos,
+        ctx=ctx,
+        ok=True,
+        datos=resultado.datos,
+        errores=resultado.errores,
+        eventos=tuple(eventos),
+    )
+
+
+def planificar_registrar_accion_turno(
+    gestor: GestorCombateNarrativo, ctx: ContextoPlanificacion, inv: Invocacion
+) -> PlanInvocacion:
+    resultado, combate, eventos, referencia = _calcular_registrar_accion_turno(
+        gestor, inv.args_canonicos, nombre="combate.registrar_accion_turno"
+    )
+    return _plan_combate(
+        inv, ctx, resultado, combate, eventos, referencia, "combate.registrar_accion_turno"
+    )
+
+
+def planificar_proponer_reaccion(
+    gestor: GestorCombateNarrativo, ctx: ContextoPlanificacion, inv: Invocacion
+) -> PlanInvocacion:
+    resultado, combate, eventos, referencia = _calcular_proponer_reaccion(
+        gestor, inv.args_canonicos, nombre="combate.proponer_reaccion"
+    )
+    return _plan_combate(
+        inv, ctx, resultado, combate, eventos, referencia, "combate.proponer_reaccion"
+    )
+
+
+def planificar_resolver_reaccion(
+    gestor: GestorCombateNarrativo, ctx: ContextoPlanificacion, inv: Invocacion
+) -> PlanInvocacion:
+    resultado, combate, eventos, referencia = _calcular_resolver_reaccion(
+        gestor, inv.args_canonicos, nombre="combate.resolver_reaccion"
+    )
+    return _plan_combate(
+        inv, ctx, resultado, combate, eventos, referencia, "combate.resolver_reaccion"
+    )
+
+
+def crear_planificador_combate_iniciar(gestor: GestorCombateNarrativo) -> PlanificadorTool:
+    return lambda ctx, inv: planificar_iniciar(gestor, ctx, inv)
+
+
+def crear_planificador_combate_anadir_enemigo(
+    gestor: GestorCombateNarrativo,
+) -> PlanificadorTool:
+    return lambda ctx, inv: planificar_anadir_enemigo(gestor, ctx, inv)
+
+
+def crear_planificador_combate_dano_enemigo(
+    gestor: GestorCombateNarrativo,
+) -> PlanificadorTool:
+    return lambda ctx, inv: planificar_dano_enemigo(gestor, ctx, inv)
+
+
+def crear_planificador_combate_terminar(gestor: GestorCombateNarrativo) -> PlanificadorTool:
+    return lambda ctx, inv: planificar_terminar(gestor, ctx, inv)
+
+
+def crear_planificador_combate_tirar_iniciativa(
+    gestor: GestorCombateNarrativo,
+) -> PlanificadorTool:
+    return lambda ctx, inv: planificar_tirar_iniciativa(gestor, ctx, inv)
+
+
+def crear_planificador_combate_avanzar_turno(
+    gestor: GestorCombateNarrativo,
+) -> PlanificadorTool:
+    return lambda ctx, inv: planificar_avanzar_turno(gestor, ctx, inv)
+
+
+def crear_planificador_combate_atacar_enemigo(
+    gestor: GestorCombateNarrativo,
+) -> PlanificadorTool:
+    return lambda ctx, inv: planificar_atacar_enemigo(gestor, ctx, inv)
+
+
+def crear_planificador_combate_atacar_personaje(
+    gestor: GestorCombateNarrativo, gestor_estado: GestorEstado
+) -> PlanificadorTool:
+    return lambda ctx, inv: planificar_atacar_personaje(gestor, gestor_estado, ctx, inv)
+
+
+def crear_planificador_combate_registrar_accion_turno(
+    gestor: GestorCombateNarrativo,
+) -> PlanificadorTool:
+    return lambda ctx, inv: planificar_registrar_accion_turno(gestor, ctx, inv)
+
+
+def crear_planificador_combate_proponer_reaccion(
+    gestor: GestorCombateNarrativo,
+) -> PlanificadorTool:
+    return lambda ctx, inv: planificar_proponer_reaccion(gestor, ctx, inv)
+
+
+def crear_planificador_combate_resolver_reaccion(
+    gestor: GestorCombateNarrativo,
+) -> PlanificadorTool:
+    return lambda ctx, inv: planificar_resolver_reaccion(gestor, ctx, inv)
+
+
+def crear_planificadores_combate(
+    gestor: GestorCombateNarrativo, gestor_estado: GestorEstado
+) -> dict[str, PlanificadorTool]:
+    """Planificadores puros de las 11 tools mutantes de combate (W9).
+
+    Devuelve un dict `tool_name interna -> PlanificadorTool` para que el registro
+    combinado los cablee sin una lista paralela de nombres. Las tres tools read-only
+    (`combate.estado`, `combate.turno_actual`, `combate.listar_reacciones`) no están.
+    """
+    return {
+        "combate.iniciar": crear_planificador_combate_iniciar(gestor),
+        "combate.añadir_enemigo": crear_planificador_combate_anadir_enemigo(gestor),
+        "combate.daño_enemigo": crear_planificador_combate_dano_enemigo(gestor),
+        "combate.terminar": crear_planificador_combate_terminar(gestor),
+        "combate.tirar_iniciativa": crear_planificador_combate_tirar_iniciativa(gestor),
+        "combate.avanzar_turno": crear_planificador_combate_avanzar_turno(gestor),
+        "combate.atacar_enemigo": crear_planificador_combate_atacar_enemigo(gestor),
+        "combate.atacar_personaje": crear_planificador_combate_atacar_personaje(
+            gestor, gestor_estado
+        ),
+        "combate.registrar_accion_turno": crear_planificador_combate_registrar_accion_turno(gestor),
+        "combate.proponer_reaccion": crear_planificador_combate_proponer_reaccion(gestor),
+        "combate.resolver_reaccion": crear_planificador_combate_resolver_reaccion(gestor),
+    }
 
 
 def crear_tools_combate(

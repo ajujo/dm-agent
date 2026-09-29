@@ -29,13 +29,22 @@ from pydantic import ValidationError
 from dm_agent.esquemas.aventura import (
     Aventura,
     AventuraEstado,
+    es_transicion_legal,
     evento_aventura_creada,
     evento_aventura_estado_cambiado,
 )
+from dm_agent.esquemas.evento import Evento
+from dm_agent.esquemas.unidad import Invocacion
 from dm_agent.estado.eventos import RegistroEventosEstado
 from dm_agent.estado.gestor import ErrorEstadoInvalido, GestorEstado
+from dm_agent.estado.planificacion import ContextoPlanificacion, PlanificadorTool, PlanInvocacion
 from dm_agent.estado.transicion import GestorTransiciones, TransicionInterrumpida
 from dm_agent.herramientas.base import ResultadoHerramienta
+from dm_agent.herramientas.planificadores_dominio import (
+    plan_dominio,
+    transicion_aventura_actualizar_estado,
+    transicion_aventura_crear,
+)
 from dm_agent.nucleo.mutaciones import MutadorAventura
 
 #: Actor que figura en los eventos de aventura: fijo y no parametrizable, con el mismo
@@ -89,6 +98,22 @@ def _ruta_relativa(gestor: GestorEstado, ruta: Path) -> str:
         return ruta.name
 
 
+def _sellar_eventos(
+    eventos: tuple[Evento, ...], *, invocation_id: str, timestamp: str
+) -> tuple[Evento, ...]:
+    """Sella `id` y `timestamp` deterministas de los eventos (recovery no los regenera).
+
+    El constructor puro de cada evento usa `uuid4`/reloj; en el camino durable la
+    identidad la deriva el plan (`invocation_id`) y el sello temporal lo aporta el
+    contexto de planificación, de modo que reintentar la MISMA invocación produce el
+    MISMO contenido y `_mismo_plan_semantico` es idempotente (NK4.7-bis/ter).
+    """
+    return tuple(
+        evento.model_copy(update={"id": f"{invocation_id}:ev{i}", "timestamp": timestamp})
+        for i, evento in enumerate(eventos)
+    )
+
+
 class _ToolAventuraBase:
     """Base de la familia (espejo de `_ToolFichaBase`, `ficha.py:75-93`).
 
@@ -126,6 +151,58 @@ class _ToolAventuraBase:
         if not self.gestor.existe_campaña(campaña_id):
             return ResultadoHerramienta(ok=False, errores=[f"campaña no existe: {campaña_id!r}"])
         return None
+
+
+def _calcular_aventura_crear(
+    gestor: GestorEstado, args: dict[str, Any], *, nombre: str
+) -> tuple[ResultadoHerramienta, tuple[Aventura, Evento] | None]:
+    """Cálculo PURO de `aventura.crear`: construye el candidato y sella su evento (PLAN)."""
+    campaña_id = args.get("campaña_id")
+    aventura_id = args.get("aventura_id")
+    nombre_arg = args.get("nombre")
+    if not campaña_id or not aventura_id or not nombre_arg:
+        return (
+            ResultadoHerramienta(
+                ok=False, errores=["faltan 'campaña_id', 'aventura_id' y/o 'nombre'"]
+            ),
+            None,
+        )
+    if not gestor.existe_campaña(campaña_id):
+        return ResultadoHerramienta(ok=False, errores=[f"campaña no existe: {campaña_id!r}"]), None
+    try:
+        aventura = Aventura(id=aventura_id, campaña_id=campaña_id, nombre=nombre_arg)
+    except ValidationError as e:
+        return _error_validacion(e), None
+    destino = gestor.ruta_meta_aventura(campaña_id, aventura.id)
+    if destino.exists():
+        # Espejo de `guardar_aventura`: crear es un hecho único. Se rechaza en PLAN para
+        # que el `S.tool_result` pre-sellado diga lo mismo que el camino legacy y el APPLY
+        # no falle después de sellar un `ok=True`.
+        return (
+            ResultadoHerramienta(
+                ok=False,
+                errores=[
+                    f"la aventura {aventura.id!r} ya existe en {destino}; crear es un hecho "
+                    "único y sus metadatos no se reescriben por esta vía"
+                ],
+            ),
+            None,
+        )
+    evento = evento_aventura_creada(
+        aventura.nombre,
+        AventuraEstado.BORRADOR.value,
+        tool=nombre,
+        aventura_id=aventura.id,
+    )
+    resultado = ResultadoHerramienta(
+        ok=True,
+        datos={
+            "aventura_id": aventura.id,
+            "estado": aventura.estado.value,
+            "ruta_relativa": _ruta_relativa(gestor, destino),
+        },
+    )
+    return resultado, (aventura, evento)
 
 
 class _ToolAventuraCrear(_ToolAventuraBase):
@@ -166,40 +243,17 @@ class _ToolAventuraCrear(_ToolAventuraBase):
         # gate explícito de `_ToolAventuraTransicion.ejecutar`.
         if self._mutar.transiciones is None:
             return _error_sin_conmutador(aventura_id, campaña_id)
-        # La comprobación de campaña va **antes** de construir el modelo y antes de
-        # delegar (SPEC §7.2): sin ella `escribir_meta_aventura_por_texto` haría
-        # `mkdir(parents=True)` y una tool crearía una campaña. Espejo del orden de
-        # `_ToolFichaGuardar` (`ficha.py:249-250`); el helper es la única comprobación
-        # de campaña de la familia.
-        sin_campana = self._requiere_campana(campaña_id)
-        if sin_campana is not None:
-            return sin_campana
+        # El cálculo puro valida la campaña, construye el modelo y sella el evento (PLAN);
+        # el APPLY lo hace el conmutador (wrapper de la receta sellada).
+        resultado, mutacion = _calcular_aventura_crear(self.gestor, args, nombre=self.nombre)
+        if mutacion is None:
+            return resultado
+        aventura, evento = mutacion
         try:
-            aventura = Aventura(id=aventura_id, campaña_id=campaña_id, nombre=nombre)
-        except ValidationError as e:
-            return _error_validacion(e)
-        evento = evento_aventura_creada(
-            aventura.nombre,
-            AventuraEstado.BORRADOR.value,
-            tool=self.nombre,
-            aventura_id=aventura.id,
-        )
-        try:
-            creada = self._mutar.crear(aventura, [evento], tool=self.nombre)
+            self._mutar.crear(aventura, [evento], tool=self.nombre)
         except TransicionInterrumpida as e:
             return ResultadoHerramienta(ok=False, errores=[str(e)])
-        # La ruta se pide al gestor, no al conmutador (espejo de `ficha.py:172-173`):
-        # el conmutador devuelve la aventura persistida, y `ruta_relativa` es una
-        # presentación de `GestorEstado`.
-        ruta = self.gestor.ruta_meta_aventura(campaña_id, creada.id)
-        return ResultadoHerramienta(
-            ok=True,
-            datos={
-                "aventura_id": creada.id,
-                "estado": creada.estado.value,
-                "ruta_relativa": _ruta_relativa(self.gestor, ruta),
-            },
-        )
+        return resultado
 
 
 class _ToolAventuraListar(_ToolAventuraBase):
@@ -239,6 +293,102 @@ class _ToolAventuraListar(_ToolAventuraBase):
             },
             avisos=avisos,
         )
+
+
+def _validar_transicion_aventura(
+    gestor: GestorEstado,
+    campaña_id: str,
+    aventura_id: str,
+    previo: Aventura,
+    estado: AventuraEstado,
+) -> ResultadoHerramienta | None:
+    """Validación PURA (lectura) de una arista del ciclo, espejo de R0-03.
+
+    Reproduce las guardas de `GestorTransiciones.cambiar_estado_aventura` (paso 2b
+    proporcional + guarda de arista) con sus **mismos mensajes**, de modo que el
+    `S.tool_result` pre-sellado en PLAN coincida con el del camino legacy. **No** escribe:
+    solo lee metas (unicidad A-6/A-7) y la tabla de aristas.
+    """
+    if estado is AventuraEstado.ACTIVA:
+        propia = gestor.ruta_meta_aventura(campaña_id, aventura_id)
+        ilegibles = [r for r in gestor.aventuras_ilegibles(campaña_id) if r != propia]
+        sospechosas = [
+            r
+            for r in ilegibles
+            if gestor.estado_en_crudo_aventura(r) != AventuraEstado.ARCHIVADA.value
+        ]
+        if sospechosas:
+            return ResultadoHerramienta(
+                ok=False,
+                errores=[
+                    f"no se puede activar {aventura_id!r}: hay metas de aventura ilegibles que "
+                    "aún pueden afirmar el estado activo y por tanto no pueden descartarse "
+                    f"(cero escrituras): {', '.join(str(r) for r in sospechosas)}"
+                ],
+            )
+        activas = [
+            a
+            for a in gestor.listar_aventuras(campaña_id)
+            if a.estado is AventuraEstado.ACTIVA and a.id != aventura_id
+        ]
+        if activas:
+            return ResultadoHerramienta(
+                ok=False,
+                errores=[
+                    f"no se puede activar {aventura_id!r}: la aventura {activas[0].id!r} ya está "
+                    "activa y solo puede haber una (cero escrituras)"
+                ],
+            )
+    if not es_transicion_legal(previo.estado, estado):
+        return ResultadoHerramienta(
+            ok=False,
+            errores=[
+                f"la transición de {previo.estado.value!r} a {estado.value!r} no es una arista "
+                f"del ciclo de aventura para {aventura_id!r} (cero escrituras)"
+            ],
+        )
+    return None
+
+
+def _calcular_aventura_estado(
+    gestor: GestorEstado, args: dict[str, Any], *, nombre: str, estado: AventuraEstado
+) -> tuple[ResultadoHerramienta, tuple[Aventura, Evento] | None]:
+    """Cálculo PURO de las tools de transición: candidato + evento, sin escribir (PLAN)."""
+    campaña_id = args.get("campaña_id")
+    aventura_id = args.get("aventura_id")
+    if not campaña_id or not aventura_id:
+        return (
+            ResultadoHerramienta(ok=False, errores=["faltan 'campaña_id' y/o 'aventura_id'"]),
+            None,
+        )
+    try:
+        previo = gestor.cargar_aventura(campaña_id, aventura_id)
+    except ErrorEstadoInvalido as e:
+        # El mensaje tal cual del gestor: ya nombra la causa (T-A-18).
+        return ResultadoHerramienta(ok=False, errores=[str(e)]), None
+    if previo is None:
+        return (
+            ResultadoHerramienta(ok=False, errores=[f"aventura no registrada: {aventura_id!r}"]),
+            None,
+        )
+    error = _validar_transicion_aventura(gestor, campaña_id, aventura_id, previo, estado)
+    if error is not None:
+        return error, None
+    # `model_copy(update=…)` **no revalida** (espejo de `cambiar_estado_aventura`): el
+    # candidato se deriva del modelo **leído de disco**, así el ciclo no rearma
+    # `creado_en` ni el nombre.
+    candidato = previo.model_copy(update={"estado": estado})
+    evento = evento_aventura_estado_cambiado(
+        previo.estado.value,
+        estado.value,
+        tool=nombre,
+        aventura_id=aventura_id,
+    )
+    resultado = ResultadoHerramienta(
+        ok=True,
+        datos={"aventura_id": candidato.id, "estado": candidato.estado.value},
+    )
+    return resultado, (candidato, evento)
 
 
 class _ToolAventuraTransicion(_ToolAventuraBase):
@@ -285,35 +435,19 @@ class _ToolAventuraTransicion(_ToolAventuraBase):
         # lo traduce al `ok=False` con su mensaje tal cual.
         if self._mutar.transiciones is None:
             return _error_sin_conmutador(aventura_id, campaña_id)
-        try:
-            previo = self.gestor.cargar_aventura(campaña_id, aventura_id)
-        except ErrorEstadoInvalido as e:
-            # El mensaje tal cual del gestor: ya nombra la causa (T-A-18).
-            return ResultadoHerramienta(ok=False, errores=[str(e)])
-        if previo is None:
-            return ResultadoHerramienta(
-                ok=False, errores=[f"aventura no registrada: {aventura_id!r}"]
-            )
-        # El lote lo construye la tool (SPEC §5.3): un `aventura_estado_cambiado` con
-        # `desde` del previo recién leído y `hacia` el destino de esta tool.
-        evento = evento_aventura_estado_cambiado(
-            previo.estado.value,
-            self._estado.value,
-            tool=self.nombre,
-            aventura_id=aventura_id,
+        # El cálculo puro lee el previo, valida la arista y sella el evento (PLAN); el
+        # APPLY lo hace el conmutador, que reelige la primitiva con su propia guarda.
+        resultado, mutacion = _calcular_aventura_estado(
+            self.gestor, args, nombre=self.nombre, estado=self._estado
         )
+        if mutacion is None:
+            return resultado
+        _, evento = mutacion
         try:
-            cambiada = self._mutar.aventura(
-                campaña_id, aventura_id, self._estado, [evento], tool=self.nombre
-            )
+            self._mutar.aventura(campaña_id, aventura_id, self._estado, [evento], tool=self.nombre)
         except TransicionInterrumpida as e:
             return ResultadoHerramienta(ok=False, errores=[str(e)])
-        # El estado resultante se lee de la primitiva: `cambiar_estado_aventura` ya
-        # devuelve la aventura releída.
-        return ResultadoHerramienta(
-            ok=True,
-            datos={"aventura_id": cambiada.id, "estado": cambiada.estado.value},
-        )
+        return resultado
 
 
 class _ToolAventuraSeleccionar(_ToolAventuraTransicion):
@@ -342,6 +476,93 @@ class _ToolAventuraArchivar(_ToolAventuraTransicion):
         "sobre una meta legible; no borra ni repara nada."
     )
     _estado = AventuraEstado.ARCHIVADA
+
+
+def planificar_aventura_crear(
+    gestor: GestorEstado, ctx: ContextoPlanificacion, inv: Invocacion
+) -> PlanInvocacion:
+    """Planificador PURO de `aventura.crear` (W9; no ejecuta APPLY ni escribe)."""
+    resultado, mutacion = _calcular_aventura_crear(
+        gestor, inv.args_canonicos, nombre="aventura.crear"
+    )
+    if mutacion is None:
+        return plan_dominio(
+            tool=inv.tool_name,
+            args_canonicos=inv.args_canonicos,
+            ctx=ctx,
+            ok=False,
+            datos={},
+            errores=resultado.errores,
+        )
+    aventura, evento = mutacion
+    eventos = _sellar_eventos((evento,), invocation_id=inv.invocation_id, timestamp=ctx.timestamp)
+    dominio = transicion_aventura_crear(aventura, eventos, nombre="aventura.crear")
+    return plan_dominio(
+        tool=inv.tool_name,
+        args_canonicos=inv.args_canonicos,
+        ctx=ctx,
+        ok=True,
+        datos=resultado.datos,
+        errores=resultado.errores,
+        dominios=(dominio,),
+    )
+
+
+def _planificar_aventura_estado(
+    gestor: GestorEstado,
+    ctx: ContextoPlanificacion,
+    inv: Invocacion,
+    *,
+    nombre: str,
+    estado: AventuraEstado,
+) -> PlanInvocacion:
+    """Planificador PURO común de las tres tools de transición de aventura (W9)."""
+    resultado, mutacion = _calcular_aventura_estado(
+        gestor, inv.args_canonicos, nombre=nombre, estado=estado
+    )
+    if mutacion is None:
+        return plan_dominio(
+            tool=inv.tool_name,
+            args_canonicos=inv.args_canonicos,
+            ctx=ctx,
+            ok=False,
+            datos={},
+            errores=resultado.errores,
+        )
+    candidato, evento = mutacion
+    eventos = _sellar_eventos((evento,), invocation_id=inv.invocation_id, timestamp=ctx.timestamp)
+    dominio = transicion_aventura_actualizar_estado(candidato, eventos, nombre=nombre)
+    return plan_dominio(
+        tool=inv.tool_name,
+        args_canonicos=inv.args_canonicos,
+        ctx=ctx,
+        ok=True,
+        datos=resultado.datos,
+        errores=resultado.errores,
+        dominios=(dominio,),
+    )
+
+
+def crear_planificador_aventura_crear(gestor: GestorEstado) -> PlanificadorTool:
+    return lambda ctx, inv: planificar_aventura_crear(gestor, ctx, inv)
+
+
+def crear_planificador_aventura_seleccionar(gestor: GestorEstado) -> PlanificadorTool:
+    return lambda ctx, inv: _planificar_aventura_estado(
+        gestor, ctx, inv, nombre="aventura.seleccionar", estado=AventuraEstado.ACTIVA
+    )
+
+
+def crear_planificador_aventura_pausar(gestor: GestorEstado) -> PlanificadorTool:
+    return lambda ctx, inv: _planificar_aventura_estado(
+        gestor, ctx, inv, nombre="aventura.pausar", estado=AventuraEstado.PAUSADA
+    )
+
+
+def crear_planificador_aventura_archivar(gestor: GestorEstado) -> PlanificadorTool:
+    return lambda ctx, inv: _planificar_aventura_estado(
+        gestor, ctx, inv, nombre="aventura.archivar", estado=AventuraEstado.ARCHIVADA
+    )
 
 
 def crear_tools_aventura(

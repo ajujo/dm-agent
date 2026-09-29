@@ -280,6 +280,7 @@ class _CtxFakeComandos:
     sin construir la sesión completa (config/perfiles/LLM)."""
 
     _dispatch_y_formatear = SesionInteractiva._dispatch_y_formatear
+    _despachar_comando = SesionInteractiva._despachar_comando
     _combate_activo = SesionInteractiva._combate_activo
     comando_combate = SesionInteractiva.comando_combate
     comando_turno = SesionInteractiva.comando_turno

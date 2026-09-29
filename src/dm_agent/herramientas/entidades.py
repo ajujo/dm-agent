@@ -19,6 +19,7 @@ no van a usar sería hacerles pagar un acoplamiento sin beneficio.
 
 from __future__ import annotations
 
+import json
 from typing import Any
 
 from pydantic import ValidationError
@@ -32,10 +33,23 @@ from dm_agent.esquemas.entidades import (
     Pista,
 )
 from dm_agent.esquemas.evento import Evento, crear_evento
-from dm_agent.estado.entidades import lector_de, lista_de
+from dm_agent.esquemas.unidad import Invocacion
+from dm_agent.estado.entidades import (
+    FICHEROS_ENTIDAD,
+    entidades_crudas_en,
+    escritor_de,
+    lector_de,
+    lista_de,
+    pnj_desde_crudo,
+    proyeccion_de_lista,
+    ruta_de_entidad,
+    texto_lista_de,
+)
 from dm_agent.estado.eventos import RegistroEventosEstado
+from dm_agent.estado.planificacion import ContextoPlanificacion, PlanificadorTool, PlanInvocacion
 from dm_agent.estado.transicion import GestorTransiciones, GuardarEntidad, TransicionInterrumpida
 from dm_agent.herramientas.base import ResultadoHerramienta
+from dm_agent.herramientas.planificadores_dominio import plan_dominio, transicion_entidad
 from dm_agent.memoria.entidades import GestorEntidadesNarrativas
 from dm_agent.nucleo.mutaciones import MutadorEntidad
 
@@ -90,6 +104,71 @@ _PROPS_FRENTE = {
 
 def _errores_validacion(e: ValidationError) -> list[str]:
     return [f"{'.'.join(str(x) for x in err['loc'])}: {err['msg']}" for err in e.errors()]
+
+
+def _after_state_entidad(
+    gestor: GestorEntidadesNarrativas,
+    campaña_id: str,
+    tipo_entidad: str,
+    entidad: EntidadBase,
+) -> str:
+    """Texto canónico del **agregado** `entidades/<fichero>` tras reemplazar por `id`.
+
+    Reproduce en lectura pura la proyección de `GestorTransiciones._proyectar_entidad`
+    reutilizando los mismos helpers del dueño del fichero (`entidades_crudas_en`,
+    `pnj_desde_crudo`, `proyeccion_de_lista`, `texto_lista_de`): no reimplementa el
+    reemplazo/orden/serialización, de modo que el oráculo de integridad coincide byte a
+    byte con lo que el conmutador escribirá. Es una **lectura** (NK4.7-quater).
+    """
+    ruta = ruta_de_entidad(gestor, campaña_id, tipo_entidad)
+    proyeccion = [pnj_desde_crudo(item) for item in entidades_crudas_en(ruta)]
+    entidad_nueva = pnj_desde_crudo(json.loads(entidad.model_dump_json()))
+    return texto_lista_de(proyeccion_de_lista(proyeccion, entidad_nueva))
+
+
+def _calcular_guardar_entidad(
+    gestor: GestorEntidadesNarrativas,
+    args: dict[str, Any],
+    *,
+    nombre: str,
+    modelo: type[EntidadBase],
+    tipo_entidad: str,
+    clave: str,
+    tipo_evento: str,
+    con_after_state: bool = False,
+) -> tuple[ResultadoHerramienta, EntidadBase | None, list[Evento], str | None]:
+    """Cálculo PURO de `entidad.guardar_*`: valida la entidad y sella su evento (PLAN).
+
+    Devuelve `(resultado, entidad, eventos, after_state_canonico)`. El after-state es el
+    **agregado** completo que quedará en disco; sólo se calcula cuando `con_after_state`
+    (el planner lo necesita como oráculo; el APPLY lo recalcula el propio conmutador).
+    """
+    campaña_id = args.get("campaña_id")
+    if not campaña_id:
+        return ResultadoHerramienta(ok=False, errores=["falta 'campaña_id'"]), None, [], None
+    resto = {k: v for k, v in args.items() if k != "campaña_id"}
+    try:
+        entidad = modelo.model_validate(resto)
+    except ValidationError as e:
+        return ResultadoHerramienta(ok=False, errores=_errores_validacion(e)), None, [], None
+    eventos = [
+        crear_evento(
+            tipo_evento,
+            actor=_ACTOR_DM,
+            objetivo=entidad.id,
+            tool=nombre,
+            datos={
+                "id": entidad.id,
+                "nombre": entidad.nombre,
+                "importancia": entidad.importancia,
+            },
+        )
+    ]
+    after_state = (
+        _after_state_entidad(gestor, campaña_id, tipo_entidad, entidad) if con_after_state else None
+    )
+    resultado = ResultadoHerramienta(ok=True, datos={clave: entidad.model_dump(mode="json")})
+    return resultado, entidad, eventos, after_state
 
 
 class _ToolEntidadGuardarBase:
@@ -151,45 +230,28 @@ class _ToolEntidadGuardarBase:
     def disponible(self, ctx: Any) -> tuple[bool, str]:
         return True, ""
 
-    def _evento(self, entidad: EntidadBase) -> Evento:
-        """El hecho de que esta entidad existe ahora.
-
-        `datos` lleva lo identificativo (`id`, `nombre`, `importancia`), no la
-        entidad entera: el log es un registro de hechos, no una copia de seguridad
-        de `entidades/*.json`, y volcar la entidad aquí duplicaría en el log hasta
-        las notas que no se quieren auditar.
-        """
-        return crear_evento(
-            self._TIPOS_EVENTO[self._tipo_entidad],
-            actor=_ACTOR_DM,
-            objetivo=entidad.id,
-            tool=self.nombre,
-            datos={
-                "id": entidad.id,
-                "nombre": entidad.nombre,
-                # Directo y no `getattr(entidad, "importancia", None)`: es un campo de
-                # `EntidadBase`, comun a los cinco subtipos, asi que el `getattr` no
-                # protegia de nada y si ocultaba un error de tipos.
-                "importancia": entidad.importancia,
-            },
-        )
-
     def ejecutar(self, ctx: Any, **args: Any) -> ResultadoHerramienta:
-        campaña_id = args.get("campaña_id")
-        if not campaña_id:
-            return ResultadoHerramienta(ok=False, errores=["falta 'campaña_id'"])
-        resto = {k: v for k, v in args.items() if k != "campaña_id"}
+        resultado, entidad, eventos, _ = _calcular_guardar_entidad(
+            self.gestor,
+            args,
+            nombre=self.nombre,
+            modelo=self._modelo,
+            tipo_entidad=self._tipo_entidad,
+            clave=self._clave,
+            tipo_evento=self._TIPOS_EVENTO[self._tipo_entidad],
+        )
+        if entidad is None:
+            return resultado
         try:
-            entidad = self._modelo.model_validate(resto)
-        except ValidationError as e:
-            return ResultadoHerramienta(ok=False, errores=_errores_validacion(e))
-        try:
-            guardada = self._mutar.entidad(
-                campaña_id, self._tipo_entidad, entidad, [self._evento(entidad)]
+            self._mutar.entidad(
+                campaña_id=args["campaña_id"],
+                tipo_entidad=self._tipo_entidad,
+                entidad=entidad,
+                eventos=eventos,
             )
         except TransicionInterrumpida as e:
             return ResultadoHerramienta(ok=False, errores=[str(e)])
-        return ResultadoHerramienta(ok=True, datos={self._clave: guardada.model_dump(mode="json")})
+        return resultado
 
 
 class _ToolEntidadListarBase:
@@ -295,6 +357,133 @@ _TIPOS: list[dict[str, Any]] = [
         "clave_listar": "frentes",
     },
 ]
+
+
+#: Config por tipo de entidad, indexada por clave de dominio (`pnj`, …).
+_POR_TIPO: dict[str, dict[str, Any]] = {t["tipo_entidad"]: t for t in _TIPOS}
+
+
+def planificar_guardar_entidad(
+    tipo_entidad: str,
+    gestor: GestorEntidadesNarrativas,
+    ctx: ContextoPlanificacion,
+    inv: Invocacion,
+) -> PlanInvocacion:
+    """Planificador PURO de `entidad.guardar_*` (W9; sólo lee el agregado actual)."""
+    t = _POR_TIPO[tipo_entidad]
+    escritor = escritor_de(tipo_entidad)
+    resultado, entidad, eventos, after_state = _calcular_guardar_entidad(
+        gestor,
+        inv.args_canonicos,
+        nombre=t["nombre_guardar"],
+        modelo=t["modelo"],
+        tipo_entidad=tipo_entidad,
+        clave=t["clave"],
+        tipo_evento=_ToolEntidadGuardarBase._TIPOS_EVENTO[escritor],
+        con_after_state=True,
+    )
+    if entidad is None:
+        return plan_dominio(
+            tool=inv.tool_name,
+            args_canonicos=inv.args_canonicos,
+            ctx=ctx,
+            ok=False,
+            datos={},
+            errores=resultado.errores,
+        )
+    dominio = transicion_entidad(
+        inv.args_canonicos["campaña_id"],
+        entidad,
+        tuple(eventos),
+        nombre=t["nombre_guardar"],
+        tipo_entidad=tipo_entidad,
+        fichero=FICHEROS_ENTIDAD[escritor],
+        after_state_canonico=after_state or "",
+    )
+    return plan_dominio(
+        tool=inv.tool_name,
+        args_canonicos=inv.args_canonicos,
+        ctx=ctx,
+        ok=True,
+        datos=resultado.datos,
+        errores=resultado.errores,
+        dominios=(dominio,),
+    )
+
+
+def planificar_entidad_guardar_pnj(
+    gestor: GestorEntidadesNarrativas, ctx: ContextoPlanificacion, inv: Invocacion
+) -> PlanInvocacion:
+    return planificar_guardar_entidad("pnj", gestor, ctx, inv)
+
+
+def planificar_entidad_guardar_lugar(
+    gestor: GestorEntidadesNarrativas, ctx: ContextoPlanificacion, inv: Invocacion
+) -> PlanInvocacion:
+    return planificar_guardar_entidad("lugar", gestor, ctx, inv)
+
+
+def planificar_entidad_guardar_pista(
+    gestor: GestorEntidadesNarrativas, ctx: ContextoPlanificacion, inv: Invocacion
+) -> PlanInvocacion:
+    return planificar_guardar_entidad("pista", gestor, ctx, inv)
+
+
+def planificar_entidad_guardar_objetivo(
+    gestor: GestorEntidadesNarrativas, ctx: ContextoPlanificacion, inv: Invocacion
+) -> PlanInvocacion:
+    return planificar_guardar_entidad("objetivo", gestor, ctx, inv)
+
+
+def planificar_entidad_guardar_frente(
+    gestor: GestorEntidadesNarrativas, ctx: ContextoPlanificacion, inv: Invocacion
+) -> PlanInvocacion:
+    return planificar_guardar_entidad("frente", gestor, ctx, inv)
+
+
+def crear_planificador_entidad_guardar_pnj(gestor: GestorEntidadesNarrativas) -> PlanificadorTool:
+    return lambda ctx, inv: planificar_entidad_guardar_pnj(gestor, ctx, inv)
+
+
+def crear_planificador_entidad_guardar_lugar(
+    gestor: GestorEntidadesNarrativas,
+) -> PlanificadorTool:
+    return lambda ctx, inv: planificar_entidad_guardar_lugar(gestor, ctx, inv)
+
+
+def crear_planificador_entidad_guardar_pista(
+    gestor: GestorEntidadesNarrativas,
+) -> PlanificadorTool:
+    return lambda ctx, inv: planificar_entidad_guardar_pista(gestor, ctx, inv)
+
+
+def crear_planificador_entidad_guardar_objetivo(
+    gestor: GestorEntidadesNarrativas,
+) -> PlanificadorTool:
+    return lambda ctx, inv: planificar_entidad_guardar_objetivo(gestor, ctx, inv)
+
+
+def crear_planificador_entidad_guardar_frente(
+    gestor: GestorEntidadesNarrativas,
+) -> PlanificadorTool:
+    return lambda ctx, inv: planificar_entidad_guardar_frente(gestor, ctx, inv)
+
+
+def crear_planificadores_entidades(
+    gestor: GestorEntidadesNarrativas,
+) -> dict[str, PlanificadorTool]:
+    """Planificadores puros de las cinco tools de escritura de entidades (W9).
+
+    Devuelve un dict `tool_name interna -> PlanificadorTool` para que el registro
+    combinado los cablee sin una lista paralela de nombres.
+    """
+    return {
+        "entidad.guardar_pnj": crear_planificador_entidad_guardar_pnj(gestor),
+        "entidad.guardar_lugar": crear_planificador_entidad_guardar_lugar(gestor),
+        "entidad.guardar_pista": crear_planificador_entidad_guardar_pista(gestor),
+        "entidad.guardar_objetivo": crear_planificador_entidad_guardar_objetivo(gestor),
+        "entidad.guardar_frente": crear_planificador_entidad_guardar_frente(gestor),
+    }
 
 
 def crear_tools_entidades(

@@ -64,6 +64,20 @@ class CierreSesionNarrativa:
     def cerrar_sesion(
         self, campaña_id: str, sesion_id: str, texto_sesion: str
     ) -> dict[str, EntradaNarrativa]:
+        entradas = self.calcular_entradas_cierre(campaña_id, sesion_id, texto_sesion)
+        self.memoria.registrar_entrada(entradas["resumen"])
+        self.memoria.registrar_entrada(entradas["preparacion"])
+        return entradas
+
+    def calcular_entradas_cierre(
+        self, campaña_id: str, sesion_id: str, texto_sesion: str
+    ) -> dict[str, EntradaNarrativa]:
+        """Calcula las DOS entradas de cierre **sin escribirlas** (PURA respecto a `N`).
+
+        La llamada al modelo es externa, pero ninguna entrada se persiste aquí: el
+        `CONTROL_CIERRE` durable (W9) las inscribe por el coordinador, de modo que el
+        cierre productivo no usa el writer directo `registrar_entrada` (NK4.7-quater).
+        """
         if not texto_sesion or not texto_sesion.strip():
             raise TextoSesionVacio("no hay texto de sesión que cerrar")
 
@@ -88,8 +102,6 @@ class CierreSesionNarrativa:
             origen="resumen",
             sesion_id=sesion_id,
         )
-        self.memoria.registrar_entrada(entrada_resumen)
-
         entrada_prep = crear_entrada(
             campaña_id,
             "siguiente_sesion",
@@ -100,6 +112,4 @@ class CierreSesionNarrativa:
             origen="resumen",
             sesion_id=sesion_id,
         )
-        self.memoria.registrar_entrada(entrada_prep)
-
         return {"resumen": entrada_resumen, "preparacion": entrada_prep}

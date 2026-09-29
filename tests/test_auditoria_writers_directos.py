@@ -148,3 +148,137 @@ def test_registro_interno_no_es_capability_gate() -> None:
     assert "RegistroPlanificadores" in unido
     assert "RegistroHerramientas" not in unido, "no debe usar el registry público de tools"
     assert "seleccion_tools" not in unido, "no debe exponer tools al LLM (W8b)"
+
+
+# --------------------------------------------------------------------------- #
+# W9 — writers del camino productivo durable
+# --------------------------------------------------------------------------- #
+
+#: Métodos que delatan un writer directo por fuera del coordinador/producer.
+_WRITERS_LEGACY = (
+    "registrar_usuario",
+    "registrar_asistente",
+    "registrar_tool_call",
+    "registrar_tool_result",
+    "_append",
+    "registrar_entrada",
+    "guardar_estado_partida",
+    "escribir_estado_partida",
+    "escribir_bytes_evento",
+    "write_text",
+    "write_bytes",
+)
+
+#: Writers autorizados del turno durable (únicos): los productores del coordinador.
+_WRITERS_AUTORIZADOS = ("producir_efecto", "preparar_s_user", "preparar_s_assistant")
+_TURNO_DURABLE = _SRC / "nucleo" / "turno_durable.py"
+
+
+def test_turno_durable_no_llama_writers_directos() -> None:
+    """El turno durable escribe **sólo** por los productores del coordinador (W9, NK4.7-quater).
+
+    Ninguna ruta del turno productivo llama a un writer legacy directo (`Sesion.*`,
+    `GestorMemoriaNarrativa.registrar_entrada`, `GestorEstado.guardar_*`): toda mutación
+    pasa por `ctx.tx`/`coordinator` (productores `S`/`N`/`E`/CREATE + COMMIT).
+    """
+    arbol = ast.parse(_TURNO_DURABLE.read_text(encoding="utf-8"), filename=str(_TURNO_DURABLE))
+    llamadas: list[str] = []
+    for nodo in ast.walk(arbol):
+        if isinstance(nodo, ast.Call):
+            func = nodo.func
+            nombre = func.attr if isinstance(func, ast.Attribute) else getattr(func, "id", "")
+            if nombre:
+                llamadas.append(nombre)
+    for prohibido in _WRITERS_LEGACY:
+        assert prohibido not in llamadas, (
+            f"turno_durable.py llama a {prohibido!r}: writer directo fuera del coordinador "
+            "(NK4.7-quater)"
+        )
+    # Evidencia positiva: sí consume los productores autorizados.
+    for autorizado in _WRITERS_AUTORIZADOS:
+        assert autorizado in llamadas, (
+            f"turno_durable.py no usa {autorizado!r}: el camino durable no estaría conectado"
+        )
+
+
+def test_agente_legacy_no_es_camino_productivo_durable() -> None:
+    """DOCUMENTADO: `agente.responder` conserva writers legacy (camino previo, sin `M` v2).
+
+    W9 no migra el bucle legacy completo (eso exige planificadores puros para todas las
+    tools, NK4.7-bis regla 8). Con `M` v2 confirmado el bucle usa `TurnoDurable`; sin `M`
+    (bootstrap/arranque = W11) conserva el camino previo, que sí escribe `S` directo. No se
+    declara «0 direct writers» global: se clasifica este path como legacy/test-only.
+    """
+    agente = (_SRC / "nucleo" / "agente.py").read_text(encoding="utf-8")
+    assert "registrar_usuario" in agente or "registrar_asistente" in agente
+
+
+# --------------------------------------------------------------------------- #
+# W9 — pureza de los planificadores de dominio (D-W9-03, §68)
+# --------------------------------------------------------------------------- #
+
+_MODULOS_PLANIFICADORES_DOMINIO = (
+    "ficha.py",
+    "hp_xp.py",
+    "inventario.py",
+    "condiciones.py",
+    "entidades.py",
+    "aventura.py",
+    "combate.py",
+    "dados.py",
+    "narrativa.py",
+    "resumen.py",
+    "sesion.py",
+    "planificadores_dominio.py",
+)
+
+#: Prefijos de funciones PURAS de planner (se auditan; el `ejecutar()` legacy queda fuera).
+_PREFIJOS_PLANIFICADOR = ("_calcular", "planificar", "plan_", "transicion_")
+
+#: Llamadas que un cálculo/planificador PURO no puede hacer (escriben o aplican).
+_PROHIBIDAS_DOMINIO = (
+    "guardar_ficha",
+    "guardar_combate",
+    "guardar_entidad",
+    "guardar_aventura",
+    "cambiar_estado_aventura",
+    "guardar_estado",
+    "guardar_estado_confirmado",
+    "registrar_evento",
+    "registrar_entrada",
+    "publicar_efecto",
+    "publicar_efecto_aplicado",
+    "producir_efecto",
+    "ejecutar",
+    "ejecutar_invocacion",
+    "ejecutar_efecto",
+    "ejecutar_efecto_fisico",
+    "dispatch",
+    "write_text",
+    "write_bytes",
+    "escribir_bytes_evento",
+    "escribir_bytes_exactos",
+    "escribir_bytes_entrada",
+)
+
+
+def test_planificadores_dominio_no_escriben_ni_ejecutan_apply() -> None:
+    """`_calcular_*`/`planificar_*`/`plan_*`/`transicion_*` de dominio son puros (D-W9-03).
+
+    Cubre también los módulos NUEVOS de D-W9-03 (`planificadores_dominio.py`): un planner o
+    un constructor de receta no puede escribir, aplicar ni despachar una tool.
+    """
+    for fichero in _MODULOS_PLANIFICADORES_DOMINIO:
+        ruta = _SRC / "herramientas" / fichero
+        arbol = ast.parse(ruta.read_text(encoding="utf-8"), filename=str(ruta))
+        for nodo in ast.walk(arbol):
+            if not isinstance(nodo, ast.FunctionDef):
+                continue
+            if not nodo.name.startswith(_PREFIJOS_PLANIFICADOR):
+                continue
+            for sub in ast.walk(nodo):
+                if isinstance(sub, ast.Call):
+                    llamada = _nombre_llamada(sub)
+                    assert llamada not in _PROHIBIDAS_DOMINIO, (
+                        f"{fichero}:{nodo.name} llama a {llamada!r}: PLAN != APPLY (D-W9-03 §68)"
+                    )

@@ -20,6 +20,13 @@ regla vive en `nucleo/mutaciones.py`, no aquí.
 Coherente con D17 (D&D 5.5 narrativo en solitario): lógica simple, compatible con
 teatro de la mente. NO hay combate, iniciativa, muerte/salvaciones, condiciones
 complejas, resistencia/vulnerabilidad ni subida de nivel automática.
+
+PLAN ≠ APPLY (W9). Cada tool mutante separa su **cálculo puro** (`_calcular_*`,
+sin escritura) de su **persistencia**. El cálculo se reutiliza tal cual por el
+planificador puro (`planificar_*`): así el `PlanInvocacion` sella candidato,
+eventos y resultado ANTES de cualquier APPLY, sin duplicar reglas ni escribir. El
+RNG de `tirar_salvacion_muerte` se consume en el cálculo puro y queda sellado en
+el evento/resultado (recovery no re-tira).
 """
 
 from __future__ import annotations
@@ -29,10 +36,13 @@ from typing import Any
 
 from dm_agent.esquemas.evento import Evento, crear_evento
 from dm_agent.esquemas.ficha import Ficha
+from dm_agent.esquemas.unidad import Invocacion
 from dm_agent.estado.eventos import RegistroEventosEstado
 from dm_agent.estado.gestor import ErrorEstado, ErrorEstadoNoEncontrado, GestorEstado
+from dm_agent.estado.planificacion import ContextoPlanificacion, PlanificadorTool, PlanInvocacion
 from dm_agent.estado.transicion import GestorTransiciones, TransicionInterrumpida
 from dm_agent.herramientas.base import ResultadoHerramienta
+from dm_agent.herramientas.planificadores_dominio import plan_dominio, transicion_ficha
 from dm_agent.nucleo.mutaciones import MutadorFicha
 
 _ACTOR_DM = "dm"
@@ -80,6 +90,24 @@ def _cantidad_positiva(args: dict[str, Any]) -> tuple[int | None, ResultadoHerra
     return cantidad, None
 
 
+def _cargar_ficha(
+    gestor: GestorEstado, campaña_id: str | None, personaje_id: str | None
+) -> tuple[Ficha | None, ResultadoHerramienta | None]:
+    """Lectura PURA de la ficha candidata (sin escritura): base de todo cálculo."""
+    if not campaña_id or not personaje_id:
+        return None, ResultadoHerramienta(
+            ok=False, errores=["faltan 'campaña_id' y/o 'personaje_id'"]
+        )
+    if not gestor.existe_campaña(campaña_id):
+        return None, ResultadoHerramienta(ok=False, errores=[f"campaña no existe: {campaña_id!r}"])
+    try:
+        return gestor.cargar_ficha(campaña_id, personaje_id), None
+    except ErrorEstadoNoEncontrado:
+        return None, ResultadoHerramienta(ok=False, errores=[f"ficha no existe: {personaje_id!r}"])
+    except ErrorEstado as e:
+        return None, ResultadoHerramienta(ok=False, errores=[f"ficha inválida: {e}"])
+
+
 class ToolAbortada(RuntimeError):
     """La transición abortó; el ejecutor del turno la muestra como tool-error.
 
@@ -88,6 +116,521 @@ class ToolAbortada(RuntimeError):
     mecanismo de transición, y lo que le interesa es solo «no se comitó». El tipo del
     conmutador sigue accesible para quien repare (`estado/transicion.py`).
     """
+
+
+# --------------------------------------------------------------------------- #
+# Cálculos PUROS (PLAN): devuelven (resultado, candidato | None, eventos).
+# No escriben nada y no llaman a ningún writer.
+# --------------------------------------------------------------------------- #
+
+
+def _calcular_aplicar_dano(
+    gestor: GestorEstado, args: dict[str, Any], *, nombre: str
+) -> tuple[ResultadoHerramienta, Ficha | None, list[Evento]]:
+    """Cálculo PURO de `hp_xp.aplicar_daño` (clamps + reset de salvaciones)."""
+    cantidad, err = _cantidad_positiva(args)
+    if err:
+        return err, None, []
+    ficha, err = _cargar_ficha(gestor, args.get("campaña_id"), args.get("personaje_id"))
+    if err:
+        return err, None, []
+    assert ficha is not None and cantidad is not None
+
+    hp_antes = ficha.hp_actual
+    hp_despues = max(0, hp_antes - cantidad)
+    motivo = args.get("motivo")
+
+    # Reset death saves when dropping to 0 HP (F5.7a)
+    dump = ficha.model_dump()
+    dump["hp_actual"] = hp_despues
+    if hp_despues == 0:
+        dump["salvaciones_muerte_exitos"] = 0
+        dump["salvaciones_muerte_fallos"] = 0
+        dump["estabilizado"] = False
+    actualizada = Ficha.model_validate(dump)
+    evento = crear_evento(
+        "daño_aplicado",
+        actor=_ACTOR_DM,
+        objetivo=ficha.id,
+        tool=nombre,
+        motivo=motivo,
+        datos={
+            "cantidad": cantidad,
+            "hp_antes": hp_antes,
+            "hp_despues": hp_despues,
+            "tipo_daño": args.get("tipo_daño"),
+            "motivo": motivo,
+        },
+    )
+    exitos = getattr(actualizada, "salvaciones_muerte_exitos", 0)
+    fallos = getattr(actualizada, "salvaciones_muerte_fallos", 0)
+    estabilizado = getattr(actualizada, "estabilizado", False)
+    data: dict[str, Any] = {
+        "personaje_id": ficha.id,
+        "hp_antes": hp_antes,
+        "hp_despues": hp_despues,
+        "hp_max": actualizada.hp_max,
+        "estado_vital": estado_vital(hp_despues, actualizada.hp_max, exitos, fallos, estabilizado),
+    }
+    if hp_despues == 0:
+        data["salvaciones_muerte"] = {"exitos": exitos, "fallos": fallos}
+    return ResultadoHerramienta(ok=True, datos=data), actualizada, [evento]
+
+
+def _calcular_aplicar_curacion(
+    gestor: GestorEstado, args: dict[str, Any], *, nombre: str
+) -> tuple[ResultadoHerramienta, Ficha | None, list[Evento]]:
+    """Cálculo PURO de `hp_xp.aplicar_curacion` (clamp a `hp_max`, limpieza desde 0)."""
+    cantidad, err = _cantidad_positiva(args)
+    if err:
+        return err, None, []
+    ficha, err = _cargar_ficha(gestor, args.get("campaña_id"), args.get("personaje_id"))
+    if err:
+        return err, None, []
+    assert ficha is not None and cantidad is not None
+
+    hp_antes = ficha.hp_actual
+    hp_despues = min(ficha.hp_max, hp_antes + cantidad)
+    curacion_aplicada = hp_despues - hp_antes
+    motivo = args.get("motivo", "")
+    fuente = args.get("fuente", "")
+
+    # Estado vital antes
+    exitos_antes = getattr(ficha, "salvaciones_muerte_exitos", 0)
+    fallos_antes = getattr(ficha, "salvaciones_muerte_fallos", 0)
+    estabilizado_antes = getattr(ficha, "estabilizado", False)
+    ev_antes = estado_vital(hp_antes, ficha.hp_max, exitos_antes, fallos_antes, estabilizado_antes)
+
+    # Personaje ya a máximo: aviso suave, SIN mutación ni evento.
+    if hp_antes >= ficha.hp_max:
+        return (
+            ResultadoHerramienta(
+                ok=True,
+                datos={
+                    "personaje_id": ficha.id,
+                    "hp_antes": hp_antes,
+                    "hp_despues": hp_antes,
+                    "hp_max": ficha.hp_max,
+                    "curacion_solicitada": cantidad,
+                    "curacion_aplicada": 0,
+                    "estado_vital_antes": ev_antes,
+                    "estado_vital_despues": ev_antes,
+                    "estabilizado": estabilizado_antes,
+                    "salvaciones_muerte": {
+                        "exitos": exitos_antes,
+                        "fallos": fallos_antes,
+                    },
+                    "fuente": fuente,
+                    "motivo": motivo,
+                },
+                avisos=[f"{ficha.id} ya está a HP máximo ({ficha.hp_max}), no se aplica curación."],
+            ),
+            None,
+            [],
+        )
+
+    # Clear stabilization and death saves when healing from 0 HP (F5.8.1)
+    if hp_antes == 0 and hp_despues > 0:
+        dump = ficha.model_dump()
+        dump["hp_actual"] = hp_despues
+        dump["salvaciones_muerte_exitos"] = 0
+        dump["salvaciones_muerte_fallos"] = 0
+        dump["estabilizado"] = False
+        actualizada = Ficha.model_validate(dump)
+    else:
+        dump = ficha.model_dump()
+        dump["hp_actual"] = hp_despues
+        actualizada = Ficha.model_validate(dump)
+
+    evento = crear_evento(
+        "curacion_aplicada",
+        actor=_ACTOR_DM,
+        objetivo=ficha.id,
+        tool=nombre,
+        motivo=motivo,
+        datos={
+            "cantidad": cantidad,
+            "curacion_aplicada": curacion_aplicada,
+            "hp_antes": hp_antes,
+            "hp_despues": hp_despues,
+            "fuente": fuente,
+            "motivo": motivo,
+        },
+    )
+
+    # Estado vital después: se lee de la ficha **candidata** (`actualizada`), que es la
+    # que quedará en disco, para que el `hp_max` y los contadores que ve el jugador sean
+    # los que se persisten.
+    exitos_despues = getattr(actualizada, "salvaciones_muerte_exitos", 0)
+    fallos_despues = getattr(actualizada, "salvaciones_muerte_fallos", 0)
+    estabilizado_despues = getattr(actualizada, "estabilizado", False)
+    ev_despues = estado_vital(
+        hp_despues, actualizada.hp_max, exitos_despues, fallos_despues, estabilizado_despues
+    )
+
+    data: dict[str, Any] = {
+        "personaje_id": ficha.id,
+        "hp_antes": hp_antes,
+        "hp_despues": hp_despues,
+        "hp_max": actualizada.hp_max,
+        "curacion_solicitada": cantidad,
+        "curacion_aplicada": curacion_aplicada,
+        "estado_vital_antes": ev_antes,
+        "estado_vital_despues": ev_despues,
+        "estabilizado": estabilizado_despues,
+        "salvaciones_muerte": {
+            "exitos": exitos_despues,
+            "fallos": fallos_despues,
+        },
+        "fuente": fuente,
+        "motivo": motivo,
+    }
+    return ResultadoHerramienta(ok=True, datos=data), actualizada, [evento]
+
+
+def _calcular_otorgar_xp(
+    gestor: GestorEstado, args: dict[str, Any], *, nombre: str
+) -> tuple[ResultadoHerramienta, Ficha | None, list[Evento]]:
+    """Cálculo PURO de `hp_xp.otorgar_xp` (suma de XP, sin subida de nivel)."""
+    cantidad, err = _cantidad_positiva(args)
+    if err:
+        return err, None, []
+    ficha, err = _cargar_ficha(gestor, args.get("campaña_id"), args.get("personaje_id"))
+    if err:
+        return err, None, []
+    assert ficha is not None and cantidad is not None
+
+    xp_antes = ficha.xp
+    xp_despues = xp_antes + cantidad
+    motivo = args.get("motivo")
+    actualizada = Ficha.model_validate({**ficha.model_dump(), "xp": xp_despues})
+    evento = crear_evento(
+        "xp_otorgada",
+        actor=_ACTOR_DM,
+        objetivo=ficha.id,
+        tool=nombre,
+        motivo=motivo,
+        datos={
+            "cantidad": cantidad,
+            "xp_antes": xp_antes,
+            "xp_despues": xp_despues,
+            "motivo": motivo,
+        },
+    )
+    resultado = ResultadoHerramienta(
+        ok=True,
+        datos={
+            "personaje_id": ficha.id,
+            "xp_antes": xp_antes,
+            "xp_despues": xp_despues,
+            # Informativo: la subida de nivel automática no existe todavía (F-futura).
+            "subida_nivel_pendiente": None,
+        },
+    )
+    return resultado, actualizada, [evento]
+
+
+def _calcular_tirar_salvacion_muerte(
+    gestor: GestorEstado, args: dict[str, Any], *, nombre: str
+) -> tuple[ResultadoHerramienta, Ficha | None, list[Evento]]:
+    """Cálculo PURO de `hp_xp.tirar_salvacion_muerte`.
+
+    El `d20` se tira **aquí** (una sola vez): el valor queda sellado en el evento y en
+    el resultado, de modo que el APPLY/recovery reusa la tirada y nunca re-tira.
+    """
+    ficha, err = _cargar_ficha(gestor, args.get("campaña_id"), args.get("personaje_id"))
+    if err:
+        return err, None, []
+    assert ficha is not None
+
+    if ficha.hp_actual > 0:
+        return (
+            ResultadoHerramienta(
+                ok=False, errores=[f"{ficha.id} tiene HP > 0, no necesita salvación de muerte"]
+            ),
+            None,
+            [],
+        )
+
+    exitos = getattr(ficha, "salvaciones_muerte_exitos", 0)
+    fallos = getattr(ficha, "salvaciones_muerte_fallos", 0)
+    estabilizado = getattr(ficha, "estabilizado", False)
+
+    if estabilizado:
+        return (
+            ResultadoHerramienta(
+                ok=False,
+                errores=[f"{ficha.id} ya está estabilizado, no necesita salvación de muerte"],
+            ),
+            None,
+            [],
+        )
+    if exitos >= 3 or fallos >= 3:
+        return (
+            ResultadoHerramienta(
+                ok=False,
+                errores=[f"{ficha.id} ya tiene resultado final (éxitos={exitos}, fallos={fallos})"],
+            ),
+            None,
+            [],
+        )
+
+    # Tirar d20
+    from dm_agent.herramientas.dados import tirar
+
+    semilla = args.get("semilla")
+    resultado_tirada = tirar("1d20", semilla=semilla)
+    natural = resultado_tirada.dados[0]
+    dado = resultado_tirada.total
+
+    nuevos_exitos = exitos
+    nuevos_fallos = fallos
+    notas: list[str] = []
+
+    if natural == 20:
+        nuevos_exitos += 1
+        notas.append("¡Natural 20! 1 éxito adicional.")
+    elif natural == 1:
+        nuevos_fallos += 2
+        notas.append("¡Natural 1! 2 fallos adicionales.")
+    elif dado >= 10:
+        nuevos_exitos += 1
+    else:
+        nuevos_fallos += 1
+
+    dump = ficha.model_dump()
+    dump["salvaciones_muerte_exitos"] = nuevos_exitos
+    dump["salvaciones_muerte_fallos"] = nuevos_fallos
+    actualizada = Ficha.model_validate(dump)
+
+    # El veredicto se decide con los contadores ya calculados y viaja **dentro
+    # del evento**: el evento de la salvación informa del resultado, así que
+    # `resultado` tiene que existir antes de comitar, no después de appender.
+    if nuevos_exitos >= 3:
+        resultado = "estabilizado"
+        notas.append("¡El personaje se estabiliza!")
+    elif nuevos_fallos >= 3:
+        resultado = "moribundo"
+        notas.append("El personaje está moribundo.")
+    else:
+        resultado = "en_progreso"
+
+    evento = crear_evento(
+        "salvacion_muerte_tirada",
+        actor=_ACTOR_DM,
+        objetivo=ficha.id,
+        tool=nombre,
+        datos={
+            "dado": natural,
+            "exitos_antes": exitos,
+            "fallos_antes": fallos,
+            "exitos_despues": nuevos_exitos,
+            "fallos_despues": nuevos_fallos,
+            "resultado": resultado,
+        },
+    )
+
+    ev_final = estado_vital(0, actualizada.hp_max, nuevos_exitos, nuevos_fallos)
+
+    data: dict[str, Any] = {
+        "personaje_id": ficha.id,
+        "hp_actual": 0,
+        "hp_max": actualizada.hp_max,
+        "dado": natural,
+        "salvaciones_muerte": {
+            "exitos": nuevos_exitos,
+            "fallos": nuevos_fallos,
+        },
+        "estado_vital": ev_final,
+        "resultado": resultado,
+    }
+    if notas:
+        data["notas"] = notas
+
+    return ResultadoHerramienta(ok=True, datos=data), actualizada, [evento]
+
+
+def _calcular_estabilizar(
+    gestor: GestorEstado, args: dict[str, Any], *, nombre: str
+) -> tuple[ResultadoHerramienta, Ficha | None, list[Evento]]:
+    """Cálculo PURO de `hp_xp.estabilizar_personaje`."""
+    ficha, err = _cargar_ficha(gestor, args.get("campaña_id"), args.get("personaje_id"))
+    if err:
+        return err, None, []
+    assert ficha is not None
+
+    if ficha.hp_actual > 0:
+        return (
+            ResultadoHerramienta(
+                ok=False, errores=[f"{ficha.id} tiene HP > 0, no necesita estabilización"]
+            ),
+            None,
+            [],
+        )
+
+    exitos = getattr(ficha, "salvaciones_muerte_exitos", 0)
+    fallos = getattr(ficha, "salvaciones_muerte_fallos", 0)
+
+    if fallos >= 3:
+        return (
+            ResultadoHerramienta(
+                ok=False,
+                errores=[f"{ficha.id} está moribundo (3 fallos). No se puede estabilizar."],
+            ),
+            None,
+            [],
+        )
+
+    if exitos >= 3:
+        return (
+            ResultadoHerramienta(ok=False, errores=[f"{ficha.id} ya está estable."]),
+            None,
+            [],
+        )
+
+    dump = ficha.model_dump()
+    dump["salvaciones_muerte_exitos"] = 0
+    dump["salvaciones_muerte_fallos"] = 0
+    dump["estabilizado"] = True
+    actualizada = Ficha.model_validate(dump)
+    motivo = args.get("motivo", "estabilización manual")
+    evento = crear_evento(
+        "personaje_estabilizado",
+        actor=_ACTOR_DM,
+        objetivo=ficha.id,
+        tool=nombre,
+        motivo=motivo,
+        datos={
+            "exitos_antes": exitos,
+            "fallos_antes": fallos,
+            "motivo": motivo,
+        },
+    )
+    resultado = ResultadoHerramienta(
+        ok=True,
+        datos={
+            "personaje_id": ficha.id,
+            "estado_vital": "estable",
+            "exitos": 0,
+            "fallos": 0,
+            "motivo": motivo,
+        },
+    )
+    return resultado, actualizada, [evento]
+
+
+def _calcular_descanso(
+    gestor: GestorEstado, args: dict[str, Any], *, nombre: str
+) -> tuple[ResultadoHerramienta, Ficha | None, list[Evento]]:
+    """Cálculo PURO de `hp_xp.aplicar_descanso`.
+
+    `corto` registra SOLO un evento (sin mutación, candidato `None`); `largo` muta la
+    ficha (HP al máximo, salvaciones reseteadas) y registra el evento.
+    """
+    tipo = args.get("tipo")
+    if tipo not in ("corto", "largo"):
+        return (
+            ResultadoHerramienta(ok=False, errores=["'tipo' debe ser 'corto' o 'largo'"]),
+            None,
+            [],
+        )
+    ficha, err = _cargar_ficha(gestor, args.get("campaña_id"), args.get("personaje_id"))
+    if err:
+        return err, None, []
+    assert ficha is not None
+
+    lugar_seguro = bool(args.get("lugar_seguro", False))
+    motivo = args.get("motivo", "")
+
+    hp_antes = ficha.hp_actual
+    exitos_antes = getattr(ficha, "salvaciones_muerte_exitos", 0)
+    fallos_antes = getattr(ficha, "salvaciones_muerte_fallos", 0)
+    estabilizado_antes = getattr(ficha, "estabilizado", False)
+    ev_antes = estado_vital(hp_antes, ficha.hp_max, exitos_antes, fallos_antes, estabilizado_antes)
+
+    avisos: list[str] = []
+    actualizada: Ficha | None = None
+
+    if tipo == "corto":
+        # Descanso corto: no recupera HP (dados de golpe pendientes)
+        hp_despues = hp_antes
+        curacion_aplicada = 0
+        exitos_despues = exitos_antes
+        fallos_despues = fallos_antes
+        estabilizado_despues = estabilizado_antes
+
+        avisos.append(
+            "El descanso corto no recupera HP automáticamente en F5.8.2; "
+            "los dados de golpe quedan pendientes."
+        )
+
+        # No modificamos la ficha, solo registramos el evento
+        ev_despues = ev_antes
+
+    else:
+        # Descanso largo: recupera HP al máximo
+        hp_despues = ficha.hp_max
+        curacion_aplicada = hp_despues - hp_antes
+
+        # Limpiar estabilización y resetear salvaciones
+        dump = ficha.model_dump()
+        dump["hp_actual"] = hp_despues
+        dump["salvaciones_muerte_exitos"] = 0
+        dump["salvaciones_muerte_fallos"] = 0
+        dump["estabilizado"] = False
+        actualizada = Ficha.model_validate(dump)
+
+        exitos_despues = 0
+        fallos_despues = 0
+        estabilizado_despues = False
+        ev_despues = estado_vital(hp_despues, ficha.hp_max)
+
+        # Aviso de riesgo si no hay lugar seguro
+        if not lugar_seguro:
+            avisos.append(
+                "El descanso largo se aplica sin refugio seguro; "
+                "el personaje podría ser interrumpido."
+            )
+
+    # El descanso largo muta la ficha (HP al máximo, salvaciones reseteadas) y el
+    # corto no: los dos se auditan con el mismo evento, así que el evento se
+    # construye una vez y solo cambia **dónde** va. Con mutación, estado y evento
+    # se comitan juntos; sin mutación el evento va solo (`registrar_evento`).
+    evento_descanso = crear_evento(
+        "descanso_aplicado",
+        actor=_ACTOR_DM,
+        objetivo=ficha.id,
+        tool=nombre,
+        motivo=motivo,
+        datos={
+            "tipo": tipo,
+            "lugar_seguro": lugar_seguro,
+            "hp_antes": hp_antes,
+            "hp_despues": hp_despues,
+            "curacion_aplicada": curacion_aplicada,
+            "motivo": motivo,
+        },
+    )
+
+    data: dict[str, Any] = {
+        "personaje_id": ficha.id,
+        "tipo": tipo,
+        "hp_antes": hp_antes,
+        "hp_despues": hp_despues,
+        "hp_max": ficha.hp_max,
+        "curacion_aplicada": curacion_aplicada,
+        "estado_vital_antes": ev_antes,
+        "estado_vital_despues": ev_despues,
+        "estabilizado": estabilizado_despues,
+        "salvaciones_muerte": {
+            "exitos": exitos_despues,
+            "fallos": fallos_despues,
+        },
+        "lugar_seguro": lugar_seguro,
+        "motivo": motivo,
+    }
+
+    return ResultadoHerramienta(ok=True, datos=data, avisos=avisos), actualizada, [evento_descanso]
 
 
 class _ToolHpXpBase:
@@ -115,22 +658,7 @@ class _ToolHpXpBase:
     def _cargar(
         self, campaña_id: str | None, personaje_id: str | None
     ) -> tuple[Ficha | None, ResultadoHerramienta | None]:
-        if not campaña_id or not personaje_id:
-            return None, ResultadoHerramienta(
-                ok=False, errores=["faltan 'campaña_id' y/o 'personaje_id'"]
-            )
-        if not self.gestor.existe_campaña(campaña_id):
-            return None, ResultadoHerramienta(
-                ok=False, errores=[f"campaña no existe: {campaña_id!r}"]
-            )
-        try:
-            return self.gestor.cargar_ficha(campaña_id, personaje_id), None
-        except ErrorEstadoNoEncontrado:
-            return None, ResultadoHerramienta(
-                ok=False, errores=[f"ficha no existe: {personaje_id!r}"]
-            )
-        except ErrorEstado as e:
-            return None, ResultadoHerramienta(ok=False, errores=[f"ficha inválida: {e}"])
+        return _cargar_ficha(self.gestor, campaña_id, personaje_id)
 
     def _registrar(self, campaña_id: str, evento: Evento) -> None:
         """Registra un evento que **no** muta estado (descanso corto).
@@ -165,6 +693,20 @@ class _ToolHpXpBase:
         except TransicionInterrumpida as e:
             raise ToolAbortada(str(e)) from e
 
+    def _persistir(
+        self, args: dict[str, Any], actualizada: Ficha | None, eventos: list[Evento]
+    ) -> None:
+        """Aplica el efecto físico del cálculo puro (APPLY): estado y/o eventos.
+
+        El cálculo puro no escribe: esta es la única frontera de escritura. Con
+        candidato, estado + eventos van en **una** transición; sin candidato, el/los
+        eventos van solos (`registrar_evento`).
+        """
+        if actualizada is not None:
+            self._comitar(args["campaña_id"], actualizada, eventos)
+        elif eventos:
+            self._registrar(args["campaña_id"], eventos[0])
+
 
 class _ToolAplicarDaño(_ToolHpXpBase):
     nombre = "hp_xp.aplicar_daño"
@@ -187,60 +729,11 @@ class _ToolAplicarDaño(_ToolHpXpBase):
     }
 
     def ejecutar(self, ctx: Any, **args: Any) -> ResultadoHerramienta:
-        cantidad, err = _cantidad_positiva(args)
-        if err:
-            return err
-        ficha, err = self._cargar(args.get("campaña_id"), args.get("personaje_id"))
-        if err:
-            return err
-        assert ficha is not None and cantidad is not None
-
-        hp_antes = ficha.hp_actual
-        hp_despues = max(0, hp_antes - cantidad)
-        campaña_id = args["campaña_id"]
-        motivo = args.get("motivo")
-
-        # Reset death saves when dropping to 0 HP (F5.7a)
-        dump = ficha.model_dump()
-        dump["hp_actual"] = hp_despues
-        if hp_despues == 0:
-            dump["salvaciones_muerte_exitos"] = 0
-            dump["salvaciones_muerte_fallos"] = 0
-            dump["estabilizado"] = False
-        actualizada = Ficha.model_validate(dump)
-        self._comitar(
-            campaña_id,
-            actualizada,
-            crear_evento(
-                "daño_aplicado",
-                actor=_ACTOR_DM,
-                objetivo=ficha.id,
-                tool=self.nombre,
-                motivo=motivo,
-                datos={
-                    "cantidad": cantidad,
-                    "hp_antes": hp_antes,
-                    "hp_despues": hp_despues,
-                    "tipo_daño": args.get("tipo_daño"),
-                    "motivo": motivo,
-                },
-            ),
+        resultado, actualizada, eventos = _calcular_aplicar_dano(
+            self.gestor, args, nombre=self.nombre
         )
-        exitos = getattr(actualizada, "salvaciones_muerte_exitos", 0)
-        fallos = getattr(actualizada, "salvaciones_muerte_fallos", 0)
-        estabilizado = getattr(actualizada, "estabilizado", False)
-        data: dict[str, Any] = {
-            "personaje_id": ficha.id,
-            "hp_antes": hp_antes,
-            "hp_despues": hp_despues,
-            "hp_max": actualizada.hp_max,
-            "estado_vital": estado_vital(
-                hp_despues, actualizada.hp_max, exitos, fallos, estabilizado
-            ),
-        }
-        if hp_despues == 0:
-            data["salvaciones_muerte"] = {"exitos": exitos, "fallos": fallos}
-        return ResultadoHerramienta(ok=True, datos=data)
+        self._persistir(args, actualizada, eventos)
+        return resultado
 
 
 class _ToolAplicarCuracion(_ToolHpXpBase):
@@ -271,115 +764,11 @@ class _ToolAplicarCuracion(_ToolHpXpBase):
     }
 
     def ejecutar(self, ctx: Any, **args: Any) -> ResultadoHerramienta:
-        cantidad, err = _cantidad_positiva(args)
-        if err:
-            return err
-        ficha, err = self._cargar(args.get("campaña_id"), args.get("personaje_id"))
-        if err:
-            return err
-        assert ficha is not None and cantidad is not None
-
-        hp_antes = ficha.hp_actual
-        hp_despues = min(ficha.hp_max, hp_antes + cantidad)
-        curacion_aplicada = hp_despues - hp_antes
-        campaña_id = args["campaña_id"]
-        motivo = args.get("motivo", "")
-        fuente = args.get("fuente", "")
-
-        # Estado vital antes
-        exitos_antes = getattr(ficha, "salvaciones_muerte_exitos", 0)
-        fallos_antes = getattr(ficha, "salvaciones_muerte_fallos", 0)
-        estabilizado_antes = getattr(ficha, "estabilizado", False)
-        ev_antes = estado_vital(
-            hp_antes, ficha.hp_max, exitos_antes, fallos_antes, estabilizado_antes
+        resultado, actualizada, eventos = _calcular_aplicar_curacion(
+            self.gestor, args, nombre=self.nombre
         )
-
-        # Personaje ya a máximo: aviso suave
-        if hp_antes >= ficha.hp_max:
-            return ResultadoHerramienta(
-                ok=True,
-                datos={
-                    "personaje_id": ficha.id,
-                    "hp_antes": hp_antes,
-                    "hp_despues": hp_antes,
-                    "hp_max": ficha.hp_max,
-                    "curacion_solicitada": cantidad,
-                    "curacion_aplicada": 0,
-                    "estado_vital_antes": ev_antes,
-                    "estado_vital_despues": ev_antes,
-                    "estabilizado": estabilizado_antes,
-                    "salvaciones_muerte": {
-                        "exitos": exitos_antes,
-                        "fallos": fallos_antes,
-                    },
-                    "fuente": fuente,
-                    "motivo": motivo,
-                },
-                avisos=[f"{ficha.id} ya está a HP máximo ({ficha.hp_max}), no se aplica curación."],
-            )
-
-        # Clear stabilization and death saves when healing from 0 HP (F5.8.1)
-        if hp_antes == 0 and hp_despues > 0:
-            dump = ficha.model_dump()
-            dump["hp_actual"] = hp_despues
-            dump["salvaciones_muerte_exitos"] = 0
-            dump["salvaciones_muerte_fallos"] = 0
-            dump["estabilizado"] = False
-            actualizada = Ficha.model_validate(dump)
-        else:
-            dump = ficha.model_dump()
-            dump["hp_actual"] = hp_despues
-            actualizada = Ficha.model_validate(dump)
-
-        self._comitar(
-            campaña_id,
-            actualizada,
-            crear_evento(
-                "curacion_aplicada",
-                actor=_ACTOR_DM,
-                objetivo=ficha.id,
-                tool=self.nombre,
-                motivo=motivo,
-                datos={
-                    "cantidad": cantidad,
-                    "curacion_aplicada": curacion_aplicada,
-                    "hp_antes": hp_antes,
-                    "hp_despues": hp_despues,
-                    "fuente": fuente,
-                    "motivo": motivo,
-                },
-            ),
-        )
-
-        # Estado vital después: se lee de la ficha **persistida** (`actualizada` es lo
-        # que devolvió el conmutador), no de `ficha`, para que el `hp_max` y los
-        # contadores que ve el jugador sean los que quedaron en disco.
-        exitos_despues = getattr(actualizada, "salvaciones_muerte_exitos", 0)
-        fallos_despues = getattr(actualizada, "salvaciones_muerte_fallos", 0)
-        estabilizado_despues = getattr(actualizada, "estabilizado", False)
-        ev_despues = estado_vital(
-            hp_despues, actualizada.hp_max, exitos_despues, fallos_despues, estabilizado_despues
-        )
-
-        data: dict[str, Any] = {
-            "personaje_id": ficha.id,
-            "hp_antes": hp_antes,
-            "hp_despues": hp_despues,
-            "hp_max": actualizada.hp_max,
-            "curacion_solicitada": cantidad,
-            "curacion_aplicada": curacion_aplicada,
-            "estado_vital_antes": ev_antes,
-            "estado_vital_despues": ev_despues,
-            "estabilizado": estabilizado_despues,
-            "salvaciones_muerte": {
-                "exitos": exitos_despues,
-                "fallos": fallos_despues,
-            },
-            "fuente": fuente,
-            "motivo": motivo,
-        }
-
-        return ResultadoHerramienta(ok=True, datos=data)
+        self._persistir(args, actualizada, eventos)
+        return resultado
 
 
 class _ToolOtorgarXp(_ToolHpXpBase):
@@ -402,45 +791,11 @@ class _ToolOtorgarXp(_ToolHpXpBase):
     }
 
     def ejecutar(self, ctx: Any, **args: Any) -> ResultadoHerramienta:
-        cantidad, err = _cantidad_positiva(args)
-        if err:
-            return err
-        ficha, err = self._cargar(args.get("campaña_id"), args.get("personaje_id"))
-        if err:
-            return err
-        assert ficha is not None and cantidad is not None
-
-        xp_antes = ficha.xp
-        xp_despues = xp_antes + cantidad
-        campaña_id = args["campaña_id"]
-        motivo = args.get("motivo")
-        self._comitar(
-            campaña_id,
-            Ficha.model_validate({**ficha.model_dump(), "xp": xp_despues}),
-            crear_evento(
-                "xp_otorgada",
-                actor=_ACTOR_DM,
-                objetivo=ficha.id,
-                tool=self.nombre,
-                motivo=motivo,
-                datos={
-                    "cantidad": cantidad,
-                    "xp_antes": xp_antes,
-                    "xp_despues": xp_despues,
-                    "motivo": motivo,
-                },
-            ),
+        resultado, actualizada, eventos = _calcular_otorgar_xp(
+            self.gestor, args, nombre=self.nombre
         )
-        return ResultadoHerramienta(
-            ok=True,
-            datos={
-                "personaje_id": ficha.id,
-                "xp_antes": xp_antes,
-                "xp_despues": xp_despues,
-                # Informativo: la subida de nivel automática no existe todavía (F-futura).
-                "subida_nivel_pendiente": None,
-            },
-        )
+        self._persistir(args, actualizada, eventos)
+        return resultado
 
 
 class _ToolConsultarEstadoVital(_ToolHpXpBase):
@@ -509,109 +864,11 @@ class _ToolTirarSalvacionMuerte(_ToolHpXpBase):
     }
 
     def ejecutar(self, ctx: Any, **args: Any) -> ResultadoHerramienta:
-        ficha, err = self._cargar(args.get("campaña_id"), args.get("personaje_id"))
-        if err:
-            return err
-        assert ficha is not None
-
-        if ficha.hp_actual > 0:
-            return ResultadoHerramienta(
-                ok=False, errores=[f"{ficha.id} tiene HP > 0, no necesita salvación de muerte"]
-            )
-
-        exitos = getattr(ficha, "salvaciones_muerte_exitos", 0)
-        fallos = getattr(ficha, "salvaciones_muerte_fallos", 0)
-        estabilizado = getattr(ficha, "estabilizado", False)
-
-        if estabilizado:
-            return ResultadoHerramienta(
-                ok=False,
-                errores=[f"{ficha.id} ya está estabilizado, no necesita salvación de muerte"],
-            )
-        if exitos >= 3 or fallos >= 3:
-            return ResultadoHerramienta(
-                ok=False,
-                errores=[f"{ficha.id} ya tiene resultado final (éxitos={exitos}, fallos={fallos})"],
-            )
-
-        # Tirar d20
-        from dm_agent.herramientas.dados import tirar
-
-        semilla = args.get("semilla")
-        resultado_tirada = tirar("1d20", semilla=semilla)
-        natural = resultado_tirada.dados[0]
-        dado = resultado_tirada.total
-
-        nuevos_exitos = exitos
-        nuevos_fallos = fallos
-        notas: list[str] = []
-
-        if natural == 20:
-            nuevos_exitos += 1
-            notas.append("¡Natural 20! 1 éxito adicional.")
-        elif natural == 1:
-            nuevos_fallos += 2
-            notas.append("¡Natural 1! 2 fallos adicionales.")
-        elif dado >= 10:
-            nuevos_exitos += 1
-        else:
-            nuevos_fallos += 1
-
-        dump = ficha.model_dump()
-        dump["salvaciones_muerte_exitos"] = nuevos_exitos
-        dump["salvaciones_muerte_fallos"] = nuevos_fallos
-        actualizada = Ficha.model_validate(dump)
-        campaña_id = args["campaña_id"]
-
-        # El veredicto se decide con los contadores ya calculados y viaja **dentro
-        # del evento**: el evento de la salvación informa del resultado, así que
-        # `resultado` tiene que existir antes de comitar, no después de appender.
-        if nuevos_exitos >= 3:
-            resultado = "estabilizado"
-            notas.append("¡El personaje se estabiliza!")
-        elif nuevos_fallos >= 3:
-            resultado = "moribundo"
-            notas.append("El personaje está moribundo.")
-        else:
-            resultado = "en_progreso"
-
-        self._comitar(
-            campaña_id,
-            actualizada,
-            crear_evento(
-                "salvacion_muerte_tirada",
-                actor=_ACTOR_DM,
-                objetivo=ficha.id,
-                tool=self.nombre,
-                datos={
-                    "dado": natural,
-                    "exitos_antes": exitos,
-                    "fallos_antes": fallos,
-                    "exitos_despues": nuevos_exitos,
-                    "fallos_despues": nuevos_fallos,
-                    "resultado": resultado,
-                },
-            ),
+        resultado, actualizada, eventos = _calcular_tirar_salvacion_muerte(
+            self.gestor, args, nombre=self.nombre
         )
-
-        ev_final = estado_vital(0, actualizada.hp_max, nuevos_exitos, nuevos_fallos)
-
-        data: dict[str, Any] = {
-            "personaje_id": ficha.id,
-            "hp_actual": 0,
-            "hp_max": actualizada.hp_max,
-            "dado": natural,
-            "salvaciones_muerte": {
-                "exitos": nuevos_exitos,
-                "fallos": nuevos_fallos,
-            },
-            "estado_vital": ev_final,
-            "resultado": resultado,
-        }
-        if notas:
-            data["notas"] = notas
-
-        return ResultadoHerramienta(ok=True, datos=data)
+        self._persistir(args, actualizada, eventos)
+        return resultado
 
 
 class _ToolAplicarDescanso(_ToolHpXpBase):
@@ -646,112 +903,9 @@ class _ToolAplicarDescanso(_ToolHpXpBase):
     }
 
     def ejecutar(self, ctx: Any, **args: Any) -> ResultadoHerramienta:
-        tipo = args.get("tipo")
-        if tipo not in ("corto", "largo"):
-            return ResultadoHerramienta(ok=False, errores=["'tipo' debe ser 'corto' o 'largo'"])
-        ficha, err = self._cargar(args.get("campaña_id"), args.get("personaje_id"))
-        if err:
-            return err
-        assert ficha is not None
-
-        lugar_seguro = bool(args.get("lugar_seguro", False))
-        motivo = args.get("motivo", "")
-        campaña_id = args["campaña_id"]
-
-        hp_antes = ficha.hp_actual
-        exitos_antes = getattr(ficha, "salvaciones_muerte_exitos", 0)
-        fallos_antes = getattr(ficha, "salvaciones_muerte_fallos", 0)
-        estabilizado_antes = getattr(ficha, "estabilizado", False)
-        ev_antes = estado_vital(
-            hp_antes, ficha.hp_max, exitos_antes, fallos_antes, estabilizado_antes
-        )
-
-        avisos: list[str] = []
-
-        if tipo == "corto":
-            # Descanso corto: no recupera HP (dados de golpe pendientes)
-            hp_despues = hp_antes
-            curacion_aplicada = 0
-            exitos_despues = exitos_antes
-            fallos_despues = fallos_antes
-            estabilizado_despues = estabilizado_antes
-
-            avisos.append(
-                "El descanso corto no recupera HP automáticamente en F5.8.2; "
-                "los dados de golpe quedan pendientes."
-            )
-
-            # No modificamos la ficha, solo registramos el evento
-            ev_despues = ev_antes
-
-        else:
-            # Descanso largo: recupera HP al máximo
-            hp_despues = ficha.hp_max
-            curacion_aplicada = hp_despues - hp_antes
-
-            # Limpiar estabilización y resetear salvaciones
-            dump = ficha.model_dump()
-            dump["hp_actual"] = hp_despues
-            dump["salvaciones_muerte_exitos"] = 0
-            dump["salvaciones_muerte_fallos"] = 0
-            dump["estabilizado"] = False
-            actualizada = Ficha.model_validate(dump)
-
-            exitos_despues = 0
-            fallos_despues = 0
-            estabilizado_despues = False
-            ev_despues = estado_vital(hp_despues, ficha.hp_max)
-
-            # Aviso de riesgo si no hay lugar seguro
-            if not lugar_seguro:
-                avisos.append(
-                    "El descanso largo se aplica sin refugio seguro; "
-                    "el personaje podría ser interrumpido."
-                )
-
-        # El descanso largo muta la ficha (HP al máximo, salvaciones reseteadas) y el
-        # corto no: los dos se auditan con el mismo evento, así que el evento se
-        # construye una vez y solo cambia **dónde** va. Con mutación, estado y evento
-        # se comitan juntos; sin mutación el evento va solo (`registrar_evento`).
-        evento_descanso = crear_evento(
-            "descanso_aplicado",
-            actor=_ACTOR_DM,
-            objetivo=ficha.id,
-            tool=self.nombre,
-            motivo=motivo,
-            datos={
-                "tipo": tipo,
-                "lugar_seguro": lugar_seguro,
-                "hp_antes": hp_antes,
-                "hp_despues": hp_despues,
-                "curacion_aplicada": curacion_aplicada,
-                "motivo": motivo,
-            },
-        )
-        if tipo == "largo":
-            self._comitar(campaña_id, actualizada, evento_descanso)
-        else:
-            self._registrar(campaña_id, evento_descanso)
-
-        data: dict[str, Any] = {
-            "personaje_id": ficha.id,
-            "tipo": tipo,
-            "hp_antes": hp_antes,
-            "hp_despues": hp_despues,
-            "hp_max": ficha.hp_max,
-            "curacion_aplicada": curacion_aplicada,
-            "estado_vital_antes": ev_antes,
-            "estado_vital_despues": ev_despues,
-            "estabilizado": estabilizado_despues,
-            "salvaciones_muerte": {
-                "exitos": exitos_despues,
-                "fallos": fallos_despues,
-            },
-            "lugar_seguro": lugar_seguro,
-            "motivo": motivo,
-        }
-
-        return ResultadoHerramienta(ok=True, datos=data, avisos=avisos)
+        resultado, actualizada, eventos = _calcular_descanso(self.gestor, args, nombre=self.nombre)
+        self._persistir(args, actualizada, eventos)
+        return resultado
 
 
 class _ToolEstabilizarPersonaje(_ToolHpXpBase):
@@ -777,62 +931,167 @@ class _ToolEstabilizarPersonaje(_ToolHpXpBase):
     }
 
     def ejecutar(self, ctx: Any, **args: Any) -> ResultadoHerramienta:
-        ficha, err = self._cargar(args.get("campaña_id"), args.get("personaje_id"))
-        if err:
-            return err
-        assert ficha is not None
+        resultado, actualizada, eventos = _calcular_estabilizar(
+            self.gestor, args, nombre=self.nombre
+        )
+        self._persistir(args, actualizada, eventos)
+        return resultado
 
-        if ficha.hp_actual > 0:
-            return ResultadoHerramienta(
-                ok=False, errores=[f"{ficha.id} tiene HP > 0, no necesita estabilización"]
-            )
 
-        exitos = getattr(ficha, "salvaciones_muerte_exitos", 0)
-        fallos = getattr(ficha, "salvaciones_muerte_fallos", 0)
+# --------------------------------------------------------------------------- #
+# Planificadores PUROS (W9): reutilizan el cálculo de arriba, no escriben.
+# --------------------------------------------------------------------------- #
 
-        if fallos >= 3:
-            return ResultadoHerramienta(
-                ok=False,
-                errores=[f"{ficha.id} está moribundo (3 fallos). No se puede estabilizar."],
-            )
 
-        if exitos >= 3:
-            return ResultadoHerramienta(ok=False, errores=[f"{ficha.id} ya está estable."])
-
-        dump = ficha.model_dump()
-        dump["salvaciones_muerte_exitos"] = 0
-        dump["salvaciones_muerte_fallos"] = 0
-        dump["estabilizado"] = True
-        actualizada = Ficha.model_validate(dump)
-        campaña_id = args["campaña_id"]
-        motivo = args.get("motivo", "estabilización manual")
-        self._comitar(
-            campaña_id,
+def _plan_hp_xp(
+    gestor: GestorEstado,
+    ctx: ContextoPlanificacion,
+    inv: Invocacion,
+    calculo: tuple[ResultadoHerramienta, Ficha | None, list[Evento]],
+    *,
+    nombre: str,
+) -> PlanInvocacion:
+    """Ensambla el `PlanInvocacion` de una tool de ficha a partir de su cálculo puro."""
+    resultado, actualizada, eventos = calculo
+    if not resultado.ok:
+        return plan_dominio(
+            tool=inv.tool_name,
+            args_canonicos=inv.args_canonicos,
+            ctx=ctx,
+            ok=False,
+            datos={},
+            errores=resultado.errores,
+        )
+    if actualizada is not None:
+        dominio = transicion_ficha(
+            inv.args_canonicos["campaña_id"],
             actualizada,
-            crear_evento(
-                "personaje_estabilizado",
-                actor=_ACTOR_DM,
-                objetivo=ficha.id,
-                tool=self.nombre,
-                motivo=motivo,
-                datos={
-                    "exitos_antes": exitos,
-                    "fallos_antes": fallos,
-                    "motivo": motivo,
-                },
-            ),
+            tuple(eventos),
+            nombre=nombre,
         )
-
-        return ResultadoHerramienta(
+        return plan_dominio(
+            tool=inv.tool_name,
+            args_canonicos=inv.args_canonicos,
+            ctx=ctx,
             ok=True,
-            datos={
-                "personaje_id": ficha.id,
-                "estado_vital": "estable",
-                "exitos": 0,
-                "fallos": 0,
-                "motivo": motivo,
-            },
+            datos=resultado.datos,
+            errores=resultado.errores,
+            dominios=(dominio,),
         )
+    # `ok` sin mutación de estado: descanso corto (evento solo) o curación a tope (nada).
+    return plan_dominio(
+        tool=inv.tool_name,
+        args_canonicos=inv.args_canonicos,
+        ctx=ctx,
+        ok=True,
+        datos=resultado.datos,
+        errores=resultado.errores,
+        eventos=tuple(eventos),
+    )
+
+
+def planificar_aplicar_dano(
+    gestor: GestorEstado, ctx: ContextoPlanificacion, inv: Invocacion
+) -> PlanInvocacion:
+    """Planificador PURO de `hp_xp.aplicar_daño`."""
+    return _plan_hp_xp(
+        gestor,
+        ctx,
+        inv,
+        _calcular_aplicar_dano(gestor, inv.args_canonicos, nombre="hp_xp.aplicar_daño"),
+        nombre="hp_xp.aplicar_daño",
+    )
+
+
+def planificar_aplicar_curacion(
+    gestor: GestorEstado, ctx: ContextoPlanificacion, inv: Invocacion
+) -> PlanInvocacion:
+    """Planificador PURO de `hp_xp.aplicar_curacion`."""
+    return _plan_hp_xp(
+        gestor,
+        ctx,
+        inv,
+        _calcular_aplicar_curacion(gestor, inv.args_canonicos, nombre="hp_xp.aplicar_curacion"),
+        nombre="hp_xp.aplicar_curacion",
+    )
+
+
+def planificar_otorgar_xp(
+    gestor: GestorEstado, ctx: ContextoPlanificacion, inv: Invocacion
+) -> PlanInvocacion:
+    """Planificador PURO de `hp_xp.otorgar_xp`."""
+    return _plan_hp_xp(
+        gestor,
+        ctx,
+        inv,
+        _calcular_otorgar_xp(gestor, inv.args_canonicos, nombre="hp_xp.otorgar_xp"),
+        nombre="hp_xp.otorgar_xp",
+    )
+
+
+def planificar_tirar_salvacion_muerte(
+    gestor: GestorEstado, ctx: ContextoPlanificacion, inv: Invocacion
+) -> PlanInvocacion:
+    """Planificador PURO de `hp_xp.tirar_salvacion_muerte` (sella la tirada)."""
+    return _plan_hp_xp(
+        gestor,
+        ctx,
+        inv,
+        _calcular_tirar_salvacion_muerte(
+            gestor, inv.args_canonicos, nombre="hp_xp.tirar_salvacion_muerte"
+        ),
+        nombre="hp_xp.tirar_salvacion_muerte",
+    )
+
+
+def planificar_estabilizar(
+    gestor: GestorEstado, ctx: ContextoPlanificacion, inv: Invocacion
+) -> PlanInvocacion:
+    """Planificador PURO de `hp_xp.estabilizar_personaje`."""
+    return _plan_hp_xp(
+        gestor,
+        ctx,
+        inv,
+        _calcular_estabilizar(gestor, inv.args_canonicos, nombre="hp_xp.estabilizar_personaje"),
+        nombre="hp_xp.estabilizar_personaje",
+    )
+
+
+def planificar_descanso(
+    gestor: GestorEstado, ctx: ContextoPlanificacion, inv: Invocacion
+) -> PlanInvocacion:
+    """Planificador PURO de `hp_xp.aplicar_descanso` (corto: evento solo)."""
+    return _plan_hp_xp(
+        gestor,
+        ctx,
+        inv,
+        _calcular_descanso(gestor, inv.args_canonicos, nombre="hp_xp.aplicar_descanso"),
+        nombre="hp_xp.aplicar_descanso",
+    )
+
+
+def crear_planificador_aplicar_dano(gestor: GestorEstado) -> PlanificadorTool:
+    return lambda ctx, inv: planificar_aplicar_dano(gestor, ctx, inv)
+
+
+def crear_planificador_aplicar_curacion(gestor: GestorEstado) -> PlanificadorTool:
+    return lambda ctx, inv: planificar_aplicar_curacion(gestor, ctx, inv)
+
+
+def crear_planificador_otorgar_xp(gestor: GestorEstado) -> PlanificadorTool:
+    return lambda ctx, inv: planificar_otorgar_xp(gestor, ctx, inv)
+
+
+def crear_planificador_tirar_salvacion_muerte(gestor: GestorEstado) -> PlanificadorTool:
+    return lambda ctx, inv: planificar_tirar_salvacion_muerte(gestor, ctx, inv)
+
+
+def crear_planificador_estabilizar(gestor: GestorEstado) -> PlanificadorTool:
+    return lambda ctx, inv: planificar_estabilizar(gestor, ctx, inv)
+
+
+def crear_planificador_descanso(gestor: GestorEstado) -> PlanificadorTool:
+    return lambda ctx, inv: planificar_descanso(gestor, ctx, inv)
 
 
 def crear_tools_hp_xp(

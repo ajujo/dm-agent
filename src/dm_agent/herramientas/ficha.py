@@ -32,14 +32,17 @@ from pydantic import ValidationError
 
 from dm_agent.esquemas.evento import crear_evento
 from dm_agent.esquemas.ficha import Ficha
+from dm_agent.esquemas.unidad import Invocacion
 from dm_agent.estado.eventos import RegistroEventosEstado
 from dm_agent.estado.gestor import (
     ErrorEstado,
     ErrorEstadoNoEncontrado,
     GestorEstado,
 )
+from dm_agent.estado.planificacion import ContextoPlanificacion, PlanificadorTool, PlanInvocacion
 from dm_agent.estado.transicion import GestorTransiciones
 from dm_agent.herramientas.base import ResultadoHerramienta
+from dm_agent.herramientas.planificadores_dominio import plan_dominio, transicion_ficha
 from dm_agent.nucleo.mutaciones import MutadorFicha
 
 # Campos de primer nivel que `ficha.actualizar` puede tocar: todos menos los
@@ -124,6 +127,42 @@ class _ToolFichaLeer(_ToolFichaBase):
         return ResultadoHerramienta(ok=True, datos={"ficha": ficha.model_dump(mode="json")})
 
 
+def _calcular_ficha_guardar(
+    args: dict[str, Any], *, nombre: str
+) -> tuple[ResultadoHerramienta, tuple[Ficha, Any] | None]:
+    """Cálculo PURO de `ficha.guardar`: valida la ficha y sella su evento (PLAN)."""
+    campaña_id = args.get("campaña_id")
+    datos_ficha = args.get("ficha")
+    if not campaña_id:
+        return ResultadoHerramienta(ok=False, errores=["falta 'campaña_id'"]), None
+    if not isinstance(datos_ficha, dict):
+        return ResultadoHerramienta(ok=False, errores=["'ficha' debe ser un objeto"]), None
+    try:
+        ficha = Ficha.model_validate(datos_ficha)
+    except ValidationError as e:
+        return _error_validacion(e), None
+    evento = crear_evento(
+        "ficha_guardada",
+        actor=_ACTOR_DM,
+        objetivo=ficha.id,
+        tool=nombre,
+        datos={
+            "personaje_id": ficha.id,
+            "nombre": ficha.nombre,
+            "nivel": ficha.nivel,
+            "hp_actual": ficha.hp_actual,
+            "hp_max": ficha.hp_max,
+        },
+    )
+    ruta_relativa = f"campañas/{campaña_id}/fichas/{ficha.id}.json"
+    return (
+        ResultadoHerramienta(
+            ok=True, datos={"personaje_id": ficha.id, "ruta_relativa": ruta_relativa}
+        ),
+        (ficha, evento),
+    )
+
+
 class _ToolFichaGuardar(_ToolFichaBase):
     nombre = "ficha.guardar"
     descripcion = "Valida una ficha completa y la persiste en la campaña (crea o sobrescribe)."
@@ -139,43 +178,11 @@ class _ToolFichaGuardar(_ToolFichaBase):
     }
 
     def ejecutar(self, ctx: Any, **args: Any) -> ResultadoHerramienta:
-        campaña_id = args.get("campaña_id")
-        datos_ficha = args.get("ficha")
-        if not campaña_id:
-            return ResultadoHerramienta(ok=False, errores=["falta 'campaña_id'"])
-        if not isinstance(datos_ficha, dict):
-            return ResultadoHerramienta(ok=False, errores=["'ficha' debe ser un objeto"])
-        try:
-            ficha = Ficha.model_validate(datos_ficha)
-        except ValidationError as e:
-            return _error_validacion(e)
-        self._mutar.ficha(
-            campaña_id,
-            ficha,
-            [
-                crear_evento(
-                    "ficha_guardada",
-                    actor=_ACTOR_DM,
-                    objetivo=ficha.id,
-                    tool=self.nombre,
-                    datos={
-                        "personaje_id": ficha.id,
-                        "nombre": ficha.nombre,
-                        "nivel": ficha.nivel,
-                        "hp_actual": ficha.hp_actual,
-                        "hp_max": ficha.hp_max,
-                    },
-                )
-            ],
-            tool=self.nombre,
-        )
-        # La ruta se pide al gestor, no al conmutador: el conmutador devuelve la
-        # ficha persistida, y `ruta_relativa` es una presentación de `GestorEstado`.
-        ruta = self.gestor._ruta_ficha(campaña_id, ficha.id)
-        return ResultadoHerramienta(
-            ok=True,
-            datos={"personaje_id": ficha.id, "ruta_relativa": _ruta_relativa(self.gestor, ruta)},
-        )
+        resultado, mutacion = _calcular_ficha_guardar(args, nombre=self.nombre)
+        if mutacion is not None:
+            ficha, evento = mutacion
+            self._mutar.ficha(args["campaña_id"], ficha, [evento], tool=self.nombre)
+        return resultado
 
 
 class _ToolFichaValidar(_ToolFichaBase):
@@ -197,6 +204,71 @@ class _ToolFichaValidar(_ToolFichaBase):
         except ValidationError as e:
             return _error_validacion(e)
         return ResultadoHerramienta(ok=True, datos={"ficha": ficha.model_dump(mode="json")})
+
+
+def _calcular_ficha_actualizar(
+    gestor: GestorEstado, args: dict[str, Any], *, nombre: str
+) -> tuple[ResultadoHerramienta, tuple[Ficha, Any] | None]:
+    """Cálculo PURO de `ficha.actualizar`: lee la ficha, aplica y valida (PLAN)."""
+    campaña_id = args.get("campaña_id")
+    personaje_id = args.get("personaje_id")
+    cambios = args.get("cambios")
+    if not campaña_id or not personaje_id:
+        return (
+            ResultadoHerramienta(ok=False, errores=["faltan 'campaña_id' y/o 'personaje_id'"]),
+            None,
+        )
+    if not isinstance(cambios, dict) or not cambios:
+        return ResultadoHerramienta(
+            ok=False, errores=["'cambios' debe ser un objeto no vacío"]
+        ), None
+
+    inmutables = _CAMPOS_INMUTABLES & cambios.keys()
+    if inmutables:
+        return (
+            ResultadoHerramienta(
+                ok=False, errores=[f"campos no modificables: {sorted(inmutables)}"]
+            ),
+            None,
+        )
+    desconocidos = cambios.keys() - _CAMPOS_ACTUALIZABLES
+    if desconocidos:
+        return (
+            ResultadoHerramienta(
+                ok=False, errores=[f"campos desconocidos o no permitidos: {sorted(desconocidos)}"]
+            ),
+            None,
+        )
+
+    if not gestor.existe_campaña(campaña_id):
+        return ResultadoHerramienta(ok=False, errores=[f"campaña no existe: {campaña_id!r}"]), None
+    try:
+        ficha = gestor.cargar_ficha(campaña_id, personaje_id)
+    except ErrorEstadoNoEncontrado:
+        return ResultadoHerramienta(ok=False, errores=[f"ficha no existe: {personaje_id!r}"]), None
+    except ErrorEstado as e:
+        return ResultadoHerramienta(ok=False, errores=[f"ficha inválida: {e}"]), None
+
+    datos = ficha.model_dump()
+    datos.update(cambios)
+    try:
+        actualizada = Ficha.model_validate(datos)
+    except ValidationError as e:
+        return _error_validacion(e), None
+
+    evento = crear_evento(
+        "ficha_actualizada",
+        actor=_ACTOR_DM,
+        objetivo=personaje_id,
+        tool=nombre,
+        # Se listan los campos realmente escritos, no sus valores: el evento debe decir
+        # qué cambió sin duplicar la ficha en el log.
+        datos={"cambios": sorted(cambios)},
+    )
+    return (
+        ResultadoHerramienta(ok=True, datos={"ficha": actualizada.model_dump(mode="json")}),
+        (actualizada, evento),
+    )
 
 
 class _ToolFichaActualizar(_ToolFichaBase):
@@ -225,61 +297,11 @@ class _ToolFichaActualizar(_ToolFichaBase):
     }
 
     def ejecutar(self, ctx: Any, **args: Any) -> ResultadoHerramienta:
-        campaña_id = args.get("campaña_id")
-        personaje_id = args.get("personaje_id")
-        cambios = args.get("cambios")
-        if not campaña_id or not personaje_id:
-            return ResultadoHerramienta(
-                ok=False, errores=["faltan 'campaña_id' y/o 'personaje_id'"]
-            )
-        if not isinstance(cambios, dict) or not cambios:
-            return ResultadoHerramienta(ok=False, errores=["'cambios' debe ser un objeto no vacío"])
-
-        inmutables = _CAMPOS_INMUTABLES & cambios.keys()
-        if inmutables:
-            return ResultadoHerramienta(
-                ok=False, errores=[f"campos no modificables: {sorted(inmutables)}"]
-            )
-        desconocidos = cambios.keys() - _CAMPOS_ACTUALIZABLES
-        if desconocidos:
-            return ResultadoHerramienta(
-                ok=False, errores=[f"campos desconocidos o no permitidos: {sorted(desconocidos)}"]
-            )
-
-        if not self.gestor.existe_campaña(campaña_id):
-            return ResultadoHerramienta(ok=False, errores=[f"campaña no existe: {campaña_id!r}"])
-        try:
-            ficha = self.gestor.cargar_ficha(campaña_id, personaje_id)
-        except ErrorEstadoNoEncontrado:
-            return ResultadoHerramienta(ok=False, errores=[f"ficha no existe: {personaje_id!r}"])
-        except ErrorEstado as e:
-            return ResultadoHerramienta(ok=False, errores=[f"ficha inválida: {e}"])
-
-        datos = ficha.model_dump()
-        datos.update(cambios)
-        try:
-            actualizada = Ficha.model_validate(datos)
-        except ValidationError as e:
-            return _error_validacion(e)
-
-        self._mutar.ficha(
-            campaña_id,
-            actualizada,
-            [
-                crear_evento(
-                    "ficha_actualizada",
-                    actor=_ACTOR_DM,
-                    objetivo=personaje_id,
-                    tool=self.nombre,
-                    # Se listan los campos realmente escritos, no sus valores: el
-                    # evento debe decir qué cambió sin duplicar la ficha en el log
-                    # (y sin registrar datos que no quieren loguearse).
-                    datos={"cambios": sorted(cambios)},
-                )
-            ],
-            tool=self.nombre,
-        )
-        return ResultadoHerramienta(ok=True, datos={"ficha": actualizada.model_dump(mode="json")})
+        resultado, mutacion = _calcular_ficha_actualizar(self.gestor, args, nombre=self.nombre)
+        if mutacion is not None:
+            actualizada, evento = mutacion
+            self._mutar.ficha(args["campaña_id"], actualizada, [evento], tool=self.nombre)
+        return resultado
 
 
 class _ToolFichaListar(_ToolFichaBase):
@@ -301,6 +323,72 @@ class _ToolFichaListar(_ToolFichaBase):
         return ResultadoHerramienta(
             ok=True, datos={"personajes": self.gestor.listar_fichas(campaña_id)}
         )
+
+
+def planificar_ficha_guardar(ctx: ContextoPlanificacion, inv: Invocacion) -> PlanInvocacion:
+    """Planificador PURO de `ficha.guardar` (W9; no ejecuta APPLY ni escribe)."""
+    resultado, mutacion = _calcular_ficha_guardar(inv.args_canonicos, nombre="ficha.guardar")
+    if mutacion is None:
+        return plan_dominio(
+            tool=inv.tool_name,
+            args_canonicos=inv.args_canonicos,
+            ctx=ctx,
+            ok=False,
+            datos={},
+            errores=resultado.errores,
+        )
+    ficha, evento = mutacion
+    dominio = transicion_ficha(
+        inv.args_canonicos["campaña_id"], ficha, (evento,), nombre="ficha.guardar"
+    )
+    return plan_dominio(
+        tool=inv.tool_name,
+        args_canonicos=inv.args_canonicos,
+        ctx=ctx,
+        ok=True,
+        datos=resultado.datos,
+        errores=resultado.errores,
+        dominios=(dominio,),
+    )
+
+
+def planificar_ficha_actualizar(
+    gestor: GestorEstado, ctx: ContextoPlanificacion, inv: Invocacion
+) -> PlanInvocacion:
+    """Planificador PURO de `ficha.actualizar` (W9; sólo lee la ficha)."""
+    resultado, mutacion = _calcular_ficha_actualizar(
+        gestor, inv.args_canonicos, nombre="ficha.actualizar"
+    )
+    if mutacion is None:
+        return plan_dominio(
+            tool=inv.tool_name,
+            args_canonicos=inv.args_canonicos,
+            ctx=ctx,
+            ok=False,
+            datos={},
+            errores=resultado.errores,
+        )
+    actualizada, evento = mutacion
+    dominio = transicion_ficha(
+        inv.args_canonicos["campaña_id"], actualizada, (evento,), nombre="ficha.actualizar"
+    )
+    return plan_dominio(
+        tool=inv.tool_name,
+        args_canonicos=inv.args_canonicos,
+        ctx=ctx,
+        ok=True,
+        datos=resultado.datos,
+        errores=resultado.errores,
+        dominios=(dominio,),
+    )
+
+
+def crear_planificador_ficha_guardar() -> PlanificadorTool:
+    return lambda ctx, inv: planificar_ficha_guardar(ctx, inv)
+
+
+def crear_planificador_ficha_actualizar(gestor: GestorEstado) -> PlanificadorTool:
+    return lambda ctx, inv: planificar_ficha_actualizar(gestor, ctx, inv)
 
 
 def crear_tools_ficha(

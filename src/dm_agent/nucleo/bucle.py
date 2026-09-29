@@ -39,6 +39,7 @@ from dm_agent.estado.transicion import (
     GestorTransiciones,
 )
 from dm_agent.herramientas.aventura import crear_tools_aventura
+from dm_agent.herramientas.base import CAPACIDAD_INTERNAL, capacidad_de
 from dm_agent.herramientas.combate import crear_tools_combate
 from dm_agent.herramientas.condiciones import crear_tools_condiciones
 from dm_agent.herramientas.consecuencia import crear_tool_consecuencia
@@ -61,7 +62,9 @@ from dm_agent.memoria.entidades import GestorEntidadesNarrativas
 from dm_agent.memoria.narrativa import GestorMemoriaNarrativa
 from dm_agent.memoria.resumen import ResumidorNarrativo
 from dm_agent.nucleo.agente import AgenteDM
+from dm_agent.nucleo.binding_campana import validar_binding_de_despacho
 from dm_agent.nucleo.mutaciones import transiciones_de_bucle
+from dm_agent.nucleo.turno_durable import ErrorTurnoDurable, TurnoDurable
 from dm_agent.persistencia.sesion import ErrorSesionInvalida, Sesion
 from dm_agent.prompts import SYSTEM_DM_MINIMO, cargar_prompt
 
@@ -83,6 +86,17 @@ COMANDOS = {
     "/ficha": "ficha del personaje activo (sin LLM)",
     "/estado": "resumen compacto: ficha, combate, turno, enemigos, reacciones (sin LLM)",
 }
+
+
+def _invalidar_cache_sesion(obj: Any) -> None:
+    """Refresca la vista de `Sesion` tras una escritura por el camino durable.
+
+    El coordinador apenda `S` directamente en disco (W6); la caché en memoria de
+    `Sesion` quedaría stale. No toca el estado durable: sólo invalida la lectura.
+    """
+    sesion = getattr(obj, "sesion", None)
+    if sesion is not None:
+        sesion.invalidar_cache()
 
 
 class ErrorComandoTool(ValueError):
@@ -424,8 +438,47 @@ class SesionInteractiva:
             campaña_id=self.campaña_id,
             gestor_combate=self.combate,
         )
+        # El turno durable (W9) está atado a la sesión/agente vigentes: se reconstruye.
+        self._turno_durable_cache: TurnoDurable | None = None
+
+    def _turno_durable(self) -> TurnoDurable | None:
+        """Turno durable W9 para la campaña/sesión actuales, o `None` sin agente.
+
+        Enlaza las capas cerradas (W4-W8b) al bucle: FASE 0 → BEGIN → ctx.tx → batch/plan →
+        APPLY → cierre → COMMIT. Sólo se usa cuando `M` v2 existe (`disponible()`); sin `M`
+        el arranque/bootstrap es de W11 y el bucle conserva el camino previo.
+        """
+        if getattr(self, "agente", None) is None:
+            return None
+        caché = getattr(self, "_turno_durable_cache", None)
+        if caché is None:
+            caché = TurnoDurable(
+                raiz_storage=self.gestor.raiz,
+                campaña_id=self.campaña_id,
+                gestor=self.gestor,
+                agente=self.agente,
+                entidades=self.entidades_narrativas,
+                combate=self.combate,
+                resumidor=self.resumidor,
+                cierre=self.cierre,
+                dir_sesiones=self.dir_sesiones,
+            )
+            self._turno_durable_cache = caché
+        return caché
 
     def nueva_sesion(self) -> str:
+        # W9 (D-W9-02): con `M` v2 y agente (sesión vigente) `/nueva` abre una unidad
+        # `CONTROL_NUEVA` durable (CREATE_BACKED de la sesión objetivo + COMMIT). Sin
+        # agente/M el arranque es de W11 y se conserva el camino previo.
+        turno = self._turno_durable()
+        if turno is not None and turno.disponible():
+            try:
+                sesion_nueva = turno.ejecutar_control_nueva()
+            except ErrorTurnoDurable as e:
+                raise ErrorResolucionCampaña(f"no se pudo crear la sesión nueva: {e}") from e
+            self.sesion = Sesion(self.dir_sesiones / f"{sesion_nueva}.jsonl")
+            self._construir_agente()
+            return f"Sesión nueva: {self.sesion.id}"
         # D-13: la sesión nueva *nace* vinculada a la campaña resuelta. `self.campaña_id` nunca es
         # `None` en el camino productivo (lo garantiza el resolver, §7), así que la primera línea
         # del `.jsonl` es siempre el registro de apertura.
@@ -521,6 +574,18 @@ class SesionInteractiva:
     def procesar(self, texto: str) -> str:
         if self.agente is None:
             self.nueva_sesion()
+        # W9: el turno productivo pasa por la unidad durable cuando hay `M` v2 confirmado
+        # (FASE 0 + gate INTERNAL ya en vigor). Sin `M`, el arranque es de W11.
+        turno = self._turno_durable()
+        if turno is not None and turno.disponible():
+            try:
+                return turno.ejecutar_normal(texto)
+            except ErrorTurnoDurable as e:
+                # NK11.9: un error RECUPERABLE de unidad no tumba la sesión; se informa y
+                # el estado durable queda intacto (sin escrituras atribuibles nuevas).
+                return f"[error de unidad recuperable] {e}"
+            finally:
+                _invalidar_cache_sesion(self)
         assert self.agente is not None
         return self.agente.responder(texto)
 
@@ -541,6 +606,26 @@ class SesionInteractiva:
         # Recopilar contexto mecánico adicional
         contexto_mecanico = self._recopilar_contexto_cierre()
         material = f"{texto}\n\n---\n{contexto_mecanico}"
+
+        # W9 (D-W9-02): con `M` v2 y sesión vigente `/cerrar` abre una unidad
+        # `CONTROL_CIERRE` durable: las DOS entradas narrativas se inscriben por el
+        # coordinador (no por el writer directo del resumidor). El cálculo (llamada LLM)
+        # es puro respecto a `N`.
+        turno = self._turno_durable()
+        if turno is not None and turno.disponible():
+            try:
+                entradas = self.cierre.calcular_entradas_cierre(
+                    self.campaña_id, self.sesion.id, material
+                )
+            except ErrorCierre as e:
+                return self._cerrar_fallback(contexto_mecanico, str(e))
+            except ErrorLLM as e:
+                return self._cerrar_fallback(contexto_mecanico, f"[error del modelo/endpoint] {e}")
+            try:
+                turno.ejecutar_control_cierre([entradas["resumen"], entradas["preparacion"]])
+            except ErrorTurnoDurable as e:
+                return f"[cierre] error de unidad recuperable: {e}"
+            return self._formatear_cierre_ok(entradas, contexto_mecanico)
 
         try:
             entradas = self.cierre.cerrar_sesion(self.campaña_id, self.sesion.id, material)
@@ -695,12 +780,54 @@ class SesionInteractiva:
     def ejecutar_tool_manual(self, linea: str) -> str:
         """Comando `/tool` (F6.4): ejecuta una tool real directamente, sin
         pasar por el LLM. Depuración/recuperación manual cuando el modelo no
-        emite una tool call real aunque la tool exista."""
+        emite una tool call real aunque la tool exista.
+
+        W9: con `M` v2 confirmado, `/tool` abre **siempre** una unidad `TOOL` (mute o no,
+        NK8.4) tras la **FASE 0 completa** (bloques A/B/C/D) validada *antes* del BEGIN
+        (cero escrituras si falla). Sin `M`, conserva el camino previo."""
         try:
             nombre_api, argumentos = parsear_comando_tool(linea)
         except ErrorComandoTool as e:
             return f"[tool] error: {e}"
+        obtener_durable = getattr(self, "_turno_durable", None)
+        turno = obtener_durable() if obtener_durable is not None else None
+        if turno is not None and turno.disponible():
+            error_fase0 = self._fase0_tool(nombre_api, argumentos)
+            if error_fase0 is not None:
+                return f"[tool] {nombre_api} -> error: {error_fase0}"
+            try:
+                resultado = turno.ejecutar_tool(nombre_api, argumentos)
+            except ErrorTurnoDurable as e:
+                return f"[tool] {nombre_api} -> error: {e}"
+            finally:
+                _invalidar_cache_sesion(self)
+            cuerpo = json.dumps(resultado, ensure_ascii=False, indent=2)
+            return f"[tool] {nombre_api} -> ok=True\n{cuerpo}"
         return self._dispatch_y_formatear(nombre_api, argumentos, prefijo="tool")
+
+    def _fase0_tool(self, nombre_api: str, argumentos: dict[str, Any]) -> str | None:
+        """FASE 0 read-only de `/tool` (NK11.1), **antes** del BEGIN.
+
+        Bloques: lookup → capacidad (B) → schema (A, validador W8a) → binding (C).
+        Devuelve el motivo del rechazo, o `None` si la petición es admisible. **No**
+        escribe nada, no abre unidad y no llama al modelo."""
+        try:
+            h = self.registro.resolver(nombre_api)
+        except HerramientaNoRegistrada:
+            return f"herramienta desconocida: {nombre_api}"
+        if capacidad_de(h) == CAPACIDAD_INTERNAL:
+            return f"herramienta no accesible: {nombre_api} (capacidad INTERNAL)"
+        validacion = self.registro.validar_argumentos(nombre_api, argumentos)
+        if not validacion.ok:
+            return validacion.mensaje()
+        binding = validar_binding_de_despacho(
+            argumentos,
+            ctx=None,
+            autoridad_registro=self.registro.campaña_autoridad,
+        )
+        if not binding.ok:
+            return binding.mensaje()
+        return None
 
     def _combate_activo(self) -> CombateNarrativo | None:
         """Combate activo de la campaña activa, o `None` si no hay ninguno
@@ -757,13 +884,38 @@ class SesionInteractiva:
             )
         return None
 
+    def _despachar_comando(
+        self, nombre_api: str, argumentos: dict[str, Any], *, prefijo: str
+    ) -> str:
+        """Comandos cómodos (NK3: punto de entrada `TOOL`) sobre el camino durable.
+
+        Con `M` v2 confirmado, el comando abre una unidad `TOOL` por `TurnoDurable`
+        (FASE 0 → BEGIN → batch/plan → APPLY → COMMIT); **ningún** writer legacy de
+        `Sesion` (F-06). Sin `M`, conserva el camino previo.
+        """
+        obtener_durable = getattr(self, "_turno_durable", None)
+        turno = obtener_durable() if obtener_durable is not None else None
+        if turno is not None and turno.disponible():
+            error_fase0 = self._fase0_tool(nombre_api, argumentos)
+            if error_fase0 is not None:
+                return f"[{prefijo}] {nombre_api} -> error: {error_fase0}"
+            try:
+                resultado = turno.ejecutar_tool(nombre_api, argumentos)
+            except ErrorTurnoDurable as e:
+                return f"[{prefijo}] {nombre_api} -> error: {e}"
+            finally:
+                _invalidar_cache_sesion(self)
+            cuerpo = json.dumps(resultado, ensure_ascii=False, indent=2)
+            return f"[{prefijo}] {nombre_api} -> ok=True\n{cuerpo}"
+        return self._dispatch_y_formatear(nombre_api, argumentos, prefijo=prefijo)
+
     def comando_combate(self) -> str:
         """Comando `/combate` (F6.5-C): estado del combate activo, sin
         necesidad de escribir `campaña_id`/`combate_id` a mano."""
         combate = self._combate_activo()
         if combate is None:
             return "[comando] No hay combate activo detectado."
-        return self._dispatch_y_formatear(
+        return self._despachar_comando(
             "combate_estado",
             {"campaña_id": self.campaña_id, "combate_id": combate.id},
             prefijo="comando",
@@ -774,7 +926,7 @@ class SesionInteractiva:
         combate = self._combate_activo()
         if combate is None:
             return "[comando] No hay combate activo detectado."
-        return self._dispatch_y_formatear(
+        return self._despachar_comando(
             "combate_turno_actual",
             {"campaña_id": self.campaña_id, "combate_id": combate.id},
             prefijo="comando",
@@ -785,7 +937,7 @@ class SesionInteractiva:
         combate = self._combate_activo()
         if combate is None:
             return "[comando] No hay combate activo detectado."
-        return self._dispatch_y_formatear(
+        return self._despachar_comando(
             "combate_listar_reacciones",
             {"campaña_id": self.campaña_id, "combate_id": combate.id},
             prefijo="comando",
@@ -799,7 +951,7 @@ class SesionInteractiva:
         personaje_id = self._inferir_personaje_id()
         if not personaje_id:
             return "[comando] No se conoce personaje activo. Usa /tool ficha_leer {...}"
-        return self._dispatch_y_formatear(
+        return self._despachar_comando(
             "ficha_leer",
             {"campaña_id": self.campaña_id, "personaje_id": personaje_id},
             prefijo="comando",
