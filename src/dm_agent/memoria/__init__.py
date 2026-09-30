@@ -4,6 +4,15 @@ F4.1: memoria narrativa por campaña (`GestorMemoriaNarrativa`), bitácora
 append-only en Markdown + JSONL. Distinta de los eventos mecánicos.
 """
 
+from dm_agent.memoria.bitacora_proyeccion import (
+    ErrorProyeccionBitacora,
+    EstadoProyeccion,
+    bitacora_divergente,
+    detectar_bitacora,
+    leer_entradas_confirmadas,
+    regenerar_bitacora,
+    render_bitacora,
+)
 from dm_agent.memoria.cierre_sesion import (
     CierreSesionNarrativa,
     CierreVacio,
@@ -25,11 +34,18 @@ __all__ = [
     "CierreVacio",
     "ConstructorContextoMemoria",
     "ErrorCierre",
+    "ErrorProyeccionBitacora",
     "ErrorResumen",
+    "EstadoProyeccion",
     "GestorMemoriaNarrativa",
     "MaterialVacio",
     "ResumenVacio",
     "ResumidorNarrativo",
     "SinEntradasParaResumir",
     "TextoSesionVacio",
+    "bitacora_divergente",
+    "detectar_bitacora",
+    "leer_entradas_confirmadas",
+    "regenerar_bitacora",
+    "render_bitacora",
 ]
