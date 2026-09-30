@@ -376,8 +376,10 @@ class SesionInteractiva:
         #
         # El resultado se escribe por stderr y no por el log de sesión: la sesión aún no
         # existe (`self.sesion` se crea por turno), y un hecho recuperado antes de entrar
-        # al REPL no es parte de ninguna conversación.
-        self._reparar_arranque(self.campaña_id)
+        # Arranque normativo W11 (NK11.2-bis): R0-03 (escalón 1) + admisión/bootstrap
+        # (escalones 2-4) + proyección derivada (escalón 8). El recovery de una `U`
+        # pendiente (escalones 4-7) se ejecuta antes del primer trabajo en `TurnoDurable`.
+        self._arranque_normativo()
         if mem_cfg.get("inyectar_narrativa", True):
             gestor_entidades = (
                 self.entidades_narrativas if mem_cfg.get("inyectar_entidades", True) else None
@@ -422,6 +424,108 @@ class SesionInteractiva:
         )
         for descarte in resultado.descartes:
             print(f"[reparación] pendiente descartado: {descarte}", file=sys.stderr)
+
+    def _arranque_normativo(self) -> None:
+        """Precedencia única de arranque W11 (NK11.2-bis), en el borde productivo.
+
+        Escalón 1: R0-03 (`_reparar_arranque`). Escalones 2-4: `admitir_unidad`, que puede
+        exigir bootstrap (clase A) o delegar R1-06 (clase B). Escalón 8: reparar la
+        proyección `bitacora.md` **sólo** cuando la recuperación ya convergió (sin `U`
+        pendiente).
+
+        Para una `U` pendiente (escalones 4-7): con `M` v2 el recovery corre antes del
+        primer turno en `TurnoDurable` y la proyección se regenera allí; con `M` ausente,
+        un `CONTROL_BOOTSTRAP` interrumpido se recupera aquí mismo (owner único, es quien
+        crea `M`) antes de READY, y cualquier otra `U` con `M` ausente es fatal de arranque
+        (no se difiere a un camino que exige `M`). Nunca se proyecta desde un estado sin
+        reconciliar (NK11.2-bis regla 3).
+        """
+        from datetime import UTC, datetime
+
+        from dm_agent.estado.commit import ErrorCommit
+        from dm_agent.estado.coordinador import ErrorBootstrap, ErrorUnidad
+        from dm_agent.nucleo import arranque
+        from dm_agent.nucleo.turno_durable import (
+            bootstrap_campaña,
+            recuperar_bootstrap_campaña,
+        )
+
+        self._reparar_arranque(self.campaña_id)
+        raiz = self.gestor.raiz
+        admision = arranque.admitir_unidad(raiz, self.campaña_id)
+
+        if admision.estado is arranque.EstadoAdmision.BOOTSTRAP_REQUERIDO:
+            # Bootstrap POR CAMPAÑA OBJETIVO (NK11.3/SK-8/F-12): la elegibilidad ya la
+            # decidió `admitir_unidad` con `es_storage_nuevo_bootstrapeable(campaña_id)`,
+            # que evalúa solo el storage/artefactos planificados de ESTA campaña. Otras
+            # campañas y otras sesiones del directorio compartido `sesiones/` NO bloquean
+            # el bootstrap. Prohibido usar `Sesion.ultima` (mtime global) como proxy de
+            # «esta campaña ya tiene sesión»: ese fallback vive en la selección legacy y su
+            # retirada global es de R1-06, no de W11.
+            try:
+                bootstrap_campaña(
+                    raiz_storage=raiz,
+                    campaña_id=self.campaña_id,
+                    registro=self.registro,
+                    timestamp=datetime.now(UTC).isoformat(),
+                )
+            except (ErrorBootstrap, ErrorUnidad, ErrorCommit, OSError) as exc:
+                raise ErrorResolucionCampaña(
+                    f"no se pudo bootstrapear la campaña {self.campaña_id!r}: {exc}"
+                ) from exc
+        elif admision.estado is arranque.EstadoAdmision.RECOVERY_REQUIRED:
+            # Fatal de arranque (NK11.9): cero entrada al REPL, sin tocar estado.
+            raise ErrorResolucionCampaña(
+                f"arranque RECOVERY_REQUIRED para {self.campaña_id!r}: {admision.motivo}"
+            )
+        elif admision.estado is arranque.EstadoAdmision.RECUPERAR:
+            # Escalones 4-7. Con `M` v2 confirmado, el recovery del turno lo ejecuta
+            # `TurnoDurable` antes del primer trabajo (y repara allí la proyección); el
+            # prefijo confirmado ya se validó en la admisión (NK11.2-bis escalón 3).
+            m_actual, _ = arranque.leer_m(raiz, self.campaña_id)
+            if m_actual is not None:
+                return
+            # `M` ausente: `TurnoDurable.disponible()` es False, así que el recovery **no**
+            # puede diferirse (nunca se alcanzaría `_recuperar_pendiente`). El único caso
+            # legal con `M` ausente y `U` presente es un `CONTROL_BOOTSTRAP` interrumpido
+            # (NK11.3 O4: el bootstrap es quien aún debe crear `M`); se recupera con el
+            # **owner único** `recuperar_bootstrap_clase_a`, antes de aceptar el REPL.
+            if admision.tipo_unidad == "CONTROL_BOOTSTRAP":
+                try:
+                    recuperar_bootstrap_campaña(
+                        raiz_storage=raiz,
+                        campaña_id=self.campaña_id,
+                        registro=self.registro,
+                        timestamp=datetime.now(UTC).isoformat(),
+                    )
+                except (ErrorBootstrap, ErrorUnidad, ErrorCommit, OSError) as exc:
+                    raise ErrorResolucionCampaña(
+                        f"no se pudo recuperar el bootstrap de {self.campaña_id!r}: {exc}"
+                    ) from exc
+                try:
+                    arranque.reparar_proyeccion(raiz, self.campaña_id)
+                except arranque.ErrorArranque as exc:
+                    raise ErrorResolucionCampaña(
+                        f"proyección de arranque no regenerable para {self.campaña_id!r}: {exc}"
+                    ) from exc
+                return
+            # `M` ausente con una `U` que no es bootstrap: no hay autoridad de recovery sin
+            # ancla (`NORMAL`/`TOOL`/`CONTROL_CIERRE` requieren `M` predecesor). Fatal de
+            # arranque: cero REPL, cero escrituras, cero main loop (NK11.2/NK11.9).
+            raise ErrorResolucionCampaña(
+                f"U {admision.tipo_unidad!r} pendiente con M ausente para "
+                f"{self.campaña_id!r}: fail-closed (NK11.2, NK11.3)"
+            )
+        elif admision.estado is arranque.EstadoAdmision.DELEGADO_R1_06:
+            # Frontera R1-06: se preserva el camino legacy sin reparar ni proyectar nada.
+            return
+
+        try:
+            arranque.reparar_proyeccion(raiz, self.campaña_id)
+        except arranque.ErrorArranque as exc:
+            raise ErrorResolucionCampaña(
+                f"proyección de arranque no regenerable para {self.campaña_id!r}: {exc}"
+            ) from exc
 
     # -- Gestión de sesión -----------------------------------------------------
 

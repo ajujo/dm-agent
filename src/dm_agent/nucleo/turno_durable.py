@@ -44,6 +44,8 @@ from dm_agent.estado.coordinador import (
     EjecutorReplayReal,
     ErrorUnidadDesincronizada,
     Llamador,
+    bootstrap_clase_a,
+    recuperar_bootstrap_clase_a,
 )
 from dm_agent.estado.gestor import (
     ErrorEstadoInvalido,
@@ -109,6 +111,53 @@ _AVISO_VACIO = (
 def _ahora() -> str:
     """Timestamp sellado **una vez** para el plan/commit (nunca deriva identidad, NK1.10)."""
     return datetime.now(UTC).isoformat()
+
+
+def bootstrap_campaña(
+    *,
+    raiz_storage: Path | str,
+    campaña_id: str,
+    registro: Any | None,
+    timestamp: str,
+) -> str:
+    """Bootstrap `CONTROL_BOOTSTRAP CLASE-A` por el borde (NK11.3).
+
+    Construye el `CoordinadorUnidad` con el ejecutor de replay real y la seam INTERNAL
+    del registro (NK11.8) —la misma que usa `TurnoDurable`— y delega en
+    `bootstrap_clase_a`. Devuelve el id de la sesión inicial creada y activada.
+    """
+    registro_obj = getattr(registro, "dispatch_interno", None)
+    co = CoordinadorUnidad(
+        raiz_storage,
+        campaña_id,
+        ejecutor_replay=EjecutorReplayReal(raiz_storage, campaña_id),
+        despachador_interno=registro_obj,
+    )
+    return bootstrap_clase_a(co, timestamp=timestamp).sesion_id
+
+
+def recuperar_bootstrap_campaña(
+    *,
+    raiz_storage: Path | str,
+    campaña_id: str,
+    registro: Any | None,
+    timestamp: str,
+) -> str:
+    """`RECUPERAR_BOOTSTRAP_CLASE_A` por el borde productivo (NK11.3).
+
+    Reconstruye la `U CONTROL_BOOTSTRAP` interrumpida reutilizando el **owner único**
+    `recuperar_bootstrap_clase_a`: re-adjudica cada efecto, cierra y commitea **una** vez.
+    No abre una segunda `U` ni exige `M` como precondición (el bootstrap puede ser quien
+    aún deba crearlo). Misma seam INTERNAL del registro (NK11.8) que `bootstrap_campaña`.
+    """
+    registro_obj = getattr(registro, "dispatch_interno", None)
+    co = CoordinadorUnidad(
+        raiz_storage,
+        campaña_id,
+        ejecutor_replay=EjecutorReplayReal(raiz_storage, campaña_id),
+        despachador_interno=registro_obj,
+    )
+    return recuperar_bootstrap_clase_a(co, timestamp=timestamp).sesion_id
 
 
 class TurnoDurable:
@@ -642,6 +691,16 @@ class TurnoDurable:
         """
         if not co.ruta_pending.exists():
             return
+        # Escalón 3 (NK11.2-bis) defensivo: ninguna ruta de recovery puede adjudicar
+        # efectos ni commitear si un prefijo confirmado de S/N/E no casa (C-1/C-2).
+        # Usa la MISMA autoridad que la admisión (`verificar_prefijos_si_aplica`).
+        from dm_agent.nucleo.arranque import verificar_prefijos_si_aplica
+
+        ok_prefix, motivo_prefix = verificar_prefijos_si_aplica(self.raiz, self.campaña_id)
+        if not ok_prefix:
+            raise ErrorTurnoDurable(
+                f"prefijo confirmado inválido: {motivo_prefix} (fail-closed, NK11.2-bis esc. 3)"
+            )
         from dm_agent.estado.coordinador import EstadoRecovery
 
         # JOIN a la unidad existente (NK3): recuperar es una operación INTERNA sobre la
@@ -685,6 +744,7 @@ class TurnoDurable:
         u = co.leer_unidad()
         if str(u.fase_ejecucion) == FaseEjecucion.COMPLETA.value:
             self._commit(co, timestamp=_ahora())
+            self._proyectar_tras_recovery()
             return
         if self._normal_incompleto_por_assistant(u):
             sid = self._sesion_id()
@@ -692,11 +752,28 @@ class TurnoDurable:
             co.producir_efecto(co.preparar_s_assistant(final, timestamp=_ahora(), session_id=sid))
             co.cerrar_ejecucion(co.leer_unidad())
             self._commit(co, timestamp=_ahora())
+            self._proyectar_tras_recovery()
             return
         raise ErrorTurnoDurable(
             f"turno pendiente con fase {u.fase_ejecucion} no terminal: requiere continuar el "
             "bucle del modelo; fail-closed en W9 (cero escritura, U intacta)"
         )
+
+    def _proyectar_tras_recovery(self) -> None:
+        """Escalón 8 de NK11.2-bis: regenera `bitacora.md` DESPUÉS del recovery.
+
+        Consume la API W10 (`regenerar_bitacora`) sin copiarla. Si la fuente `N` es
+        inválida, el fail-closed se traduce a `ErrorTurnoDurable` (NK11.9: recuperable en
+        REPL; ninguna escritura autoritativa queda a medias).
+        """
+        from dm_agent.nucleo.arranque import ErrorArranque, reparar_proyeccion
+
+        try:
+            reparar_proyeccion(self.raiz, self.campaña_id)
+        except ErrorArranque as exc:
+            raise ErrorTurnoDurable(
+                f"proyección no regenerable tras el recovery: {exc} (fail-closed, NK8.4bis)"
+            ) from exc
 
     @staticmethod
     def _normal_incompleto_por_assistant(u: Any) -> bool:

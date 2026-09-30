@@ -3078,6 +3078,126 @@ class CoordinadorUnidad:
 # --------------------------------------------------------------------------- #
 
 
+class ErrorBootstrap(Exception):
+    """Fallo de bootstrap `CONTROL_BOOTSTRAP CLASE-A` (NK11.3) — fail-closed.
+
+    `INVALID_BOOTSTRAP` ⇒ `RECOVERY_REQUIRED`, cero despacho, cero escrituras, cero
+    `unlink`. Siempre se materializa como esta excepción tipada; nunca se degrada a
+    «campaña vacía» (NK11.3).
+    """
+
+
+@dataclass(frozen=True)
+class ResultadoBootstrap:
+    """Resultado del bootstrap/recovery de `CONTROL_BOOTSTRAP` (NK11.3)."""
+
+    sesion_id: str
+    modo: str  # "bootstrap" | "recuperado"
+
+
+def _bootstrap_exigir_contrato(co: CoordinadorUnidad, u: TurnoPendiente) -> None:
+    """O1-O8 de NK11.3 (conjunción total) — `INVALID_BOOTSTRAP` si falla cualquier cláusula.
+
+    El testigo (O5) lo verifica `verificar_testigo` (NK8.5), única autoridad; aquí no se
+    reimplementa el algoritmo del inventario.
+    """
+    from dm_agent.estado.clasificacion_storage import FICHERO_ESTADO, FICHERO_TRANSICION_PENDIENTE
+    from dm_agent.estado.testigo import verificar_testigo
+
+    if str(u.tipo_unidad) != "CONTROL_BOOTSTRAP":  # O1
+        raise ErrorBootstrap(f"U.tipo_unidad={u.tipo_unidad!r} != CONTROL_BOOTSTRAP (O1)")
+    if u.campaña_id != co.campaña_id:  # O2
+        raise ErrorBootstrap(f"U.campaña_id {u.campaña_id!r} != {co.campaña_id!r} (O2)")
+    if not u.turno_tx_id:  # O3
+        raise ErrorBootstrap("U.turno_tx_id vacío (O3)")
+    if u.prueba_manifest.existia is not False:  # O3: existia == false
+        raise ErrorBootstrap("U.prueba_manifest.existia != false (O3)")
+    if (co.ruta_campaña / FICHERO_ESTADO).exists():  # O4
+        raise ErrorBootstrap("M existe: no es un bootstrap fresh; usar recovery general (O4)")
+    if not verificar_testigo(co.raiz, u).ok:  # O5
+        raise ErrorBootstrap("el storage ya no coincide con el testigo del BEGIN (O5)")
+    if (co.ruta_campaña / FICHERO_TRANSICION_PENDIENTE).exists():  # O6
+        raise ErrorBootstrap("transicion_pendiente.json presente tras R0-03 (O6)")
+    if (  # O7
+        u.commit_event is not None
+        or u.commit_event_orden is not None
+        or u.commit_target_sha256 is not None
+    ):
+        raise ErrorBootstrap("U porta las claves commit_event* (O7): no es bootstrap OPEN")
+    if es_clase_b(u):  # O8
+        raise ErrorBootstrap("U es TARGET/reintento-de-commit, no bootstrap OPEN (O8)")
+
+
+def bootstrap_clase_a(co: CoordinadorUnidad, *, timestamp: str) -> ResultadoBootstrap:
+    """Bootstrap `CONTROL_BOOTSTRAP CLASE-A` para una campaña fresca (NK11.3).
+
+    Precondición: `M` ausente y `es_storage_nuevo_bootstrapeable(campaña) == True`
+    (el llamador lo comprobó en `admitir_unidad`). Abre la unidad con
+    `sesion_objetivo_id` planificado (persistido en `U` antes de todo efecto), inscribe
+    la `CREATE_BACKED` de la sesión inicial, cierra ejecución y commitea.
+
+    Raises:
+        ErrorBootstrap: ya existe una `U` (usar `recuperar_bootstrap_clase_a`) o el
+            contrato O1-O8 no se cumple.
+    """
+    if co.ruta_pending.exists():
+        raise ErrorBootstrap(
+            "ya existe una U abierta: el bootstrap recovery es `recuperar_bootstrap_clase_a` (NK11.3)"
+        )
+    sid = "sesion-" + uuid.uuid4().hex
+    co.begin_unidad(
+        "CONTROL_BOOTSTRAP",
+        sesion_predecesora_id=None,
+        sesion_objetivo_id=sid,
+        llamador=Llamador.EXTERNO,
+    )
+    _bootstrap_exigir_contrato(co, co.leer_unidad())
+    co.producir_efecto(
+        co.preparar_create(
+            ruta=f"{SUBDIR_SESIONES}/{sid}.jsonl", id_esperado=sid, timestamp=timestamp
+        )
+    )
+    co.cerrar_ejecucion(co.leer_unidad())
+    co.commit_unidad(co.leer_unidad(), timestamp=timestamp)
+    return ResultadoBootstrap(sesion_id=sid, modo="bootstrap")
+
+
+def recuperar_bootstrap_clase_a(co: CoordinadorUnidad, *, timestamp: str) -> ResultadoBootstrap:
+    """`RECUPERAR_BOOTSTRAP_CLASE_A` (NK11.3 O1-O8): converge un bootstrap interrumpido.
+
+    Re-adjudica cada efecto por `RECOVER_EFFECT`; si el `CREATE_BACKED` de la sesión
+    inicial queda `APPLIED`, cierra ejecución y commitea **una vez**. No abre un segundo
+    bootstrap: la `CREATE_BACKED` se re-ejecuta con el id/ruta/bytes **persistidos**.
+
+    Raises:
+        ErrorBootstrap: `U` ausente/no bootstrap, `INVALID_BOOTSTRAP`, o un efecto
+            `UNDECIDABLE`/no concluyente (fail-closed, cero escrituras propias).
+    """
+    if not co.ruta_pending.exists():
+        raise ErrorBootstrap("no hay U abierta: no hay bootstrap que recuperar (NK11.3)")
+    _bootstrap_exigir_contrato(co, co.leer_unidad())
+
+    u = co.leer_unidad()
+    for dueno in list(u.operaciones) + list(u.suboperaciones):
+        efecto = dueno.efecto
+        if efecto is None:
+            continue
+        resultado = co.recover_effect(co.leer_unidad(), efecto.effect_seq)
+        if resultado.estado is EstadoRecovery.RECOVERY_REQUIRED:
+            raise ErrorBootstrap(
+                f"efecto {efecto.effect_seq} no concluye en bootstrap: {resultado.motivo} (NK11.3)"
+            )
+        if resultado.estado is EstadoRecovery.CLEAN_ABORT:
+            # CONTROL_BOOTSTRAP NO es clean-abortable (NK13): nunca debe ocurrir.
+            raise ErrorBootstrap("aborto limpio propuesto sobre CONTROL_BOOTSTRAP (NK13)")
+
+    u = co.leer_unidad()
+    if str(u.fase_ejecucion) != FaseEjecucion.COMPLETA.value:
+        co.cerrar_ejecucion(u)
+    co.commit_unidad(co.leer_unidad(), timestamp=timestamp)
+    return ResultadoBootstrap(sesion_id=str(u.sesion_objetivo_id), modo="recuperado")
+
+
 def _efectos_en_orden(u: TurnoPendiente) -> list[EfectoPersistido]:
     """Todos los efectos de `U` en orden `effect_seq` (NK1.5-bis-2)."""
     efectos = [op.efecto for op in u.operaciones if op.efecto is not None]

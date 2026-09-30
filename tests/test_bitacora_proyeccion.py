@@ -505,19 +505,29 @@ def test_sin_lectores_productivos():
     assert usos == [], f"lectores productivos de bitacora.md (N29): {usos}"
 
 
-def test_sin_wiring_startup_w11():
-    """W10 expone `regenerar_bitacora`; ningún arranque/bucle/CLI lo llama (es W11)."""
+def test_wiring_startup_w11_owner_unico():
+    """W11 (ex guard W10): la proyección se engancha en UN owner de arranque.
+
+    W10 garantizaba que ningún arranque/bucle/CLI llamara a `regenerar_bitacora` antes de
+    que existiera W11. Con W11 el enganche existe y es normativo: el **único** módulo de
+    producto que referencia la proyección es `nucleo/arranque.py` (escalón 8 de
+    NK11.2-bis). Ni el bucle, ni el CLI, ni W9 la consumen directamente (N29).
+    """
     raiz_src = Path(__file__).resolve().parent.parent / "src" / "dm_agent"
+    permitidos = {"nucleo/arranque.py"}
     usos: list[str] = []
     for py in raiz_src.rglob("*.py"):
+        rel = str(py.relative_to(raiz_src))
+        if rel == "memoria/bitacora_proyeccion.py":
+            continue
         for numero, linea in enumerate(py.read_text(encoding="utf-8").splitlines(), 1):
             if "regenerar_bitacora(" in linea and "def regenerar_bitacora(" not in linea:
-                usos.append(f"{py.relative_to(raiz_src)}:{numero}: {linea.strip()}")
+                usos.append(f"{rel}:{numero}: {linea.strip()}")
             if "bitacora_proyeccion" in linea and "memoria/__init__" not in str(py):
-                usos.append(f"{py.relative_to(raiz_src)}:{numero}: {linea.strip()}")
-    # El propio módulo y su export en `memoria/__init__.py` son las únicas referencias.
-    usos = [u for u in usos if "memoria/bitacora_proyeccion.py" not in u]
-    assert usos == [], f"referencias de arranque a la proyección (W11 aún no debe existir): {usos}"
+                usos.append(f"{rel}:{numero}: {linea.strip()}")
+    no_owner = [u for u in usos if not any(u.startswith(p + ":") for p in permitidos)]
+    assert no_owner == [], f"consumidores de la proyección fuera del owner W11: {no_owner}"
+    assert usos, "W11 debe enganchar la proyección en nucleo/arranque.py (escalón 8)"
 
 
 def test_api_autonoma_importable():

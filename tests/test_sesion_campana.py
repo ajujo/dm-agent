@@ -119,6 +119,26 @@ def _registrar(storage: Path, campaña_id: str) -> None:
     gestor.escribir_meta_por_texto(campaña_id, texto_meta_persistido(campaña))
 
 
+def _inicializar(storage: Path, campaña_id: str) -> None:
+    """Bootstrapea la campaña (M v2 + sesión inicial) para aislar el contrato T-CLI-9.
+
+    Desde W11 el arranque bootstrapea una campaña fresh por campaña objetivo (F2): si el
+    target no tuviera `M`, el constructor crearía su sesión inicial y `Sesion.ultima`
+    dejaría de ver la sesión ajena que estos tests quieren comparar. Inicializar el
+    target deja el escenario del desajuste intacto y sin bootstrap en el constructor.
+    """
+    from dm_agent.estado.coordinador import (
+        CoordinadorUnidad,
+        EjecutorReplayReal,
+        bootstrap_clase_a,
+    )
+
+    co = CoordinadorUnidad(
+        storage, campaña_id, ejecutor_replay=EjecutorReplayReal(storage, campaña_id)
+    )
+    bootstrap_clase_a(co, timestamp="2026-01-01T00:00:00+00:00")
+
+
 def _arrancar(tmp_path: Path, **kwargs: object) -> SesionInteractiva:
     """Construye `SesionInteractiva` con dirs inyectados; sin red, sin config del repo."""
     return SesionInteractiva(
@@ -268,6 +288,7 @@ def test_t_cli_9_continuar_con_campana_distinta_es_error(tmp_path: Path) -> None
     dos campañas y qué hacer).
     """
     _registrar(tmp_path, REGISTRADA)
+    _inicializar(tmp_path, REGISTRADA)
     _registrar(tmp_path, OTRA)
     Sesion.crear(tmp_path / "sesiones", id="s-otra", campaña_id=OTRA)
 
@@ -286,6 +307,7 @@ def test_t_cli_9_continuar_con_campana_distinta_es_error(tmp_path: Path) -> None
 def test_t_cli_9_el_desajuste_no_muta_el_jsonl_ni_crea_sesion(tmp_path: Path) -> None:
     """El desajuste **no** toca la sesión: bytes idénticos, sin sesión nueva, sin `sesion` en ctx."""
     _registrar(tmp_path, REGISTRADA)
+    _inicializar(tmp_path, REGISTRADA)
     _registrar(tmp_path, OTRA)
     previa = Sesion.crear(tmp_path / "sesiones", id="s-previa", campaña_id=OTRA)
     previa.registrar_usuario("hola")
@@ -304,6 +326,7 @@ def test_t_cli_9_el_desajuste_no_muta_el_jsonl_ni_crea_sesion(tmp_path: Path) ->
 def test_t_cli_9_mensaje_y_return_2_sin_traza_por_cli(tmp_path: Path, monkeypatch, capsys) -> None:
     """T-CLI-9 (C-15): el error del desajuste sale como mensaje + `return 2`, **sin** traza."""
     _registrar(tmp_path, REGISTRADA)
+    _inicializar(tmp_path, REGISTRADA)
     _registrar(tmp_path, OTRA)
     Sesion.crear(tmp_path / "sesiones", id="s-otra", campaña_id=OTRA)
     config = _escribir_config(tmp_path, campaña_activa=REGISTRADA)
