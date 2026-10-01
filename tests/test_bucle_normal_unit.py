@@ -8,12 +8,21 @@ cierre → COMMIT), BEGIN externo único y orden/cardinalidad.
 
 from __future__ import annotations
 
+import json
 from pathlib import Path
 from typing import Any
 
 from dm_agent.estado.coordinador import CoordinadorUnidad
 from dm_agent.estado.gestor import GestorEstado
+from dm_agent.estado.planificacion import (
+    ContextoPlanificacion,
+    LlamadaLLM,
+    construir_llm_tool_batch,
+)
+from dm_agent.herramientas.planificadores import crear_registro_planificadores
 from dm_agent.llm.cliente import RespuestaLLM, ToolCall
+from dm_agent.memoria.contexto import ConstructorContextoMemoria
+from dm_agent.memoria.narrativa import GestorMemoriaNarrativa
 from dm_agent.nucleo.agente import AgenteDM
 from dm_agent.nucleo.turno_durable import TurnoDurable
 from dm_agent.persistencia.sesion import Sesion
@@ -243,3 +252,132 @@ def test_procesar_rutea_a_turno_durable_cuando_disponible() -> None:
     ctx = _Ctx()
     assert ctx.procesar("hola") == "DURABLE"
     assert ctx._turno_durable_cache.visto == "hola"
+
+
+# --------------------------------------------------------------------------- #
+# A34 (NK15 / NK7.2 regla 2): una escena `APPLIED` aparece en el contexto      #
+# --------------------------------------------------------------------------- #
+
+_TS_A34 = "2026-01-01T00:00:00+00:00"
+
+
+class _ClienteCaptura:
+    """Cliente LLM falso que conserva los `messages` reales enviados al modelo."""
+
+    def __init__(self, respuestas: list[RespuestaLLM]) -> None:
+        self.respuestas = list(respuestas)
+        self.mensajes_por_llamada: list[list[dict[str, Any]]] = []
+
+    def chat(self, messages: list[dict[str, Any]], **kwargs: Any) -> RespuestaLLM:
+        self.mensajes_por_llamada.append([dict(m) for m in messages])
+        return self.respuestas.pop(0)
+
+
+def _levantar_con_memoria(
+    tmp_path: Path, respuestas: list[RespuestaLLM]
+) -> tuple[TurnoDurable, _ClienteCaptura]:
+    """`TurnoDurable` productivo con el bloque de memoria narrativa activo."""
+    w6.montar_campaña(tmp_path)
+    gestor = GestorEstado(tmp_path)
+    gestor.guardar_ficha(CAMPAÑA, _ficha())
+    memoria = GestorMemoriaNarrativa(tmp_path)
+    sesion = Sesion(w6.ruta_s(tmp_path))
+    cliente = _ClienteCaptura(respuestas)
+    agente = AgenteDM(
+        cliente,  # type: ignore[arg-type]
+        _registro_vacio(),
+        sesion,
+        system_prompt="sys",
+        max_iter_turno=4,
+        campaña_id=CAMPAÑA,
+        constructor_memoria=ConstructorContextoMemoria(memoria),
+    )
+    turno = TurnoDurable(raiz_storage=tmp_path, campaña_id=CAMPAÑA, gestor=gestor, agente=agente)
+    return turno, cliente
+
+
+def _contenido(msgs: list[dict[str, Any]]) -> str:
+    return "\n".join(str(m.get("content", "")) for m in msgs)
+
+
+def _args_escena(destino: str) -> dict[str, Any]:
+    return {"campaña_id": CAMPAÑA, "personaje_id": "pj:tyr", "destino": destino}
+
+
+def test_a34_escena_aplicada_aparece_en_contexto(tmp_path: Path) -> None:
+    """Una transición `escena.transicionar` APPLIED llega al contexto del modelo (NK7.2 regla 2).
+
+    Camino productivo real (`TurnoDurable.ejecutar_normal` + tool/planner reales + bloque de
+    memoria narrativa). Se inspeccionan los `messages` **reales** enviados al LLM: el destino
+    no está antes de aplicar la escena y sí en el turno siguiente, ya confirmada.
+    """
+    args = _args_escena("cripta_a34")
+    tc = ToolCall(
+        id="c1", nombre_api="escena_transicionar", argumentos=args, argumentos_json=json.dumps(args)
+    )
+    turno, cliente = _levantar_con_memoria(
+        tmp_path,
+        [
+            RespuestaLLM(content=None, tool_calls=[tc]),
+            RespuestaLLM(content="Te adentras en la cripta."),
+            RespuestaLLM(content="Sigues explorando."),
+        ],
+    )
+    turno.ejecutar_normal("voy a la cripta")
+    turno.ejecutar_normal("miro alrededor")
+
+    # Turno 1, primer envío al modelo: la escena AÚN no se ha aplicado ⇒ no está en el contexto.
+    assert "Cripta A34" not in _contenido(cliente.mensajes_por_llamada[0])
+    # Turno 2: la ventana de `N` de la escena APPLIED ya está en el contexto consumible.
+    assert "Cripta A34" in _contenido(cliente.mensajes_por_llamada[2])
+    # La ventana quedó sellada en `N` con el destino estructurado `tags[1]` (R1-05-K1.10).
+    n = w6.ruta_n(tmp_path).read_text(encoding="utf-8")
+    assert "transicion_escena" in n
+    assert "cripta_a34" in n
+
+
+def test_a34_escena_intent_only_no_aparece_en_contexto(tmp_path: Path) -> None:
+    """Con la escena sólo en `INTENT` (sin aplicar) el contexto NO la toma como escena efectiva.
+
+    Mismo disco, misma subop y mismo destino sellado: el contexto sólo incluye la ventana de
+    `N` cuando el efecto pasa a `APPLIED`; la mera intención no se inyecta (NK7.2 regla 5).
+    """
+    w6.montar_campaña(tmp_path)
+    GestorEstado(tmp_path).guardar_ficha(CAMPAÑA, _ficha())
+    memoria = GestorMemoriaNarrativa(tmp_path)
+    co = w6.abrir(tmp_path)
+    batch = construir_llm_tool_batch(
+        campaña_id=CAMPAÑA,
+        turno_tx_id=co.leer_unidad().turno_tx_id,
+        response_identity="r0",
+        llamadas=[
+            LlamadaLLM(
+                "escena.transicionar",
+                _args_escena("cripta_a34"),
+            )
+        ],
+    )
+    co.publicar_tool_batch(batch)
+    inv = batch.invocaciones[0]
+    registro = crear_registro_planificadores(GestorEstado(tmp_path))
+    plan = registro.planificar(
+        ContextoPlanificacion(CAMPAÑA, co.leer_unidad().turno_tx_id, w6.SID, timestamp=_TS_A34),
+        inv,
+    )
+    # El plan es válido y el destino estructurado (R1-05-K1.10) sale sellado en `tags[1]`.
+    assert plan.ok is True
+    assert plan.entradas_n[0].tags[1] == "cripta_a34"
+    assert co.contexto is not None
+    co.contexto.publicar_invocacion_planificada(inv, plan)
+
+    # Efecto INTENT: la ventana de `N` NO existe ⇒ el contexto no contiene la escena.
+    subop = next(s for s in co.leer_unidad().suboperaciones if s.nombre == "escena.transicionar")
+    assert subop.efecto is not None and subop.efecto.estado == "INTENT"
+    constructor = ConstructorContextoMemoria(memoria)
+    assert "Cripta A34" not in constructor.construir_bloque_memoria(CAMPAÑA)
+
+    # APPLY: el efecto pasa a APPLIED y su ventana de `N` entra en el contexto.
+    co.ejecutar_invocacion(inv)
+    subop = next(s for s in co.leer_unidad().suboperaciones if s.nombre == "escena.transicionar")
+    assert subop.efecto is not None and subop.efecto.estado == "APPLIED"
+    assert "Cripta A34" in constructor.construir_bloque_memoria(CAMPAÑA)

@@ -64,7 +64,7 @@ CLI / REPL
 | Área | Estado actual |
 |---|---|
 | Campaña/aventura | `Campaña` existe desde R1-01 como contenedor versionado (`meta.json`, identidad + `version_schema`, mutación solo por `GestorTransiciones.guardar_campaña`); `Aventura` existe desde R1-02 con su ciclo cerrado de 6 estados (11 aristas, `archivada` terminal) persistido en `aventuras/<aid>/meta.json` (ADR-0009) y su biblioteca tools (R1-03); desde R1-04 hay **selector persistente de campaña**: `--campaña <id>` resuelve por precedencia explícita (`--campaña` > selección persistida en `storage/seleccion_campana.json` > `campaña_activa` legacy) y persiste la elección; `campaña_activa` queda como **fallback legacy de transición** con aviso por stderr (retirada: R1-06). Hasta R1-06 las campañas reales sin `meta.json` son legacy y `--campaña` las rechaza |
-| Autosave | Sesión y mutaciones se escriben al ocurrir; sin checkpoint coherente global |
+| Autosave | Desde R1-05, el turno productivo se cierra con una **unidad durable `U`** y un **manifiesto `M`** coherentes (C2-LITE): `BEGIN → … → COMMIT` con publicación atómica `APPLIED`+frontera, recovery y aborto limpio (ver §11.3) |
 | Escena | `EstadoPartida.escena_actual` es texto; ocho escenas están en código |
 | Personaje | Ficha mínima; sin generador |
 | Reglas | `reglas/` es stub; seis habilidades; sin motor genérico |
@@ -102,7 +102,7 @@ CLI / REPL
 ├───────────────────────┴────────────────────────────────────────────┤
 │ Dominio persistente                                                │
 │ Campaña → Aventuras → Capítulos → Escenas                          │
-│ Ficha · combate · entidades · frentes · memoria · checkpoints       │
+│ Ficha · combate · entidades · frentes · memoria · manifiesto M        │
 ├────────────────────────────────────────────────────────────────────┤
 │ Cliente OpenAI-compatible                                          │
 │ local: vLLM / llama.cpp / LM Studio / MLX                          │
@@ -122,7 +122,7 @@ Contenedor persistente de:
 - PNJ, facciones, lugares, pistas, objetivos y frentes;
 - progreso/XP;
 - memoria reciente y biblia de campaña;
-- checkpoint actual.
+- manifiesto/checkpoint actual (`M` = `estado_partida.json`, R1-05).
 
 ### Aventura
 
@@ -350,8 +350,8 @@ demuestran necesidad.
 storage/
 └── campañas/<campaña_id>/
     ├── meta.json                # Campaña (R1-01): identidad + version_schema
-    ├── estado_partida.json
-    ├── checkpoint.json
+    ├── estado_partida.json      # M: manifiesto/checkpoint R1-05 (NK1.1)
+    ├── turno_pendiente.json     # U: unidad de atomicidad abierta (NK1.4; máx. 1 por campaña)
     ├── personajes/<personaje_id>.json
     ├── aventuras/
     │   └── <aventura_id>/
@@ -448,6 +448,49 @@ excluiría las guardas pytest-side). Ninguna variable de exclusión
 conftest de `tests/**`. El suelo `n_comprobaciones ≥ 1` aplica a defs nuevas y
 registradas (incluso con base 0). Límite H.3: la eliminación total
 del verificador no es detectable sin CI.
+
+### 11.3 Manifiesto `M`, coordinador de unidad `U` y checkpoint coherente (R1-05)
+
+R1-05 introduce el **checkpoint coherente global** que R0-03 no cubría. No hay un segundo
+checkpoint en disco: **`M` (`estado_partida.json`) es el único manifiesto** (kernel K0.4). El
+listado aspiracional anterior que mencionaba `checkpoint.json` queda **revocado**.
+
+Tres capas de estado **disjuntas** (kernel K0.5):
+
+| capa | artefacto | qué representa | quién lo escribe |
+|---|---|---|---|
+| manifiesto / checkpoint `M` | `estado_partida.json` | último punto jugable confirmado (punteros, fronteras, identidades). No modela el mundo | sólo el COMMIT, vía `turno.confirmar` (tool `INTERNAL`) → conmutador |
+| coordinador de unidad `U` | `turno_pendiente.json` | la unidad de atomicidad/autosave abierta: identidad, prueba del predecesor, operaciones, suboperaciones, fronteras y (en `CLASE-B`) el bloque de preparación. Máx. 1 por campaña | el coordinador, por las primitivas durables de `estado/io.py` |
+| pendiente de dominio `P` | `transicion_pendiente.json` | una transición de bajo nivel de R0-03 a medio cerrar | `GestorTransiciones` (R0-03, protocolo intacto) |
+
+Ciclo normativo: `FASE 0` (read-only) → `BEGIN` → productores `S`/`N`/`E`/`CREATE` con `INTENT`
+antes del efecto físico → `APPLIED` **junto con** la frontera avanzada en **una** escritura atómica
+(R1-05-K0.6/N38) → `PREPARE` → `COMMIT` → `unlink U` último. La recuperación es el punto de entrada
+único de arranque y trabaja **antes** de aceptar trabajo nuevo.
+
+**Mapa SPEC → código (kernel `doc/specs/2026-09-22-r1-05-kernel-normativo.md`):**
+
+| cláusula | módulo | wave |
+|---|---|---|
+| NK1.1 `M` v2 + gate de versión | `src/dm_agent/esquemas/estado.py` | W1a |
+| NK1.2-1.11 `U`/efectos/pruebas/batches/testigo | `src/dm_agent/esquemas/unidad.py` | W1a/W1b |
+| NK14 primitivas durables (`crear_pending_durable_exclusivo`, `actualizar_pending_atomico_durable`, `eliminar_pending_durable`, `fsync_dir`, `longitud_fisica`) | `src/dm_agent/estado/io.py` | W1a/W2a |
+| NK11.4 validación estricta; NK8.5 testigo; NK12.3 clasificación de storage | `src/dm_agent/estado/validacion_estricta.py`, `testigo.py`, `clasificacion_storage.py` | W2b |
+| NK12 `validar_U`; NK5.1 clasificadores; NK11.4-bis `atribuir_tail`; NK7.4 fronteras; NK1.3 r.1-bis ancla | `src/dm_agent/estado/validador_u.py`, `clasificadores.py`, `atribucion.py`, `fronteras.py`, `ancla_commit.py` | W3 |
+| NK4 productores; NK6 recovery; NK7.3 `PUBLICAR_EFECTO_APLICADO`; NK8 ciclo; NK13 aborto limpio | `src/dm_agent/estado/coordinador.py`, `aborto.py` | W4 |
+| NK9 PREPARE/COMMIT; NK10 reconciliación; NK11.8 `turno.confirmar` | `src/dm_agent/estado/coordinador.py`, `reconciliacion.py`, `src/dm_agent/herramientas/turno.py` | W5 |
+| NK4.7 tool planning (`tool_batches`/`tool_plans`) | `src/dm_agent/estado/coordinador.py`, `planificacion.py` | W7 |
+| NK11.1 FASE 0; NK11.5 validador de argumentos; NK11.6 binding | `src/dm_agent/herramientas/validacion_schema.py`, `registro.py`, `src/dm_agent/nucleo/binding_campana.py` | W8a/W8b |
+| NK8.4 main loop (NORMAL/TOOL/CONTROL_*) | `src/dm_agent/nucleo/bucle.py`, `agente.py` | W9 |
+| NK8.4bis proyección `bitacora.md` | `src/dm_agent/memoria/bitacora_proyeccion.py` | W10 |
+| NK11.2-bis precedencia de arranque; NK11.3 bootstrap | `src/dm_agent/nucleo/arranque.py`, `bucle.py` | W11 |
+| NK4.8 guard del camino directo | `tests/test_auditoria_rutas_mutacion.py` + `bucle.py` | W12 |
+| NK14.1 migrador v1→v2 (**sólo forma**) | `scripts/migraciones/001_estado_partida_v1_a_v2.py` | W1a |
+| NK15 conformidad A1-A63 | `tests/test_conformance_r1_05.py` | W14 |
+
+La frontera con R1-06 (migración de `storage/` real, retirada de `Sesion.ultima`/`campaña_activa`
+legacy, repair histórico) se mantiene: R1-05 **detecta, preserva y falla cerrado**, nunca migra
+productivamente.
 
 ## 12. Memoria y continuidad
 
