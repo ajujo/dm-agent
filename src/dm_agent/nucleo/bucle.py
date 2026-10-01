@@ -280,6 +280,14 @@ class SesionInteractiva:
             self.combate,
             transiciones=self.transiciones,
         )
+        # NK4.8 (W12): el borde productivo construye **siempre** el conmutador y lo
+        # reparte **una vez**. La aserción es load-bearing —no decorativa—: si un cambio
+        # futuro dejara de pasar `transiciones`, `_crear_registro` no registraría
+        # `turno.confirmar` y estas aserciones fallan en el arranque, antes de aceptar un
+        # turno, en vez de dejar activo el camino directo (`transiciones=None`) que escribe
+        # estado sin `P`. El guard estructural de W12 (`test_auditoria_rutas_mutacion.py`,
+        # regla R9) impide además que un módulo de `nucleo/` construya el registro sin él.
+        self._verificar_cableado_conmutador()
         self.system_prompt = cargar_prompt(SYSTEM_DM_MINIMO)
 
         # Memoria narrativa inyectable (F4.3).
@@ -400,6 +408,33 @@ class SesionInteractiva:
         self.agente: AgenteDM | None = None
 
     # -- Reparación de arranque -------------------------------------------------
+
+    def _verificar_cableado_conmutador(self) -> None:
+        """Aserta el cableado único del conmutador en el borde productivo (NK4.8).
+
+        `_crear_registro` sólo registra `turno.confirmar` —la única tool INTERNAL,
+        escritor normativo de `M` (NK11.8)— cuando recibe un conmutador no nulo, y lo
+        reparte a las familias mutantes (ficha, hp_xp, inventario, condiciones, entidades,
+        combate, aventura). Un registro sin esa tool sería un borde
+        con el camino directo activo: escribe estado sin `P` y sin recovery. Estas
+        aserciones convierten ese cambio en un fallo de arranque (cero REPL) en vez de
+        una degradación silenciosa.
+        """
+        assert self.transiciones is not None, (
+            "NK4.8: el borde productivo construyó el registro sin conmutador; el camino "
+            "directo (`transiciones=None`) está prohibido en producción"
+        )
+        assert "turno.confirmar" in self.registro, (
+            "NK4.8/NK11.8: el registro productivo no tiene `turno.confirmar`; el "
+            "conmutador no se repartió a las factories"
+        )
+        conmutador_de_la_tool = getattr(
+            self.registro.obtener("turno.confirmar"), "_transiciones", None
+        )
+        assert conmutador_de_la_tool is self.transiciones, (
+            "NK4.8: el registro productivo no comparte el conmutador del borde; dos "
+            "conmutadores escribirían pendientes que `reparar` no vería"
+        )
 
     def _reparar_arranque(self, campaña_id: str) -> None:
         """Cierra el pendiente de la campaña activa y lo informa por stderr.

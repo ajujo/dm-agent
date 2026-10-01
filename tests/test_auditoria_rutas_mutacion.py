@@ -45,6 +45,8 @@ from pathlib import Path
 
 import pytest
 
+from tests._auditoria_w12_ast import universo_conmutador, violaciones_conmutador
+
 SRC = Path(__file__).resolve().parents[1] / "src" / "dm_agent"
 HERRAMIENTAS = SRC / "herramientas"
 
@@ -920,6 +922,164 @@ def test_bucle_pasa_el_conmutador_a_todas_las_factories():
     ):
         assert factory in llamadas, f"{factory} no se llama desde el bucle"
         assert "transiciones" in llamadas[factory], f"{factory} sin transiciones="
+
+
+# -- R9 (W12, NK4.8): el borde productivo no construye sin conmutador --------
+#
+# `transiciones=None` es un estado **soportado** por `nucleo/mutaciones.py` para
+# fixtures, pero la vía directa escribe estado sin `P` y sin recovery: por eso NK4.8
+# la **prohíbe en el borde productivo**. Los módulos de `nucleo/` que construyen
+# adaptadores deben cablear el conmutador. La regla es AST y cubre TODO `nucleo/`, no
+# sólo `bucle.py`.
+#
+# El **universo de constructores se deriva por firma** (`tests/_auditoria_w12_ast.py`),
+# no de una lista manual paralela al producto: escanea `nucleo/` y `herramientas/` y
+# toma todo callable con parámetro `transiciones`. El detector resuelve aliases de
+# import (`from X import f as g`, `import X as x`) y el dataflow mínimo `Name -> None`
+# (`t = None; f(..., transiciones=t)`), y descubre además los constructores declarados
+# en la propia unidad de traducción (fail-closed: un adaptador nuevo sin clasificar
+# entra solo). Cubre el paso posicional y la omisión del argumento.
+
+
+def _r9_violaciones(arbol: ast.Module) -> list[str]:
+    """Llamadas a un constructor que exige conmutador sin uno no-`None`."""
+    return violaciones_conmutador(arbol, universo_conmutador())
+
+
+def test_r9_ningun_modulo_de_nucleo_construye_sin_conmutador():
+    """BLANCO: cada módulo de `nucleo/` que construye pasa el conmutador (NK4.8)."""
+    assert len(universo_conmutador()) >= 6, "no se descubrieron los constructores mutantes"
+    violaciones: list[str] = []
+    for archivo in sorted((SRC / "nucleo").glob("*.py")):
+        arbol = ast.parse(archivo.read_text(encoding="utf-8"), filename=str(archivo))
+        violaciones.extend(f"{_relativo(archivo)} {v}" for v in _r9_violaciones(arbol))
+    assert violaciones == [], (
+        "NK4.8: un módulo de `nucleo/` construye adaptadores/registro sin conmutador "
+        "-> " + "; ".join(violaciones)
+    )
+
+
+def test_r9_negro_construir_sin_conmutador_marca():
+    """NEGRO: omitir el kwarg, `None`, alias, `Name=None`, posición y adaptador nuevo."""
+    negros = {
+        "factory_sin_kwarg": "def f(gestor, eventos):\n    return crear_tools_ficha(gestor, eventos)\n",
+        "factory_con_none": (
+            "def f(gestor, eventos):\n"
+            "    return crear_tools_hp_xp(gestor, eventos, transiciones=None)\n"
+        ),
+        "registro_con_none": (
+            "def f(gestor, eventos, mem, res, cie, dirs, ent, comb):\n"
+            "    return _crear_registro(gestor, eventos, mem, res, cie, dirs, ent, comb, "
+            "transiciones=None)\n"
+        ),
+        "adaptador_con_none": (
+            "def f(gestor, eventos):\n    return MutadorFicha(gestor, eventos, transiciones=None)\n"
+        ),
+        "factory_alias": (
+            "from dm_agent.herramientas.ficha import crear_tools_ficha as _ctf\n"
+            "def f(gestor, eventos):\n    return _ctf(gestor, eventos)\n"
+        ),
+        "factory_modulo_alias": (
+            "import dm_agent.herramientas.ficha as ficha\n"
+            "def f(gestor, eventos):\n    return ficha.crear_tools_ficha(gestor, eventos)\n"
+        ),
+        "variable_none": (
+            "def f(gestor, eventos, mem, res, cie, dirs, ent, comb):\n"
+            "    t = None\n"
+            "    return _crear_registro(gestor, eventos, mem, res, cie, dirs, ent, comb, "
+            "transiciones=t)\n"
+        ),
+        "posicional_none": (
+            "def f(gestor, eventos, mem, res, cie, dirs, ent, comb):\n"
+            "    return _crear_registro(gestor, eventos, mem, res, cie, dirs, ent, comb, None)\n"
+        ),
+        "adaptador_nuevo_heredado": (
+            "from dm_agent.nucleo.mutaciones import AdaptadorTransicion\n"
+            "class MutadorNuevo(AdaptadorTransicion):\n"
+            "    pass\n"
+            "def f(gestor, eventos):\n"
+            "    return MutadorNuevo(gestor, eventos, transiciones=None)\n"
+        ),
+        "adaptador_nuevo_sin_clasificar": (
+            "class MutadorInedito:\n"
+            "    def __init__(self, gestor, *, transiciones=None):\n"
+            "        self.t = transiciones\n"
+            "def f(gestor):\n"
+            "    return MutadorInedito(gestor)\n"
+        ),
+        # F-03: alias de submódulo (``from pkg import sub``) y relativos.
+        "factory_package_import": (
+            "from dm_agent.nucleo import mutaciones\n"
+            "def f(gestor, eventos):\n"
+            "    return mutaciones.MutadorFicha(gestor, eventos, transiciones=None)\n"
+        ),
+        "factory_package_import_crear_tools": (
+            "from dm_agent.herramientas import ficha\n"
+            "def f(gestor, eventos):\n"
+            "    return ficha.crear_tools_ficha(gestor, eventos)\n"
+        ),
+        "factory_relative_import": (
+            "from . import mutaciones\n"
+            "def f(gestor, eventos):\n"
+            "    return mutaciones.MutadorFicha(gestor, eventos, transiciones=None)\n"
+        ),
+        "factory_relative_symbol": (
+            "from .mutaciones import MutadorFicha\n"
+            "def f(gestor, eventos):\n"
+            "    return MutadorFicha(gestor, eventos, transiciones=None)\n"
+        ),
+        # F-03 fail-closed: nombre del universo con prefijo no resoluble.
+        "simbolo_relevante_no_resoluble": (
+            "def f(gestor, eventos):\n"
+            "    return misterio.MutadorFicha(gestor, eventos, transiciones=None)\n"
+        ),
+    }
+    for etiqueta, codigo in negros.items():
+        violaciones = _r9_violaciones(ast.parse(codigo))
+        assert violaciones, f"R9 no marcó el negro {etiqueta}"
+
+
+def test_r9_blanco_el_arbol_real_pasa():
+    """BLANCO explícito del bucle: `_crear_registro`, `TurnoConfirmar` y las familias."""
+    arbol = ast.parse((SRC / "nucleo" / "bucle.py").read_text(encoding="utf-8"))
+    assert _r9_violaciones(arbol) == []
+
+
+def test_r9_blanco_alias_y_none_no_marcan_si_el_conmutador_es_real():
+    """BLANCO: un alias o un `Name` que llevan el conmutador no son falsos positivos."""
+    codigo = (
+        "from dm_agent.herramientas.ficha import crear_tools_ficha as _ctf\n"
+        "def f(gestor, eventos, conmutador):\n"
+        "    t = conmutador\n"
+        "    return _ctf(gestor, eventos, transiciones=t)\n"
+    )
+    assert _r9_violaciones(ast.parse(codigo)) == []
+
+
+def test_r9_blanco_package_import_con_conmutador_no_marca():
+    """BLANCO F-03: `from pkg import sub; sub.Symbol(...)` con conmutador real es GREEN."""
+    codigo = (
+        "from dm_agent.nucleo import mutaciones\n"
+        "def f(gestor, eventos, conmutador):\n"
+        "    return mutaciones.MutadorFicha(gestor, eventos, transiciones=conmutador)\n"
+    )
+    assert _r9_violaciones(ast.parse(codigo)) == []
+
+
+def test_r9_blanco_relative_import_con_conmutador_no_marca():
+    """BLANCO F-03: `from . import sub; sub.Symbol(...)` con conmutador real es GREEN."""
+    codigo = (
+        "from . import mutaciones\n"
+        "def f(gestor, eventos, conmutador):\n"
+        "    return mutaciones.MutadorFicha(gestor, eventos, transiciones=conmutador)\n"
+    )
+    assert _r9_violaciones(ast.parse(codigo)) == []
+
+
+def test_r9_blanco_call_irrelevante_desconocido_no_marca():
+    """BLANCO F-03: un call desconocido **irrelevante** no dispara fail-closed."""
+    codigo = "def f():\n    return misterio.helper_normal(1, 2)\n"
+    assert _r9_violaciones(ast.parse(codigo)) == []
 
 
 if __name__ == "__main__":  # pragma: no cover
