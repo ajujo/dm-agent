@@ -906,7 +906,7 @@ class ContextoUnidad:
             artefactos=[artefacto],
             after_state=after,
             escena_origen=None,
-            escena_destino_normalizada=None,
+            escena_destino_normalizada=_clasificar_entrada_n(entrada)[1],
             writer_family="GestorMemoriaNarrativa.registrar_entrada",
         )
 
@@ -1151,7 +1151,7 @@ class ContextoUnidad:
                         subop_id=subop_id,
                         subop_seq=len(u.suboperaciones),
                         op_padre=contenedora.op_id,
-                        nombre="n.registrar",
+                        nombre=_clasificar_entrada_n(entrada)[0],
                         efecto=efecto_n,
                     )
                 )
@@ -1266,7 +1266,7 @@ class ContextoUnidad:
             artefactos=[artefacto],
             after_state=None,
             escena_origen=None,
-            escena_destino_normalizada=None,
+            escena_destino_normalizada=_clasificar_entrada_n(entrada)[1],
             writer_family="GestorMemoriaNarrativa.registrar_entrada",
         )
 
@@ -1318,7 +1318,7 @@ class ContextoUnidad:
                 subop_id=subop_id,
                 subop_seq=len(u.suboperaciones),
                 op_padre=op_padre,
-                nombre="n.registrar",
+                nombre=_clasificar_entrada_n(entrada)[0],
                 efecto=efecto,
             )
         )
@@ -3356,6 +3356,24 @@ def _modo_por_clase(clase: str, datos: Mapping[str, Any]) -> str:
 def _transition_kind(clase: str) -> str:
     """`transition_kind` por defecto (vocabulario abierto; señal de forma)."""
     return {"EVENT_BACKED": "dominio", "APPEND_BACKED": "sesion", "CREATE_BACKED": "create"}[clase]
+
+
+def _clasificar_entrada_n(entrada: Any) -> tuple[str, str | None]:
+    """Nombre de la subop y destino estructurado de un append a `N` (NK7.2/NK9.5).
+
+    El **único** productor de entradas `transicion_escena` es `escena.transicionar`
+    (R1-05 G-23); su `tags[1]` es el destino normalizado (R1-05-K1.10). Por eso una
+    entrada de ese tipo se inscribe como subop `escena.transicionar` con
+    `escena_destino_normalizada` no nulo, y el resto de appends a `N` conservan el
+    nombre genérico `n.registrar`. La escritura física (familia
+    `GestorMemoriaNarrativa.registrar_entrada`) no cambia: lo que se preserva es la
+    identidad semántica del dueño del efecto (NK9.5).
+    """
+    if getattr(entrada, "tipo", None) != "transicion_escena":
+        return "n.registrar", None
+    tags = list(getattr(entrada, "tags", None) or [])
+    destino = tags[1] if len(tags) >= 2 and isinstance(tags[1], str) and tags[1].strip() else None
+    return "escena.transicionar", destino
 
 
 def _target_fisico(prueba: Any, datos: Mapping[str, Any]) -> str | None:
