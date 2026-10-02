@@ -146,11 +146,16 @@ def _relativo(archivo: Path, raiz: Path = SRC) -> str:
     return str(archivo.relative_to(raiz))
 
 
-#: R1-01 (guarda GL). Los dos unicos modulos autorizados a pedir a **otro** dueño que
-#: escriba uno de sus ficheros: el propio dueño (`estado/gestor.py`) y el conmutador
-#: (`estado/transicion.py`). Autorizar por módulo —no por nombre de fichero— es lo que hace
-#: que el negro R-D2 sea marca y no `∅`. El permiso se comprueba aparte en GL2.
-AUTORIZADOS_A_ESCRIBIR = {"estado/gestor.py", "estado/transicion.py"}
+#: R1-01 (guarda GL). Los módulos autorizados a pedir a **otro** dueño que escriba uno de
+#: sus ficheros: el propio dueño (`estado/gestor.py`), el conmutador (`estado/transicion.py`) y,
+#: desde R1-06 W2, la capability administrativa `estado/adopcion_legacy.py`, que delega en el
+#: writer único `escribir_meta_por_texto`. Autorizar por módulo —no por nombre de fichero— es lo
+#: que hace que el negro R-D2 sea marca y no `∅`. El permiso se comprueba aparte en GL2.
+AUTORIZADOS_A_ESCRIBIR = {
+    "estado/gestor.py",
+    "estado/transicion.py",
+    "estado/adopcion_legacy.py",
+}
 
 #: R1-01. Allowlist del escáner para la regla nueva, **sin guion en el prefijo a propósito**:
 #: `_auditar_arbol` filtra por `v.split()[0]`, así que una regla llamada `G-L` habría partido
@@ -2951,14 +2956,15 @@ def test_gl_los_escalones_del_dueño_reconocen_al_escritor_del_contenedor() -> N
     # consigo misma, es verde por construcción y no puede ser roja nunca (§19.9). La condición que
     # sí se comprueba es la del docstring: el escáner se ejecuta sobre el árbol real.
 
-    # El universal exacto: los tres dueños que se escriben a sí mismos, el conmutador y los dos
-    # consumidores del camino directo. Un nombre de más en las marcas (o un módulo que empiece a
-    # escribir por su cuenta) mueve este conjunto.
+    # El universal exacto: los tres dueños que se escriben a sí mismos, el conmutador, los dos
+    # consumidores del camino directo y la capability administrativa R1-06 W2. Un nombre de más
+    # en las marcas (o un módulo que empiece a escribir por su cuenta) mueve este conjunto.
     assert permitidores == {
         "estado/gestor.py",
         "estado/transicion.py",
         "estado/combate.py",
         "estado/entidades.py",
+        "estado/adopcion_legacy.py",
         "nucleo/bucle.py",
         "nucleo/mutaciones.py",
     }
