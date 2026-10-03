@@ -298,7 +298,10 @@ def _crash_commit(ctx: Any, punto: str) -> Iterator[None]:
             with _crash_os(ctx, "replace", cuando="despues", objetivo=2):
                 return real(self, *a, **k)
         if punto == "commit_despues_c":
-            with _crash_os(ctx, "fsync", cuando="despues", objetivo=5):
+            # Tras el `fsync` del append de `C`. El `fsync` de directorio del writer de
+            # `estado_partida.json` (R1-06 W3 M-2) añade un `os.fsync` (`#5 dir de M`),
+            # así que el append de `C` pasa a ser el `#6`.
+            with _crash_os(ctx, "fsync", cuando="despues", objetivo=6):
                 return real(self, *a, **k)
         raise PuntoDesconocido(f"punto de commit desconocido: {punto!r}")
 

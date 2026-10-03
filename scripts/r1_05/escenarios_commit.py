@@ -161,8 +161,9 @@ def crash_commit(ctx: Any, args: dict) -> None:
             co.commit_unidad(u, timestamp=_TIMESTAMP)
     elif punto == "despues_c":
         # `os.fsync`: #1 temp de `U`, #2 dir de `U`, #3 pendiente R0-03, #4 temp de `M`,
-        # #5 append de `C`.
-        with _crash_en(ctx, "fsync", "despues", objetivo=5):
+        # #5 dir de `M`, #6 append de `C`. El `#5 dir de M` es la barrera de durabilidad
+        # del writer de `estado_partida.json` (R1-06 W3 M-2, plan §8 W3 M-5).
+        with _crash_en(ctx, "fsync", "despues", objetivo=6):
             co.commit_unidad(u, timestamp=_TIMESTAMP)
     else:
         raise PuntoDesconocido(f"punto desconocido para crash_commit: {punto!r}")

@@ -30,7 +30,7 @@ from dm_agent.esquemas.aventura import Aventura
 from dm_agent.esquemas.campana import Campaña
 from dm_agent.esquemas.estado import EstadoPartida
 from dm_agent.esquemas.ficha import Ficha
-from dm_agent.estado.io import _escribir_json_atomico
+from dm_agent.estado.io import _escribir_json_atomico, fsync_dir
 
 if TYPE_CHECKING:  # solo tipos: `estado.transicion` importa este módulo
     from dm_agent.estado.transicion import GestorTransiciones
@@ -294,11 +294,19 @@ class GestorEstado:
         return destino
 
     def escribir_estado_partida_por_texto(self, campaña_id: str, texto: str) -> Path:
-        """Unico punto de escritura de `estado_partida.json` (atomico, fsync)."""
+        """Unico punto de escritura de `estado_partida.json` (atomico y durable).
+
+        Orden exacto: `tmp + fsync(fichero) + replace + fsync_dir(parent)`. El
+        `fsync_dir` publica la **entrada de directorio** (NK14/NK1.9); sin él, un corte
+        tras el `replace` podría perder la publicación. Si el `fsync_dir` falla se
+        propaga: nunca se declara durable un éxito que no lo es. No cambia el payload, la
+        serialización, el ownership ni la semántica de eventos.
+        """
         destino = self._ruta_estado(campaña_id)
         destino.parent.mkdir(parents=True, exist_ok=True)
         self._snapshot_si_procede(campaña_id, destino, "estado_partida")
         _escribir_json_atomico(destino, texto)
+        fsync_dir(destino.parent)
         return destino
 
     def escribir_meta_por_texto(self, campaña_id: str, texto: str) -> Path:

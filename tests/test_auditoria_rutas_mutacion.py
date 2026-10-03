@@ -149,12 +149,15 @@ def _relativo(archivo: Path, raiz: Path = SRC) -> str:
 #: R1-01 (guarda GL). Los módulos autorizados a pedir a **otro** dueño que escriba uno de
 #: sus ficheros: el propio dueño (`estado/gestor.py`), el conmutador (`estado/transicion.py`) y,
 #: desde R1-06 W2, la capability administrativa `estado/adopcion_legacy.py`, que delega en el
-#: writer único `escribir_meta_por_texto`. Autorizar por módulo —no por nombre de fichero— es lo
+#: writer único `escribir_meta_por_texto`, y desde R1-06 W3 la transformación administrativa
+#: `estado/migracion_transforms.py`, que delega en el writer único
+#: `escribir_estado_partida_por_texto`. Autorizar por módulo —no por nombre de fichero— es lo
 #: que hace que el negro R-D2 sea marca y no `∅`. El permiso se comprueba aparte en GL2.
 AUTORIZADOS_A_ESCRIBIR = {
     "estado/gestor.py",
     "estado/transicion.py",
     "estado/adopcion_legacy.py",
+    "estado/migracion_transforms.py",
 }
 
 #: R1-01. Allowlist del escáner para la regla nueva, **sin guion en el prefijo a propósito**:
@@ -2965,6 +2968,7 @@ def test_gl_los_escalones_del_dueño_reconocen_al_escritor_del_contenedor() -> N
         "estado/combate.py",
         "estado/entidades.py",
         "estado/adopcion_legacy.py",
+        "estado/migracion_transforms.py",
         "nucleo/bucle.py",
         "nucleo/mutaciones.py",
     }
