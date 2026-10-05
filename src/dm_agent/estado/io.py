@@ -256,6 +256,19 @@ def actualizar_pending_atomico_durable(ruta: Path, texto: str) -> None:
         raise
 
 
+def escribir_json_durable(ruta: Path, texto: str) -> None:
+    """Escribe ``texto`` en ``ruta`` de forma atómica y durable (NK14).
+
+    Secuencia exacta: ``tmp + fsync(fichero) + os.replace + fsync_dir(parent)``.
+    Expone la durabilidad NK14 para dueños de ficheros **administrativos** que no
+    son el pendiente de gameplay: R1-06 W5 lo usa para el journal de migración
+    (``storage/campañas/<c>/migracion/journal.json``). El llamador es el dueño del
+    fichero; esta función no conoce semántica.
+    """
+    _escribir_json_atomico(ruta, texto)
+    fsync_dir(ruta.parent)
+
+
 def eliminar_pending_durable(ruta: Path) -> None:
     """Elimina ``ruta`` de forma durable (NK14): ``unlink`` + ``fsync_dir``.
 

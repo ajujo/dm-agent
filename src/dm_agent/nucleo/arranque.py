@@ -626,10 +626,64 @@ def reconciliar_arranque(
             diagnostico,
         )
     if diagnostico.interrupted or diagnostico.mixed_schema:
+        # R1-06 W5: adjudicación **física** read-only del journal (§5.5/§5.6). El estado físico
+        # manda sobre el journal stale; W5 resuelve el estado `DELEGATE_W5` de W4 sin mutar.
+        # No se arranca ni se resume en el startup (W4-A1=A): la reanudación mutadora es
+        # administrativa (`migrar-storage`).
+        from dm_agent.estado.migracion import (
+            ErrorJournalMigracion,
+            OutcomeMigracion,
+            adjudicar_migracion,
+        )
+
+        try:
+            adjudicacion = adjudicar_migracion(raiz, campaña_id)
+        except ErrorJournalMigracion as exc:
+            return ResultadoReconciliacion(
+                EstadoReconciliacion.UNDECIDABLE,
+                f"journal de migración inválido en {campaña_id!r}: {exc}",
+                admision,
+                diagnostico,
+            )
+        if adjudicacion.outcome in (
+            OutcomeMigracion.RESUMABLE,
+            OutcomeMigracion.ROLL_FORWARD,
+        ):
+            accion = adjudicacion.accionable or _MENSAJE_MIGRACION.format(campana=campaña_id)
+            return ResultadoReconciliacion(
+                EstadoReconciliacion.MIGRATION_REQUIRED,
+                f"migración W5 interrumpida ({adjudicacion.fase}): {accion}",
+                admision,
+                diagnostico,
+            )
+        if adjudicacion.outcome is OutcomeMigracion.RESTORE_REQUIRED:
+            accion = adjudicacion.accionable or _MENSAJE_MIGRACION.format(campana=campaña_id)
+            return ResultadoReconciliacion(
+                EstadoReconciliacion.RECOVERY_REQUIRED,
+                f"migración W5 requiere restauración desde backup: {accion}",
+                admision,
+                diagnostico,
+            )
+        if adjudicacion.outcome is OutcomeMigracion.RECOVERY_REQUIRED:
+            return ResultadoReconciliacion(
+                EstadoReconciliacion.RECOVERY_REQUIRED,
+                adjudicacion.motivo,
+                admision,
+                diagnostico,
+            )
+        if adjudicacion.outcome is OutcomeMigracion.UNDECIDABLE:
+            return ResultadoReconciliacion(
+                EstadoReconciliacion.UNDECIDABLE,
+                f"migración W5 no adjudicable: {adjudicacion.motivo}",
+                admision,
+                diagnostico,
+            )
+        # ALREADY_COMPLETE / NOT_INTERRUPTED / MIGRATION_REQUIRED: W4 conserva su contrato
+        # (`DELEGATE_W5`): el estado físico no es una migración interrumpida resumible.
         return ResultadoReconciliacion(
             EstadoReconciliacion.DELEGATE_W5,
-            "migración interrumpida / mixed-schema: la adjudicación física y la reanudación son de "
-            f"W5 (journal); no se arranca ni se muta ({motivos})",
+            "estado legacy/mixto: la adjudicación fina es de W5; no se arranca ni se muta "
+            f"({motivos})",
             admision,
             diagnostico,
         )
