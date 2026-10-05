@@ -858,6 +858,50 @@ def test_hardkill_cw2_backup_parcial_resume_recrea(tmp_path: Path) -> None:
     assert _meta(tmp_path).is_file()
 
 
+# -- 10.b W7-F1 / E-M5: crash en la publicación `M` legacy→v2 ------------------- #
+
+
+_ESC_W7 = "scripts.r1_06.escenarios_w7:crash_m_legacy"
+
+
+def _m_path(raiz: Path, cid: str = _C) -> Path:
+    return raiz / "campañas" / cid / "estado_partida.json"
+
+
+def _hard_kill_m_legacy(tmp_path: Path) -> None:
+    from scripts.r1_05.crash_harness import arrancar_escenario
+
+    esc = arrancar_escenario(
+        tmp_path,
+        _ESC_W7,
+        args={"campaña": _C},
+        crash_point="m_legacy_pre_publicacion",
+        env_extra={"PYTHONPATH": str(_RAIZ_REPO)},
+    )
+    with esc:
+        assert esc.esperar_ready() is True
+        esc.matar()
+        esc.recoger()
+
+
+def test_w7f1_hardkill_publicacion_m_legacy_resume(tmp_path: Path) -> None:
+    """E-M5: crash antes de publicar el `M` v2 ⇒ resume cierra v2 exactly-once."""
+    _hard_kill_m_legacy(tmp_path)
+    m1 = json.loads(_m_path(tmp_path).read_text())
+    assert m1.get("version_schema") == 1  # no hay `M` parcial/publicado
+    journal = mig.leer_journal(tmp_path, _C)
+    assert journal is not None and journal.fase is FaseMigracion.RECONCILIANDO
+
+    resultado = mig.migrar_campaña_legacy(tmp_path, _C)
+
+    assert resultado.ya_registrada is False
+    assert json.loads(_m_path(tmp_path).read_text())["version_schema"] == 2
+    assert mig.leer_journal(tmp_path, _C).fase is FaseMigracion.DONE
+    firma = _firma(tmp_path)
+    mig.migrar_campaña_legacy(tmp_path, _C)
+    assert _firma(tmp_path) == firma  # sin doble transform
+
+
 # -- 11. reanudación idempotente -------------------------------------------- #
 
 

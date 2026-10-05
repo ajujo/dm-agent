@@ -206,7 +206,13 @@ def _publicar_selector(
 
 
 def enumerar_legacy(raiz_storage: Path | str) -> list[DiagnosticoStorage]:
-    """Clasifica (read-only) las campañas reales bajo `campañas/`; devuelve las L3."""
+    """Clasifica (read-only) las campañas bajo `campañas/`; devuelve las **legacy**.
+
+    R1-06 W7-F1: «legacy» incluye `L3` (sin `M`), `L4` (`M` v1) y `L5` (`M` v2 con fronteras
+    `null`): todas son adoptables/transformables por el entry point administrativo y
+    `--todas` debe alcanzarlas. No se enumeran `current` (`L1`/`L2`), corruptas (`L8`) ni
+    estados `unknown`/`mixed` (fail-closed).
+    """
     raiz = Path(raiz_storage)
     base = raiz / SUBDIR_CAMPANAS
     if not base.is_dir():
@@ -216,7 +222,11 @@ def enumerar_legacy(raiz_storage: Path | str) -> list[DiagnosticoStorage]:
         if not entrada.is_dir() or entrada.is_symlink():
             continue
         diagnostico = diagnosticar_storage(raiz, entrada.name)
-        if diagnostico.clase is ClaseStorage.L3_LEGACY_SIN_META:
+        if diagnostico.clase in (
+            ClaseStorage.L3_LEGACY_SIN_META,
+            ClaseStorage.L4_M_V1,
+            ClaseStorage.L5_M_V2_LEGACY,
+        ):
             halladas.append(diagnostico)
     return halladas
 
@@ -862,18 +872,19 @@ def _asegurar_meta(raiz: Path, campaign_id: str, journal: JournalMigracion) -> J
     )
 
 
-def _resolver_m(raiz: Path, campaign_id: str, journal: JournalMigracion) -> EstadoArtefacto:
-    """Step M: reutiliza W3 para un M migrable; L3 no tiene M (condicional)."""
-    estado = _estado_m_fisico(raiz, campaign_id)
-    if estado is not EstadoArtefacto.PHYSICALLY_ABSENT:
-        return estado
-    try:
-        diagnostico = diagnosticar_storage(raiz, campaign_id)
-    except ErrorDeteccion:
-        return EstadoArtefacto.AMBIGUOUS
-    if diagnostico.clase not in (ClaseStorage.L4_M_V1, ClaseStorage.L5_M_V2_LEGACY):
-        return EstadoArtefacto.PHYSICALLY_ABSENT
-    # Reutiliza W3 con el backup existente (sin segundo backup).
+def _transformar_m_legacy(
+    raiz: Path,
+    campaign_id: str,
+    diagnostico: DiagnosticoStorage,
+    journal: JournalMigracion,
+) -> EstadoArtefacto:
+    """Conduce un `M` legacy PRESENTE al primitive W3 (owner único; sin segundo backup).
+
+    Reutiliza `transformar_estado_legacy` tal cual: él decide la forma transformable (v1 o
+    v2 con fronteras `null`), el corrupto, la idempotencia (`YA_ACTUAL`) y la publicación
+    durable. `migracion.py` no duplica la lógica 15/15 ni la semántica de las fronteras
+    (W3-I1=A).
+    """
     from dm_agent.estado.migracion_transforms import (
         ErrorTransformacion,
         OutcomeTransformacion,
@@ -892,6 +903,32 @@ def _resolver_m(raiz: Path, campaign_id: str, journal: JournalMigracion) -> Esta
         return EstadoArtefacto.PHYSICALLY_PRESENT_VALID
     # M condicional no publicable (L3/all-or-nothing): la migración de adopción completa igual.
     return EstadoArtefacto.PHYSICALLY_ABSENT
+
+
+def _resolver_m(raiz: Path, campaign_id: str, journal: JournalMigracion) -> EstadoArtefacto:
+    """Step M: un `M` **presente** no es lo mismo que un `M` **current**.
+
+    - `M` corrupto/symlink (`PHYSICALLY_PRESENT_INVALID`) o detección ambigua ⇒ fail-closed,
+      sin transform.
+    - Clase legacy (`L4`/`L5`: `M` v1 o v2 con fronteras `null`) ⇒ el artefacto se conduce al
+      owner W3, esté físicamente presente o ausente (esta última, contradictoria).
+    - Clase current (`L1`/`L2`) o sin `M` (`L3`) ⇒ no-op: se preserva el estado físico tal cual
+      (current no se reescribe; L3 no fabrica `M`).
+    """
+    estado = _estado_m_fisico(raiz, campaign_id)
+    if estado in (
+        EstadoArtefacto.PHYSICALLY_PRESENT_INVALID,
+        EstadoArtefacto.AMBIGUOUS,
+    ):
+        return estado
+    try:
+        diagnostico = diagnosticar_storage(raiz, campaign_id)
+    except ErrorDeteccion:
+        return EstadoArtefacto.AMBIGUOUS
+    if diagnostico.clase not in (ClaseStorage.L4_M_V1, ClaseStorage.L5_M_V2_LEGACY):
+        return estado
+    # M legacy transformable (W3 owner): un `M` presente que no es current NO es un no-op.
+    return _transformar_m_legacy(raiz, campaign_id, diagnostico, journal)
 
 
 def _asegurar_reconciliacion(
@@ -1071,6 +1108,15 @@ def migrar_campaña_legacy(
     # difiere ⇒ fail-closed (no se reescribe).
     ya = resultado_si_ya_registrada(raiz, campaign_id)
     if ya is not None:
+        # R1-06 W7-F1: `meta.json` ya adoptado NO implica que un `M` legacy presente sea
+        # current. Si la clase es `L4`/`L5` y hay preimage de backup (aquí el journal es
+        # `DONE`: el no-`DONE` ya se resolvió arriba), se conduce al owner W3. Sin journal no
+        # hay preimage verificable ⇒ no se transforma (no se fabrica).
+        if (
+            diagnostico.clase in (ClaseStorage.L4_M_V1, ClaseStorage.L5_M_V2_LEGACY)
+            and journal_existente is not None
+        ):
+            _transformar_m_legacy(raiz, campaign_id, diagnostico, journal_existente)
         selector_publicado = _publicar_selector(
             raiz,
             campaign_id,
@@ -1098,7 +1144,11 @@ def migrar_campaña_legacy(
                 "(fail-closed; reparación administrativa explícita)"
             )
 
-    if diagnostico.clase is not ClaseStorage.L3_LEGACY_SIN_META:
+    if diagnostico.clase not in (
+        ClaseStorage.L3_LEGACY_SIN_META,
+        ClaseStorage.L4_M_V1,
+        ClaseStorage.L5_M_V2_LEGACY,
+    ):
         raise ErrorNoAdoptable(
             f"la campaña {campaign_id!r} no es adoptable por W2: clase={diagnostico.clase}, "
             f"mixed={diagnostico.mixed_schema}, unknown={diagnostico.unknown}, "
@@ -1132,7 +1182,11 @@ def migrar_campaña_legacy(
 
     # TOCTOU/S1: las precondiciones se re-validan justo antes de mutar.
     revalidado = diagnosticar_storage(raiz, campaign_id)
-    if revalidado.tiene_u or revalidado.clase is not ClaseStorage.L3_LEGACY_SIN_META:
+    if revalidado.tiene_u or revalidado.clase not in (
+        ClaseStorage.L3_LEGACY_SIN_META,
+        ClaseStorage.L4_M_V1,
+        ClaseStorage.L5_M_V2_LEGACY,
+    ):
         raise ErrorNoAdoptable(
             f"la campaña {campaign_id!r} cambió durante la migración: clase={revalidado.clase}, "
             f"tiene_u={revalidado.tiene_u}; no se muta"

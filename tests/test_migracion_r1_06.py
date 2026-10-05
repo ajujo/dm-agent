@@ -187,14 +187,239 @@ def test_w2a_creado_en_no_derivable_fail_closed(tmp_path: Path) -> None:
     assert not (tmp_path / "campañas" / _C / "meta.json").exists()
 
 
-def test_w2a_rejects_non_l3(tmp_path: Path) -> None:
+def test_w2a_l4_adoptable_y_no_fabrica_m_incompleto(tmp_path: Path) -> None:
+    """W7-F1: `L4` (`M` v1) **es** adoptable; un v1 incompleto NO publica `M`.
+
+    Antes de la correccion W7-F1 este caso se rechazaba por clase (`ErrorNoAdoptable`), que
+    era justamente el defecto: el `M` legacy presente no llegaba nunca a W3. Ahora la
+    adopcion del `meta.json` ocurre y la publicacion del `M` queda fail-closed por
+    all-or-nothing (los 7 campos conservados ausentes son `UNKNOWN`).
+    """
     _legacy(tmp_path)
     (tmp_path / "campañas" / _C / "estado_partida.json").write_text(
         json.dumps({"id": "m", "campaña_id": _C, "version_schema": 1}), encoding="utf-8"
     )
+    resultado = mig.migrar_campaña_legacy(tmp_path, _C)
+    assert resultado.meta_publicado is True
+    assert (tmp_path / "campañas" / _C / "meta.json").exists()
+    m = json.loads((tmp_path / "campañas" / _C / "estado_partida.json").read_text())
+    assert m["version_schema"] == 1  # no se fabrica v2 con campos UNKNOWN
+
+
+# -- W7-F1: orquestación del `M` legacy (L4/L5) por el flujo productivo -------- #
+
+
+def _m_v1(cid: str = _C, **overrides: object) -> dict[str, object]:
+    payload: dict[str, object] = {
+        "id": "M-1",
+        "campaña_id": cid,
+        "personaje_activo_id": "tyr",
+        "fase_actual": "social",
+        "escena_actual": "esc-3",
+        "turno": 5,
+        "sesion_id": "ses-9",
+        "version_schema": 1,
+    }
+    payload.update(overrides)
+    return payload
+
+
+def _escribir_m(raiz: Path, payload: dict[str, object], cid: str = _C) -> Path:
+    ruta = raiz / "campañas" / cid / "estado_partida.json"
+    ruta.write_text(json.dumps(payload, ensure_ascii=False), encoding="utf-8")
+    return ruta
+
+
+def _leer_m(raiz: Path, cid: str = _C) -> dict[str, object]:
+    return json.loads((raiz / "campañas" / cid / "estado_partida.json").read_text())
+
+
+def test_w7f1_l4_fresh_cli_transforma_m_v2(tmp_path: Path) -> None:
+    """W7-F1: `L4` sin meta por `--campaña` ⇒ backup → adopción → W3 ⇒ `M` v2."""
+    from dm_agent.esquemas.estado import CAMPOS_FRONTERA_V2
+
+    _legacy(tmp_path)
+    _escribir_m(tmp_path, _m_v1())
+    eventos_antes = _eventos(tmp_path).read_bytes()
+
+    codigo = cli.main(["migrar-storage", "--storage", str(tmp_path), "--campaña", _C])
+
+    assert codigo == 0
+    m = _leer_m(tmp_path)
+    assert m["version_schema"] == 2
+    assert all(m[campo] is None for campo in CAMPOS_FRONTERA_V2)  # FORMA_V2_NULL
+    assert (tmp_path / "campañas" / _C / "meta.json").is_file()
+    journal = mig.leer_journal(tmp_path, _C)
+    assert journal is not None and journal.fase is mig.FaseMigracion.DONE
+    assert _eventos(tmp_path).read_bytes() == eventos_antes
+
+
+def test_w7f1_l4_meta_ya_adoptada_transforma_m_v2(tmp_path: Path) -> None:
+    """W7-F1 caso 2: meta ya adoptada + `M` v1 presente ⇒ la segunda pasada transforma."""
+    _legacy(tmp_path)
+    mig.migrar_campaña_legacy(tmp_path, _C)
+    assert not (tmp_path / "campañas" / _C / "estado_partida.json").exists()
+    _escribir_m(tmp_path, _m_v1())
+
+    resultado = mig.migrar_campaña_legacy(tmp_path, _C)
+
+    assert resultado.ya_registrada is True
+    assert _leer_m(tmp_path)["version_schema"] == 2
+
+
+def test_w7f1_l4_resume_transforma_m_v2(tmp_path: Path) -> None:
+    """W7-F1 caso 3: reanudar una migración con `M` v1 físico ⇒ W3 ⇒ `M` v2."""
+    _legacy(tmp_path)
+    mig.migrar_campaña_legacy(tmp_path, _C)
+    journal = mig.leer_journal(tmp_path, _C)
+    assert journal is not None
+    _escribir_m(tmp_path, _m_v1())
+    # journal retrocedido a RECONCILIANDO: fuerza el step M de W5.
+    mig.escribir_journal(
+        tmp_path, _C, journal.model_copy(update={"fase": mig.FaseMigracion.RECONCILIANDO})
+    )
+
+    resultado = mig.reanudar_migracion(tmp_path, _C)
+
+    assert resultado.ya_registrada is False
+    assert _leer_m(tmp_path)["version_schema"] == 2
+    assert mig.leer_journal(tmp_path, _C).fase is mig.FaseMigracion.DONE
+
+
+def test_w7f1_l5_v2_null_no_reescribe(tmp_path: Path) -> None:
+    """W7-F1 L5: `M` v2 con fronteras `null` ⇒ W3 `YA_ACTUAL`, sin reescritura."""
+    from dm_agent.esquemas.estado import CAMPOS_FRONTERA_V2
+
+    _legacy(tmp_path)
+    mig.migrar_campaña_legacy(tmp_path, _C)
+    payload = _m_v1()
+    payload["version_schema"] = 2
+    for campo in CAMPOS_FRONTERA_V2:
+        payload[campo] = None
+    antes = _escribir_m(tmp_path, payload).read_bytes()
+    assert md.diagnosticar_storage(tmp_path, _C).clase is md.ClaseStorage.L5_M_V2_LEGACY
+
+    mig.migrar_campaña_legacy(tmp_path, _C)
+
+    assert (tmp_path / "campañas" / _C / "estado_partida.json").read_bytes() == antes
+
+
+def test_w7f1_current_presente_no_invoca_w3(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    """W7-F1 control: `M` presente pero clase current ⇒ `_resolver_m` no llama a W3.
+
+    Es la distinción central del finding: `PRESENT_VALID` **no** implica «no transformar»
+    por sí solo; la decisión depende de la **forma** (clase `L4`/`L5` = legacy). Aquí, con
+    artefacto físico presente y clase `L1`, el resolver devuelve el estado físico sin
+    invocar el owner W3.
+    """
+    from dataclasses import replace
+
+    import dm_agent.estado.migracion_transforms as mt
+    from dm_agent.estado.migracion import EstadoArtefacto
+
+    _legacy(tmp_path)
+    mig.migrar_campaña_legacy(tmp_path, _C)
+    journal = mig.leer_journal(tmp_path, _C)
+    assert journal is not None
+    dg = md.diagnosticar_storage(tmp_path, _C)
+    monkeypatch.setattr(
+        mig,
+        "_estado_m_fisico",
+        lambda *a, **k: EstadoArtefacto.PHYSICALLY_PRESENT_VALID,
+    )
+    monkeypatch.setattr(
+        mig,
+        "diagnosticar_storage",
+        lambda *a, **k: replace(dg, clase=md.ClaseStorage.L1_CURRENT_CLEAN),
+    )
+    llamadas: list[int] = []
+    monkeypatch.setattr(mt, "transformar_estado_legacy", lambda *a, **k: llamadas.append(1))
+
+    estado = mig._resolver_m(tmp_path, _C, journal)
+
+    assert estado is EstadoArtefacto.PHYSICALLY_PRESENT_VALID
+    assert llamadas == []
+
+
+def test_w7f1_corrupt_m_fail_closed(tmp_path: Path) -> None:
+    """W7-F1 control: `M` corrupto ⇒ fail-closed, 0 publicación/reescritura."""
+    _legacy(tmp_path)
+    ruta = tmp_path / "campañas" / _C / "estado_partida.json"
+    ruta.write_text("{ roto", encoding="utf-8")
+    antes = ruta.read_bytes()
+
     with pytest.raises(mig.ErrorNoAdoptable):
         mig.migrar_campaña_legacy(tmp_path, _C)
+
+    assert ruta.read_bytes() == antes
     assert not (tmp_path / "campañas" / _C / "meta.json").exists()
+
+
+def test_w7f1_l3_no_fabrica_m(tmp_path: Path) -> None:
+    """W7-F1 control: `L3` (sin `M`) no publica `M` (regresión W7-A1=B)."""
+    _legacy(tmp_path)
+
+    mig.migrar_campaña_legacy(tmp_path, _C)
+
+    assert not (tmp_path / "campañas" / _C / "estado_partida.json").exists()
+
+
+def test_w7f1_l4_idempotente_segunda_pasada(tmp_path: Path) -> None:
+    """W7-F1: tras v1→v2, reejecutar es no-op con bytes estables."""
+    _legacy(tmp_path)
+    _escribir_m(tmp_path, _m_v1())
+    mig.migrar_campaña_legacy(tmp_path, _C)
+    firma = _firma(tmp_path)
+
+    resultado = mig.migrar_campaña_legacy(tmp_path, _C)
+
+    assert resultado.ya_registrada is True
+    assert _firma(tmp_path) == firma
+
+
+def test_w7f1_reutiliza_owner_w3(tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> None:
+    """W7-F1: la orquestación **invoca** el primitive W3 (no duplica 15/15)."""
+    import dm_agent.estado.migracion_transforms as mt
+
+    _legacy(tmp_path)
+    _escribir_m(tmp_path, _m_v1())
+    llamadas: list[str] = []
+    real = mt.transformar_estado_legacy
+
+    def espia(*args: object, **kwargs: object) -> mt.ResultadoTransformacion:
+        llamadas.append(str(args[1]))
+        return real(*args, **kwargs)  # type: ignore[arg-type]
+
+    monkeypatch.setattr(mt, "transformar_estado_legacy", espia)
+
+    mig.migrar_campaña_legacy(tmp_path, _C)
+
+    assert llamadas == [_C]
+
+
+def test_w7f1_backup_antes_de_transformar(tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> None:
+    """W7-F1: el backup VERIFIED precede al transform (no se bypassa W0/W5)."""
+    import dm_agent.estado.migracion_transforms as mt
+    from dm_agent.estado.backup import EstadoBackup, clasificar_backup
+
+    _legacy(tmp_path)
+    _escribir_m(tmp_path, _m_v1())
+    real = mt.transformar_estado_legacy
+    visto: list[bool] = []
+
+    def espia(*args: object, **kwargs: object) -> mt.ResultadoTransformacion:
+        journal = mig.leer_journal(tmp_path, _C)
+        bdir = tmp_path / (journal.backup_dir or "")
+        visto.append(clasificar_backup(bdir) in (EstadoBackup.VERIFIED, EstadoBackup.RESTORABLE))
+        return real(*args, **kwargs)  # type: ignore[arg-type]
+
+    monkeypatch.setattr(mt, "transformar_estado_legacy", espia)
+
+    mig.migrar_campaña_legacy(tmp_path, _C)
+
+    assert visto == [True]
 
 
 def test_w2a_no_partial_m_created(tmp_path: Path) -> None:
@@ -349,6 +574,23 @@ def test_w2b_cli_todas(tmp_path: Path) -> None:
     assert not ruta_seleccion(tmp_path).exists()
 
 
+def test_w7f1_cli_todas_l3_l4_no_toca_registrada(tmp_path: Path) -> None:
+    """W7-F1 (`--todas`): `L3` + `L4` se migran/transforman; una registrada no se toca."""
+    _legacy(tmp_path, "A")  # L3
+    _legacy(tmp_path, "B")
+    _escribir_m(tmp_path, _m_v1("B"), "B")  # L4 transformable
+    _legacy(tmp_path, "C")
+    mig.migrar_campaña_legacy(tmp_path, "C")  # registrada (fuera de L3/L4/L5)
+    firma_c = _firma(tmp_path / "campañas" / "C")
+
+    codigo = cli.main(["migrar-storage", "--storage", str(tmp_path), "--todas"])
+
+    assert codigo == 0
+    assert (tmp_path / "campañas" / "A" / "meta.json").is_file()
+    assert _leer_m(tmp_path, "B")["version_schema"] == 2
+    assert _firma(tmp_path / "campañas" / "C") == firma_c
+
+
 def test_w2b_cli_path_traversal(tmp_path: Path) -> None:
     _legacy(tmp_path)
     codigo = cli.main(["migrar-storage", "--storage", str(tmp_path), "--campaña", "../evil"])
@@ -384,11 +626,13 @@ def test_w2b_no_config_mutation(tmp_path: Path) -> None:
     assert config.read_bytes() == antes
 
 
-def test_w2b_enumerar_legacy_solo_l3(tmp_path: Path) -> None:
+def test_w2b_enumerar_legacy_incluye_l3_l4_l5(tmp_path: Path) -> None:
     _legacy(tmp_path, "A")
     (tmp_path / "campañas" / "B").mkdir(parents=True)  # vacía ⇒ UNKNOWN
+    _legacy(tmp_path, "L4")
+    _escribir_m(tmp_path, _m_v1("L4"), "L4")  # L4
     halladas = {d.campana_id for d in mig.enumerar_legacy(tmp_path)}
-    assert halladas == {"A"}
+    assert halladas == {"A", "L4"}
 
 
 # -- W2.c: selector --------------------------------------------------------- #

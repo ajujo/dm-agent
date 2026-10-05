@@ -240,10 +240,14 @@ def adoptar_campaña_legacy(
     writer único → verificación física del resultado.
     """
     raiz_storage = Path(raiz_storage)
-    if diagnostico.clase is not ClaseStorage.L3_LEGACY_SIN_META:
+    if diagnostico.clase not in (
+        ClaseStorage.L3_LEGACY_SIN_META,
+        ClaseStorage.L4_M_V1,
+        ClaseStorage.L5_M_V2_LEGACY,
+    ):
         raise ErrorAdopcionNoAplicable(
             f"la campaña {campaign_id!r} no es adoptable por W2 (clase={diagnostico.clase}); "
-            "sólo L3 legacy sin meta.json"
+            "sólo L3/L4/L5 legacy"
         )
     if diagnostico.tiene_u:
         raise ErrorAdopcionNoAplicable(
