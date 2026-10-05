@@ -22,11 +22,12 @@ from pathlib import Path
 import httpx
 import pytest
 
+from dm_agent.esquemas import Campaña
 from dm_agent.esquemas.evento import crear_evento
 from dm_agent.esquemas.ficha import Ficha
 from dm_agent.estado.combate import GestorCombateNarrativo
 from dm_agent.estado.eventos import RegistroEventosEstado
-from dm_agent.estado.gestor import GestorEstado
+from dm_agent.estado.gestor import GestorEstado, texto_meta_persistido
 from dm_agent.estado.seleccion import ErrorResolucionCampaña
 from dm_agent.estado.transicion import (
     _FICHERO_PENDIENTE,
@@ -132,6 +133,10 @@ def ruta_pendiente(tmp_path, campaña_id: str = CAMP) -> Path:
 def storage(tmp_path):
     """Storage con `GestorEstado` cableado al conmutador y las tools registradas."""
     gestor = GestorEstado(tmp_path)
+    # R1-06 W6: el bucle resuelve la campaña por autoridad moderna (explícita/selector), no
+    # por `campaña_activa`. El escenario necesita CAMP **registrada** para poder seleccionarla;
+    # el pendiente y la ficha siguen siendo la historia que el test mide.
+    gestor.escribir_meta_por_texto(CAMP, texto_meta_persistido(Campaña(id=CAMP, nombre=CAMP)))
     eventos = RegistroEventosEstado(tmp_path)
     combate = GestorCombateNarrativo(tmp_path)
     entidades = GestorEntidadesNarrativas(tmp_path)
@@ -735,6 +740,7 @@ def _arranca_bucle(tmp_path):
         config_dir=_config_de_prueba(tmp_path),
         http_client=_SinRed(),
         storage_dir=tmp_path,
+        campaña=CAMP,
     )
 
 

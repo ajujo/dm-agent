@@ -44,11 +44,18 @@ import pytest
 
 from dm_agent import cli
 from dm_agent.esquemas import Campaña
+from dm_agent.esquemas.seleccion_campana import CampañaSeleccionada
 from dm_agent.estado.gestor import GestorEstado, texto_meta_persistido
 from dm_agent.estado.resolucion_campana import ResultadoResolucion
-from dm_agent.estado.seleccion import ErrorResolucionCampaña, cargar_seleccion_de_campaña
+from dm_agent.estado.seleccion import (
+    ErrorResolucionCampaña,
+    cargar_seleccion_de_campaña,
+    guardar_seleccion_de_campaña,
+)
 from dm_agent.nucleo import bucle
 from dm_agent.nucleo.bucle import SesionInteractiva, repl
+from dm_agent.persistencia.sesion import _bytes_apertura
+from tests._r1_05_harness import w6 as h6
 
 #: El `src/` auditado se deriva de `__file__` (patrón `test_auditoria_rutas_mutacion.py:48`), no de
 #: una ruta absoluta al workspace: así el rojo honesto de W5 se puede producir sobre una copia del
@@ -124,22 +131,21 @@ def _registrar(storage: Path, campaña_id: str) -> None:
     gestor.escribir_meta_por_texto(campaña_id, texto_meta_persistido(campaña))
 
 
-def _inicializar(storage: Path, campaña_id: str) -> None:
-    """Bootstrapea la campaña (M v2 + sesión inicial) para dejarla CURRENT (admitida).
+def _persistir_seleccion(storage: Path, campana_id: str) -> None:
+    """Persiste el selector current (autoridad de selección R1-06 W6)."""
+    guardar_seleccion_de_campaña(storage, CampañaSeleccionada(campaña_id=campana_id))
 
-    W4-A1=A: una campaña registrada sin `M` (clase B) ya no pasa el gate de admisión. Los
-    contratos de estabilidad de campaña/sesión necesitan una campaña current.
-    """
-    from dm_agent.estado.coordinador import (
-        CoordinadorUnidad,
-        EjecutorReplayReal,
-        bootstrap_clase_a,
-    )
 
-    co = CoordinadorUnidad(
-        storage, campaña_id, ejecutor_replay=EjecutorReplayReal(storage, campaña_id)
+def _montar_autoritativa(tmp_path: Path, campana_id: str, sesion_id: str = "s-aut") -> str:
+    """Estado CURRENT coherente (M v2 + sesión) con `M.sesion_id=sesion_id` (harness W6)."""
+    h6.montar_campaña(
+        tmp_path,
+        campaña_id=campana_id,
+        sesion_id=sesion_id,
+        cabecera=_bytes_apertura(campana_id, h6.TIMESTAMP),
     )
-    bootstrap_clase_a(co, timestamp="2026-01-01T00:00:00+00:00")
+    _registrar(tmp_path, campana_id)
+    return sesion_id
 
 
 def _arrancar(tmp_path: Path, **kwargs: object) -> SesionInteractiva:
@@ -409,16 +415,12 @@ def test_t_cli_4_campana_explicita_mas_nueva_mantiene_la_campana_resuelta(tmp_pa
 
 
 def test_t_cli_4_continuar_no_cambia_la_campana_resuelta(tmp_path: Path) -> None:
-    """T-CLI-4: `--continuar` retoma la última sesión sin tocar la campaña resuelta.
+    """T-CLI-4: `--continuar` abre la sesión autoritativa (`M.sesion_id`) sin tocar la campaña.
 
-    Se crea una sesión con `nueva_sesion`, se arranca de nuevo con `--campaña X` y se llama a
-    `continuar_ultima`: la campaña tiene que seguir siendo `X` y la sesión retomada la anterior.
+    Con `M` current la sesión que se retoma es la que el estado señala (R1-05 §14.4), no la de
+    mayor `mtime`. La campaña resuelta no cambia al continuar.
     """
-    _registrar(tmp_path, REGISTRADA)
-    ctx_previo = _arrancar(tmp_path, campaña=REGISTRADA)
-    ctx_previo.nueva_sesion()
-    assert ctx_previo.sesion is not None
-    sesion_previa = ctx_previo.sesion.id
+    sesion_previa = _montar_autoritativa(tmp_path, REGISTRADA)
 
     ctx = _arrancar(tmp_path, campaña=REGISTRADA)
     mensaje = ctx.continuar_ultima()
@@ -429,16 +431,15 @@ def test_t_cli_4_continuar_no_cambia_la_campana_resuelta(tmp_path: Path) -> None
     assert "Continuando sesión" in mensaje
 
 
-def test_t_cli_4_la_campana_resuelta_por_config_no_la_mueve_nueva_sesion(tmp_path: Path) -> None:
-    """T-CLI-4: sin `--campaña`, la campaña resuelta por config (paso 3) tampoco la mueve `--nueva`.
+def test_t_cli_4_la_campana_del_selector_no_la_mueve_nueva_sesion(tmp_path: Path) -> None:
+    """T-CLI-4 (W6): sin `--campaña`, la campaña resuelta por el **selector** no la mueve `--nueva`.
 
-    El id lo decide el resolver en el arranque (aquí por la vía legacy de `campaña_activa`);
-    crear una sesión después no lo re-resuelve ni lo cambia. La campaña es CURRENT (con `M`)
-    para que W4 la admita: la resolución legacy no basta (W4-A1=A).
+    El id lo decide el resolver en el arranque (selector persistido, autoridad moderna; la
+    `campaña_activa` legacy se ignora); crear una sesión después no lo re-resuelve ni lo cambia.
     """
     _registrar(tmp_path, REGISTRADA)
-    _inicializar(tmp_path, REGISTRADA)
-    ctx = _arrancar(tmp_path, campaña_activa=REGISTRADA)
+    _persistir_seleccion(tmp_path, REGISTRADA)
+    ctx = _arrancar(tmp_path, campaña_activa=OTRA)
 
     assert ctx.campaña_id == REGISTRADA
     ctx.nueva_sesion()
@@ -465,13 +466,14 @@ def test_una_campana_real_llamada_campana_demo_no_se_usa_sin_ser_resuelta(tmp_pa
     """Aunque exista una campaña **llamada** `campana_demo`, no se usa salvo que se resuelva.
 
     Es el contraste del default retirado: el nombre `campana_demo` no tiene ningún poder por sí
-    mismo. Con la campaña `campana_demo` registrada pero sin `--campaña` (y con `campaña_activa`
-    apuntando a otra), la campaña resuelta es la de config, **no** `campana_demo`.
+    mismo. Con `campana_demo` registrada, un selector persistido a `OTRA` y `campaña_activa`
+    apuntando a `campana_demo` (legacy **ignorada**), la campaña resuelta es la del selector.
     """
     _registrar(tmp_path, "campana_demo")
     _registrar(tmp_path, OTRA)
+    _persistir_seleccion(tmp_path, OTRA)
 
-    ctx = _arrancar(tmp_path, campaña_activa=OTRA)
+    ctx = _arrancar(tmp_path, campaña_activa="campana_demo")
 
     assert ctx.campaña_id == OTRA
     assert ctx.campaña_id != "campana_demo"
@@ -493,19 +495,18 @@ def test_una_campana_real_llamada_campana_demo_se_usa_si_se_selecciona(tmp_path:
 # -- T-CLI-3: guarda de regresión de `main([])` ---------------------------------
 
 
-def test_t_cli_3_main_arranca_sin_campana_ni_persistida(
+def test_t_cli_3_main_arranca_con_selector_persistido(
     tmp_path: Path, monkeypatch: pytest.MonkeyPatch
 ) -> None:
-    """T-CLI-3 (guarda de regresión): `main([])` sigue arrancando sin `--campaña` ni persistida.
+    """T-CLI-3 (W6): `main([])` arranca sin `--campaña` si hay **selector** persistido.
 
-    Verde pre- y post-W4 por construcción: la campaña sale del paso 3 (`campaña_activa` en config).
-    **No** es un rojo de W5 y no se vende como tal. Se sustituye `cli.SesionInteractiva` por un
-    parcial con los dirs del test (mismo patrón que `tests/test_cli_campana.py`) y `cli.repl` por un
-    no-op, de modo que se ejercita el camino productivo de `main` (parser + `try` + despacho) sin
-    subproceso.
+    Es la autoridad moderna: sin `--campaña` el target lo decide la selección persistida. Se
+    sustituye `cli.SesionInteractiva` por un parcial con los dirs del test y `cli.repl` por un
+    no-op.
     """
     _registrar(tmp_path, REGISTRADA)
-    config = _escribir_config(tmp_path, campaña_activa=REGISTRADA)
+    _persistir_seleccion(tmp_path, REGISTRADA)
+    config = _escribir_config(tmp_path, campaña_activa=None)
     parcial = functools.partial(
         SesionInteractiva, config_dir=config, http_client=_SinRed(), storage_dir=tmp_path
     )
@@ -515,20 +516,17 @@ def test_t_cli_3_main_arranca_sin_campana_ni_persistida(
     codigo = cli.main([])
 
     assert codigo == 0
-    # Sin `--campaña` no se persiste el artefacto: la vía es la legacy (paso 3), que no escribe.
-    assert cargar_seleccion_de_campaña(tmp_path) is None
+    seleccion = cargar_seleccion_de_campaña(tmp_path)
+    assert seleccion is not None and seleccion.campaña_id == REGISTRADA
 
 
-def test_t_cli_3_main_resuelve_la_campana_de_config_y_la_fija(
+def test_t_cli_3_main_resuelve_la_campana_del_selector_y_la_fija(
     tmp_path: Path, monkeypatch: pytest.MonkeyPatch
 ) -> None:
-    """T-CLI-3 ampliado: `main([])` fija la campaña de config en el `ctx` que construye.
-
-    El `main` no expone el `ctx`, así que se intercepta el objeto construido capturando el parcial
-    de `SesionInteractiva`. Se comprueba que la campaña resuelta sin flag es la de `campaña_activa`.
-    """
+    """T-CLI-3 ampliado (W6): `main([])` fija en el `ctx` la campaña del selector persistido."""
     _registrar(tmp_path, REGISTRADA)
-    config = _escribir_config(tmp_path, campaña_activa=REGISTRADA)
+    _persistir_seleccion(tmp_path, REGISTRADA)
+    config = _escribir_config(tmp_path, campaña_activa=None)
     capturado: list[SesionInteractiva] = []
 
     def _factory(**kwargs: object) -> SesionInteractiva:
@@ -543,7 +541,6 @@ def test_t_cli_3_main_resuelve_la_campana_de_config_y_la_fija(
 
     assert cli.main([]) == 0
     assert len(capturado) == 1
-    # Aserto de montaje: se construyó el objeto y se le fijó la campaña de config.
     assert capturado[0].campaña_id == REGISTRADA
 
 

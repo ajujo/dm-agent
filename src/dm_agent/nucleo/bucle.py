@@ -302,14 +302,14 @@ class SesionInteractiva:
         #
         # D-6: sin explícita, sin persistida y sin legacy, el resolver devuelve `"ninguna"`; el
         # **llamador** es quien convierte ese estado en error accionable (§5.2.1), no el resolver.
-        resultado = resolver_campaña(
-            self.gestor, raiz_storage, self.proyecto, campaña_explicita=campaña
-        )
+        resultado = resolver_campaña(self.gestor, raiz_storage, campaña_explicita=campaña)
         if resultado.via == "ninguna":
+            # R1-06 W6: retirado el fallback `campaña_activa`. Sin `--campaña` ni selección
+            # persistida no hay autoridad de selección: error accionable, sin default.
             raise ErrorResolucionCampaña(
                 "no hay campaña seleccionada: usa `--campaña <id>` para elegir una campaña "
-                "registrada (no hay `--campaña`, ni selección persistida, ni `campaña_activa` "
-                "en proyecto.json)"
+                "registrada (no hay `--campaña` ni selección persistida en "
+                "seleccion_campana.json)"
             )
         # §5.4.1 paso 2: solo la vía explícita **persiste**, y solo tras resolver con éxito. Una
         # explícita inválida ya habría levantado en el resolver (paso 1), así que aquí el id es
@@ -325,45 +325,6 @@ class SesionInteractiva:
                 raise ErrorResolucionCampaña(
                     f"no se pudo persistir la selección de campaña {resultado.campaña_id!r}: {e}"
                 ) from e
-        # Aviso de deprecación del fallback legacy (R1-04 §6.1, A-5/D-14, W7). Ganó el paso 3
-        # (`campaña_activa` de `proyecto.json`): se emite **siempre** por **stderr**, sin
-        # condicionar a `--debug`, TTY ni logging, porque un fallback que arranca en silencio es
-        # indistinguible de una selección real y el usuario debe saber que su configuración está en
-        # la vía vieja. Lo emite el **borde** (aquí), no el resolver: `resolver_campaña` devuelve un
-        # valor y no imprime (§5.2.1); el borde ya conoce la vía por el resultado etiquetado, así que
-        # **no** relee la selección. Es texto **fijo**; los tests asertan las subcadenas exigidas por
-        # §6.1: `campaña_activa`, `transitoria`, `no crea`, `seleccion_campana.json`.
-        if resultado.via == "legacy":
-            print(
-                "aviso: la campaña activa se tomó de `campaña_activa` en proyecto.json, que es "
-                "compatibilidad **transitoria** y **no crea** estado nuevo. Para elegir y dejar "
-                "la selección persistida usa `--campaña <id>` (se guarda en "
-                "seleccion_campana.json); si no hay ninguna fuente, el arranque falla en vez de "
-                "usar un default.",
-                file=sys.stderr,
-            )
-            # Diagnóstico adicional (SPEC §6.1 + §5.7): el paso 3 «avisa si la campaña no está
-            # registrada, pero no aborta». Hoy **todas** las campañas reales de `storage/` son
-            # legacy sin `meta.json`, así que recomendar `--campaña` sin decir que será **rechazada**
-            # hasta registrarla (R1-06) mandaría al usuario a un callejón. Es un diagnóstico
-            # **estrecho**: comprueba solo la AUSENCIA de `meta.json` (el fichero que escribe el
-            # registro), que es la causa medida del rechazo en §5.7. **No** es el criterio completo
-            # de «registrada»: un `meta.json` presente pero **ilegible** también está sin registrar,
-            # y lo detecta `cargar_campaña`/`validar_registrada` (R1-05 repara esa corrupción); aquí
-            # no se duplica esa validación ni se reclama como autoridad — si el fichero existe, este
-            # aviso se calla y la denuncia del `meta.json` ilegible, si toca, es de R1-05. Se usa
-            # `resultado.campaña_id` porque `self.campaña_id` todavía no está asignado; en la vía
-            # `legacy` el id es no-`None` por construcción (la rama `"ninguna"` ya levantó arriba),
-            # así que el `assert` lo estrecha sin inventar un camino nuevo. No cambia la precedencia
-            # ni la validez: la vía legacy **arranca igual**.
-            assert resultado.campaña_id is not None
-            if not self.gestor.ruta_meta(resultado.campaña_id).is_file():
-                print(
-                    f"aviso: la campaña {resultado.campaña_id!r} no está registrada (sin "
-                    "meta.json): `--campaña` la rechazará hasta que se registre/migre (R1-06). "
-                    "El arranque continúa por la vía legacy.",
-                    file=sys.stderr,
-                )
         # `"ninguna"` ya levantó arriba, así que aquí el id está fijado. La anotación `: str` es
         # lo que permite a mypy tratar `self.campaña_id` como no-opcional en los 18 consumidores
         # (todos piden `str`); sin ella, cada lectura posterior sería `str | None`.
@@ -662,10 +623,11 @@ class SesionInteractiva:
         return f"Sesión nueva: {self.sesion.id}"
 
     def continuar_ultima(self) -> str:
-        """Retoma la última sesión **si es de la campaña resuelta** (§5.6.1, A-4/D-13).
+        """Retoma la sesión **autoritativa** de la campaña resuelta (R1-05 §14.4 / R1-06 W6).
 
-        No se reinterpreta una sesión existente bajo otra campaña. Se lee el registro de apertura
-        (D-13) y se compara con `self.campaña_id`:
+        La autoridad de sesión es `M.sesion_id` (§14.4): con `M` válido, `Sesion.ultima`
+        (mtime) **no se consulta**. El `.jsonl` de esa sesión se abre y se compara su registro de
+        apertura con `self.campaña_id`:
 
         * **misma** campaña ⇒ continúa normal;
         * campaña **distinta** ⇒ `ErrorResolucionCampaña` accionable, sin abrir ni tocar la sesión;
@@ -673,38 +635,60 @@ class SesionInteractiva:
         * registro de apertura **corrupto** (afirma ser de R1-04 sin `campaña_id` válido) ⇒
           `ErrorResolucionCampaña`: no se reinterpreta como histórica.
 
+        **R1-06 W6 (retirada de FB-1).** Sin `M` autoritativo (`M` ausente, `sesion_id` nulo o
+        fichero de sesión inexistente) es fail-closed accionable: **no** se usa `Sesion.ultima`
+        ni se inventa otra sesión ni se delega en `nueva_sesion`. `--nueva` / el arranque por
+        defecto son quienes crean sesión nueva y no pasan por aquí.
+
         La comprobación ocurre **antes** de asignar `self.sesion` y de construir el agente, así que
-        ninguna rama de fallo deja la sesión abierta ni la muta. Si no hay sesión previa se delega en
-        `nueva_sesion`, que crea una sesión nueva ya vinculada a `self.campaña_id`.
+        ninguna rama de fallo deja la sesión abierta ni la muta.
         """
-        ultima = Sesion.ultima(self.dir_sesiones)
-        if ultima is None:
-            return self.nueva_sesion() + " (no había sesión previa)"
+        from dm_agent.nucleo import arranque
+
+        m, motivo = arranque.leer_m(self.gestor.raiz, self.campaña_id)
+        if m is None:
+            raise ErrorResolucionCampaña(
+                f"no hay sesión autoritativa para {self.campaña_id!r}: no se puede continuar "
+                f"({motivo or 'M ausente'}); el arranque exige un M current (W4/W5). Usa "
+                "`--nueva` para abrir una sesión nueva o resuelve la migración (R1-06)."
+            )
+        if m.sesion_id is None:
+            raise ErrorResolucionCampaña(
+                f"la campaña {self.campaña_id!r} no tiene sesión autoritativa (sesion_id=null); "
+                "no se continúa por mtime. Usa `--nueva`."
+            )
+        ruta_sesion = self.dir_sesiones / f"{m.sesion_id}.jsonl"
+        if not ruta_sesion.is_file():
+            raise ErrorResolucionCampaña(
+                f"la sesión autoritativa {m.sesion_id!r} de {self.campaña_id!r} no existe "
+                f"({ruta_sesion}); no se busca otra sesión. Usa `--nueva` o repara el storage."
+            )
+        sesion = Sesion(ruta_sesion)
         try:
-            campaña_sesion = ultima.campaña_de_apertura()
+            campaña_sesion = sesion.campaña_de_apertura()
         except ErrorSesionInvalida as e:
             # La sesión declara ser de R1-04 y trae el vínculo corrupto: **no** se abre bajo otra
             # campaña. Se traduce al error de resolución para que `cli.py` lo muestre como mensaje +
             # `return 2` sin traza (§5.4.3), igual que el desajuste.
             raise ErrorResolucionCampaña(
-                f"no se puede continuar la sesión {ultima.id!r}: su registro de apertura está "
+                f"no se puede continuar la sesión {sesion.id!r}: su registro de apertura está "
                 f"corrupto ({e}); usa una sesión nueva con `--nueva`"
             ) from e
         if campaña_sesion is None:
             # Sesión pre-R1-04: no hay vínculo que contradecir. Se avisa por stderr (no un error) y
             # se continúa; el fichero **no** gana cabecera (append-only, §5.6.1).
             print(
-                f"aviso: la sesión {ultima.id!r} no registra campaña (pre-R1-04); se continúa con "
+                f"aviso: la sesión {sesion.id!r} no registra campaña (pre-R1-04); se continúa con "
                 f"la campaña resuelta {self.campaña_id!r}",
                 file=sys.stderr,
             )
         elif campaña_sesion != self.campaña_id:
             raise ErrorResolucionCampaña(
-                f"la sesión {ultima.id!r} pertenece a la campaña {campaña_sesion!r} y se está "
+                f"la sesión {sesion.id!r} pertenece a la campaña {campaña_sesion!r} y se está "
                 f"arrancando {self.campaña_id!r}; usa `--campaña {campaña_sesion}` o una sesión "
                 "nueva"
             )
-        self.sesion = ultima
+        self.sesion = sesion
         self._construir_agente()
         return f"Continuando sesión: {self.sesion.id} ({len(self.sesion)} registros)"
 

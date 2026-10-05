@@ -129,7 +129,10 @@ def _montar(tmp_path: Path, respuestas: list[RespuestaLLM]) -> tuple[SesionInter
         CAMPAÑA, texto_meta_persistido(Campaña(id=CAMPAÑA, nombre=CAMPAÑA))
     )
     si = SesionInteractiva(
-        config_dir=_escribir_config(tmp_path), http_client=_SinRed(), storage_dir=tmp_path
+        config_dir=_escribir_config(tmp_path),
+        http_client=_SinRed(),
+        storage_dir=tmp_path,
+        campaña=CAMPAÑA,
     )
     fake = _ClienteSecuencia(respuestas)
     si.cliente = fake
@@ -214,7 +217,10 @@ def test_e2e_mutante_migrada_aplica_una_vez(tmp_path: Path) -> None:
         CAMPAÑA, texto_meta_persistido(Campaña(id=CAMPAÑA, nombre=CAMPAÑA))
     )
     si = SesionInteractiva(
-        config_dir=_escribir_config(tmp_path), http_client=_SinRed(), storage_dir=tmp_path
+        config_dir=_escribir_config(tmp_path),
+        http_client=_SinRed(),
+        storage_dir=tmp_path,
+        campaña=CAMPAÑA,
     )
     fake = _ClienteSecuencia(
         [

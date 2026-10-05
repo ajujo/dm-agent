@@ -45,7 +45,8 @@ from dm_agent.esquemas import Campaña
 from dm_agent.estado.gestor import GestorEstado, texto_meta_persistido
 from dm_agent.estado.seleccion import ErrorResolucionCampaña, ruta_seleccion
 from dm_agent.nucleo.bucle import SesionInteractiva, repl
-from dm_agent.persistencia.sesion import ErrorSesionInvalida, Sesion
+from dm_agent.persistencia.sesion import ErrorSesionInvalida, Sesion, _bytes_apertura
+from tests._r1_05_harness import w6 as h6
 
 #: El `src/` auditado se deriva de `__file__`, no de una ruta absoluta al workspace: así la guarda
 #: T-CLI-14 lee el árbol bajo prueba y no contamina con otra copia.
@@ -137,6 +138,20 @@ def _inicializar(storage: Path, campaña_id: str) -> None:
         storage, campaña_id, ejecutor_replay=EjecutorReplayReal(storage, campaña_id)
     )
     bootstrap_clase_a(co, timestamp="2026-01-01T00:00:00+00:00")
+
+
+def _montar_autoritativa(
+    tmp_path: Path, campana_id: str, cabecera: bytes, sesion_id: str = "s-aut"
+) -> str:
+    """Monta un estado CURRENT coherente (M v2 + sesión) con `M.sesion_id=sesion_id`.
+
+    Usa la fábrica del harness (`N` vacía, `S` con `cabecera`, `M` v2 sellando esa cabecera)
+    y registra la campaña. `continuar_ultima` debe abrir **esa** sesión (autoridad R1-05 §14.4),
+    no la de mayor `mtime`. Devuelve el `sesion_id`.
+    """
+    h6.montar_campaña(tmp_path, campaña_id=campana_id, sesion_id=sesion_id, cabecera=cabecera)
+    _registrar(tmp_path, campana_id)
+    return sesion_id
 
 
 def _arrancar(tmp_path: Path, **kwargs: object) -> SesionInteractiva:
@@ -282,56 +297,43 @@ def test_una_linea_corrupta_al_final_no_rompe_la_decision(tmp_path: Path) -> Non
 
 
 def test_t_cli_9_continuar_con_campana_distinta_es_error(tmp_path: Path) -> None:
-    """T-CLI-9: sesión de campaña `OTRA` y arranque con `REGISTRADA` ⇒ `ErrorResolucionCampaña`.
+    """T-CLI-9 (R1-06 W6): la sesión autoritativa que declara **otra** campaña no se abre.
 
-    No se reinterpreta la sesión bajo otra campaña ni se abre. El mensaje es accionable (nombra las
-    dos campañas y qué hacer).
+    Con `M` current la autoridad de sesión es `M.sesion_id` (R1-05 §14.4). Un estado en el que
+    esa sesión vincula otra campaña es incoherente y el arranque lo **deniega** (fail-closed):
+    no se reinterpreta la sesión bajo la campaña del arranque.
     """
-    _registrar(tmp_path, REGISTRADA)
-    _inicializar(tmp_path, REGISTRADA)
-    _registrar(tmp_path, OTRA)
-    Sesion.crear(tmp_path / "sesiones", id="s-otra", campaña_id=OTRA)
+    _montar_autoritativa(tmp_path, REGISTRADA, _bytes_apertura(OTRA, h6.TIMESTAMP))
 
-    ctx = _arrancar(tmp_path, campaña=REGISTRADA)
-
-    with pytest.raises(ErrorResolucionCampaña) as excinfo:
-        ctx.continuar_ultima()
-
-    mensaje = str(excinfo.value)
-    assert OTRA in mensaje
-    assert REGISTRADA in mensaje
-    # No hay reinterpretación silenciosa: la campaña del ctx sigue siendo la resuelta.
-    assert ctx.campaña_id == REGISTRADA
+    with pytest.raises(ErrorResolucionCampaña):
+        _arrancar(tmp_path, campaña=REGISTRADA)
 
 
 def test_t_cli_9_el_desajuste_no_muta_el_jsonl_ni_crea_sesion(tmp_path: Path) -> None:
-    """El desajuste **no** toca la sesión: bytes idénticos, sin sesión nueva, sin `sesion` en ctx."""
-    _registrar(tmp_path, REGISTRADA)
-    _inicializar(tmp_path, REGISTRADA)
-    _registrar(tmp_path, OTRA)
-    previa = Sesion.crear(tmp_path / "sesiones", id="s-previa", campaña_id=OTRA)
-    previa.registrar_usuario("hola")
-    bytes_antes = previa.ruta.read_bytes()
+    """El desajuste **no** toca la sesión: bytes idénticos y sin sesión nueva."""
+    sid = _montar_autoritativa(tmp_path, REGISTRADA, _bytes_apertura(OTRA, h6.TIMESTAMP))
+    ruta = tmp_path / "sesiones" / f"{sid}.jsonl"
+    bytes_antes = ruta.read_bytes()
     ficheros_antes = sorted(p.name for p in (tmp_path / "sesiones").glob("*.jsonl"))
 
-    ctx = _arrancar(tmp_path, campaña=REGISTRADA)
     with pytest.raises(ErrorResolucionCampaña):
-        ctx.continuar_ultima()
+        _arrancar(tmp_path, campaña=REGISTRADA)
 
-    assert previa.ruta.read_bytes() == bytes_antes
+    assert ruta.read_bytes() == bytes_antes
     assert sorted(p.name for p in (tmp_path / "sesiones").glob("*.jsonl")) == ficheros_antes
-    assert ctx.sesion is None
 
 
 def test_t_cli_9_mensaje_y_return_2_sin_traza_por_cli(tmp_path: Path, monkeypatch, capsys) -> None:
-    """T-CLI-9 (C-15): el error del desajuste sale como mensaje + `return 2`, **sin** traza."""
-    _registrar(tmp_path, REGISTRADA)
-    _inicializar(tmp_path, REGISTRADA)
-    _registrar(tmp_path, OTRA)
-    Sesion.crear(tmp_path / "sesiones", id="s-otra", campaña_id=OTRA)
+    """T-CLI-9 (C-15): el arranque con sesión de campaña distinta sale como mensaje + `return 2`,
+    **sin** traza."""
+    _montar_autoritativa(tmp_path, REGISTRADA, _bytes_apertura(OTRA, h6.TIMESTAMP))
     config = _escribir_config(tmp_path, campaña_activa=REGISTRADA)
     parcial = functools.partial(
-        SesionInteractiva, config_dir=config, http_client=_SinRed(), storage_dir=tmp_path
+        SesionInteractiva,
+        config_dir=config,
+        http_client=_SinRed(),
+        storage_dir=tmp_path,
+        campaña=REGISTRADA,
     )
     monkeypatch.setattr(cli, "SesionInteractiva", parcial)
     monkeypatch.setattr(cli, "repl", lambda ctx: 0)
@@ -348,25 +350,16 @@ def test_t_cli_9_mensaje_y_return_2_sin_traza_por_cli(tmp_path: Path, monkeypatc
 def test_un_registro_de_apertura_corrupto_no_se_reinterpreta_como_historico(
     tmp_path: Path,
 ) -> None:
-    """Una sesión que **afirma** ser de R1-04 con `campaña_id` roto ⇒ error, no «histórica».
+    """Una sesión autoritativa con cabecera corrupta no se reinterpreta: fail-closed.
 
-    `{"tipo": "sesion"}` sin un `campaña_id` válido no es una sesión pre-R1-04 (esa **no** trae
-    registro de apertura): es una sesión de R1-04 con el vínculo corrupto. Tratarla como histórica
-    (aviso y continuar) sería abrirla bajo otra campaña — la reinterpretación silenciosa que D-13
-    prohíbe.
+    `{"tipo": "sesion"}` sin `campa\u00f1a_id` v\u00e1lido no es una sesión pre-R1-04 (esa **no** trae
+    registro de apertura): es una sesión de R1-04 con el v\u00ednculo corrupto. El arranque la
+    deniega, no la trata como histórica.
     """
-    _registrar(tmp_path, REGISTRADA)
-    _inicializar(tmp_path, REGISTRADA)
-    sesiones = tmp_path / "sesiones"
-    sesiones.mkdir(parents=True, exist_ok=True)
-    (sesiones / "s-rota.jsonl").write_text('{"tipo": "sesion"}\n', encoding="utf-8")
-
-    ctx = _arrancar(tmp_path, campaña=REGISTRADA)
+    _montar_autoritativa(tmp_path, REGISTRADA, b'{"tipo": "sesion"}\n')
 
     with pytest.raises(ErrorResolucionCampaña):
-        ctx.continuar_ultima()
-    # No se abre: la sesión corrupta no queda como activa.
-    assert ctx.sesion is None
+        _arrancar(tmp_path, campaña=REGISTRADA)
 
 
 def test_una_primera_linea_truncada_no_se_reinterpreta_como_historica(tmp_path: Path) -> None:
@@ -481,21 +474,14 @@ def test_una_cabecera_truncada_no_se_continua_ni_muta_el_fichero(tmp_path: Path)
     El error de lectura se traduce a `ErrorResolucionCampaña` en el borde (mensaje + `return 2` por
     la CLI, sin traza), y la sesión **no** se abre ni se toca: bytes idénticos y `ctx.sesion` None.
     """
-    _registrar(tmp_path, REGISTRADA)
-    _inicializar(tmp_path, REGISTRADA)
-    sesiones = tmp_path / "sesiones"
-    sesiones.mkdir(parents=True, exist_ok=True)
-    ruta = sesiones / "s-cortada.jsonl"
-    ruta.write_bytes(b'{"tipo": "sesion", "campa')
+    sid = _montar_autoritativa(tmp_path, REGISTRADA, b'{"tipo": "sesion", "campa')
+    ruta = tmp_path / "sesiones" / f"{sid}.jsonl"
     bytes_antes = ruta.read_bytes()
 
-    ctx = _arrancar(tmp_path, campaña=REGISTRADA)
-
     with pytest.raises(ErrorResolucionCampaña):
-        ctx.continuar_ultima()
+        _arrancar(tmp_path, campaña=REGISTRADA)
 
     assert ruta.read_bytes() == bytes_antes
-    assert ctx.sesion is None
 
 
 def test_una_cabecera_integra_si_se_interpreta_contraste(tmp_path: Path) -> None:
@@ -515,55 +501,41 @@ def test_una_cabecera_integra_si_se_interpreta_contraste(tmp_path: Path) -> None
     assert Sesion.cargar(ruta).campaña_de_apertura() == REGISTRADA
 
 
-# -- T-CLI-10: sesión histórica sin registro de apertura ⇒ aviso y continúa ----
+# -- T-CLI-10 (+ FB-3): sesión sin registro de apertura ⇒ no current, fail-closed -------
 
 
-def test_t_cli_10_continuar_sesion_historica_avisa_por_stderr_y_continua(tmp_path: Path) -> None:
-    """T-CLI-10: sesión pre-R1-04 (sin cabecera) ⇒ **aviso por stderr** y se continúa.
+def test_t_cli_10_sesion_sin_registro_de_apertura_no_es_continuable(tmp_path: Path) -> None:
+    """R1-06 W6 (+ FB-3): current exige `M.sesion_id` con registro de apertura válido.
 
-    Abortar todas las sesiones históricas rompería el presente real (§1.3); la SPEC fija aviso, no
-    error.
+    Una sesión sin cabecera de apertura (pre-R1-04) no es un estado current admisible; su
+    continuidad se resuelve en el **migrador** (FB-3), no en el arranque. El arranque falla
+    cerrado en vez de continuar bajo otra campaña (la reinterpretación silenciosa que D-13
+    prohíbe).
     """
-    _registrar(tmp_path, REGISTRADA)
-    _inicializar(tmp_path, REGISTRADA)
-    historica = Sesion.crear(tmp_path / "sesiones", id="s-historica")
-    historica.registrar_usuario("turno viejo")
+    _montar_autoritativa(tmp_path, REGISTRADA, b"")
 
-    ctx = _arrancar(tmp_path, campaña=REGISTRADA)
-
-    err = io.StringIO()
-    with redirect_stderr(err):
-        mensaje = ctx.continuar_ultima()
-
-    assert ctx.sesion is not None
-    assert ctx.sesion.id == "s-historica"
-    assert "Continuando sesión" in mensaje
-    assert err.getvalue() != ""
+    with pytest.raises(ErrorResolucionCampaña):
+        _arrancar(tmp_path, campaña=REGISTRADA)
 
 
-def test_t_cli_10_la_sesion_historica_no_gana_cabecera_al_continuar(tmp_path: Path) -> None:
-    """El aviso **no** escribe una cabecera a mitad: el `.jsonl` histórico queda igual."""
-    _registrar(tmp_path, REGISTRADA)
-    _inicializar(tmp_path, REGISTRADA)
-    historica = Sesion.crear(tmp_path / "sesiones", id="s-historica")
-    historica.registrar_usuario("turno viejo")
-    bytes_antes = historica.ruta.read_bytes()
+def test_t_cli_10_la_sesion_sin_apertura_no_gana_cabecera(tmp_path: Path) -> None:
+    """La sesión sin apertura no se muta: el arranque falla cerrado y sus bytes quedan igual."""
+    sid = _montar_autoritativa(tmp_path, REGISTRADA, b"")
+    ruta = tmp_path / "sesiones" / f"{sid}.jsonl"
+    bytes_antes = ruta.read_bytes()
 
-    ctx = _arrancar(tmp_path, campaña=REGISTRADA)
-    with redirect_stderr(io.StringIO()):
-        ctx.continuar_ultima()
+    with pytest.raises(ErrorResolucionCampaña):
+        _arrancar(tmp_path, campaña=REGISTRADA)
 
-    assert historica.ruta.read_bytes() == bytes_antes
+    assert ruta.read_bytes() == bytes_antes
 
 
 # -- T-CLI-11: mismo `campaña_id` ⇒ continúa normal -----------------------------
 
 
 def test_t_cli_11_continuar_con_la_misma_campana_es_normal(tmp_path: Path) -> None:
-    """T-CLI-11: sesión de la misma campaña ⇒ continúa **sin** error y **sin** aviso."""
-    _registrar(tmp_path, REGISTRADA)
-    _inicializar(tmp_path, REGISTRADA)
-    Sesion.crear(tmp_path / "sesiones", id="s-misma", campaña_id=REGISTRADA)
+    """T-CLI-11 (W6): sesión autoritativa de la misma campaña ⇒ continúa **sin** error ni aviso."""
+    sid = _montar_autoritativa(tmp_path, REGISTRADA, _bytes_apertura(REGISTRADA, h6.TIMESTAMP))
 
     ctx = _arrancar(tmp_path, campaña=REGISTRADA)
 
@@ -572,16 +544,14 @@ def test_t_cli_11_continuar_con_la_misma_campana_es_normal(tmp_path: Path) -> No
         mensaje = ctx.continuar_ultima()
 
     assert ctx.sesion is not None
-    assert ctx.sesion.id == "s-misma"
+    assert ctx.sesion.id == sid
     assert "Continuando sesión" in mensaje
     assert err.getvalue() == ""
 
 
 def test_el_comando_continuar_del_repl_no_reinterpreta_la_campana(tmp_path: Path) -> None:
     """El comando `/continuar` del REPL muestra la sesión sin producir error ni cambiar campaña."""
-    _registrar(tmp_path, REGISTRADA)
-    _inicializar(tmp_path, REGISTRADA)
-    Sesion.crear(tmp_path / "sesiones", id="s-misma", campaña_id=REGISTRADA)
+    _montar_autoritativa(tmp_path, REGISTRADA, _bytes_apertura(REGISTRADA, h6.TIMESTAMP))
     ctx = _arrancar(tmp_path, campaña=REGISTRADA)
     ctx.continuar_ultima()
 
@@ -849,9 +819,8 @@ def test_una_escritura_parcial_luego_cero_no_deja_pasar_la_continuacion(
 
     Reproduce la secuencia patológica: `os.write` escribe un **prefijo** de la cabecera y luego no
     progresa. El bucle de escritura completa tiene que **denunciar** (`OSError`) en vez de publicar
-    una cabecera a medias. Después, continuar sobre ese fichero truncado **falla**
-    (`ErrorResolucionCampaña`) y **no** muta el contenido: la cabecera a medias no se reinterpreta
-    como sesión pre-R1-04 ni se parchea.
+    una cabecera a medias. Y la cabecera a medias **no** se reinterpreta como sesión pre-R1-04: el
+    lector la denuncia.
     """
 
     real_write = os.write
@@ -880,14 +849,9 @@ def test_una_escritura_parcial_luego_cero_no_deja_pasar_la_continuacion(
     ruta = tmp_path / "sesiones" / "s-parcial.jsonl"
     assert ruta.exists(), "el doble no llegó a escribir el prefijo: montaje roto"
     assert not ruta.read_bytes().endswith(b"\n"), "el montaje debía dejar una cabecera truncada"
-    bytes_antes = ruta.read_bytes()
-
-    # Y continuar sobre esa cabecera truncada falla sin mutar el fichero.
-    ctx = _arrancar(tmp_path, campaña=REGISTRADA)
-    with pytest.raises(ErrorResolucionCampaña):
-        ctx.continuar_ultima()
-    assert ruta.read_bytes() == bytes_antes
-    assert ctx.sesion is None
+    # La cabecera a medias no se reinterpreta como histórica: el lector la denuncia.
+    with pytest.raises(ErrorSesionInvalida):
+        Sesion.cargar(ruta).campaña_de_apertura()
 
 
 def test_esperar_cabecera_rechaza_una_primera_linea_incompleta(tmp_path: Path, monkeypatch) -> None:
@@ -1161,35 +1125,26 @@ def test_n1_nueva_sesion_traduce_error_sesion_invalida_a_error_resolucion(
     assert ruta.exists() and ruta.read_bytes() == b'{"tipo": "sesion", "campa'
 
 
-def test_n1_no_cambia_la_semantica_de_continuar_ultima(tmp_path: Path, monkeypatch) -> None:
-    """Regresión: la traducción de W8c es en `nueva_sesion`, **no** altera `continuar_ultima`.
+def test_n1_continuar_usa_m_sesion_id_no_mtime(tmp_path: Path) -> None:
+    """Regresión W6: `continuar_ultima` abre `M.sesion_id`, no la sesión de mayor `mtime`.
 
-    Una sesión histórica (primera línea completa sin registro `sesion`) se sigue continuando con
-    aviso por `stderr`, y una sesión con campaña distinta sigue levantando el desajuste. La
-    traducción de W8c vive en `nueva_sesion` y **no** debe tocar este camino.
+    Una sesión más reciente por `mtime` (y de otra campaña) NO debe elegirse: la autoridad es
+    `M.sesion_id` (R1-05 §14.4). La traducción de W8c vive en `nueva_sesion` y **no** toca este
+    camino.
     """
-    _registrar(tmp_path, REGISTRADA)
-    _inicializar(tmp_path, REGISTRADA)
-    ruta_seleccion(tmp_path).write_text(
-        json.dumps({"version_schema": 1, "campaña_id": REGISTRADA}), encoding="utf-8"
-    )
-    # Sesión histórica legítima: primera línea completa de un registro `user` (pre-R1-04).
-    dir_sesiones = tmp_path / "sesiones"
-    dir_sesiones.mkdir(parents=True, exist_ok=True)
-    (dir_sesiones / "hist.jsonl").write_text(
-        json.dumps({"tipo": "user", "texto": "hola"}) + "\n", encoding="utf-8"
-    )
-    ctx = _arrancar(tmp_path, campaña=None)
-    assert ctx.campaña_id == REGISTRADA  # el resolver no cambia con W8c
+    sid = _montar_autoritativa(tmp_path, REGISTRADA, _bytes_apertura(REGISTRADA, h6.TIMESTAMP))
+    # Ruido: una sesión con mtime posterior y campaña distinta. Si `continuar_ultima` usara
+    # `mtime`, abriría esta y el binding la rechazaría.
+    ruido = tmp_path / "sesiones" / "zzz-ruido.jsonl"
+    ruido.write_bytes(_bytes_apertura(OTRA, h6.TIMESTAMP))
+    os.utime(ruido, (4_000_000_000, 4_000_000_000))
 
-    buf = io.StringIO()
-    with redirect_stderr(buf):
+    ctx = _arrancar(tmp_path, campaña=REGISTRADA)
+    with redirect_stderr(io.StringIO()):
         resultado = ctx.continuar_ultima()
 
-    # Continúa (aviso, no error) y el fichero **no** gana cabecera: la semántica queda intacta.
+    assert ctx.sesion is not None and ctx.sesion.id == sid
     assert resultado.startswith("Continuando sesión:")
-    assert "no registra campaña" in buf.getvalue()
-    assert _lineas(dir_sesiones / "hist.jsonl") == [json.dumps({"tipo": "user", "texto": "hola"})]
 
 
 if __name__ == "__main__":  # pragma: no cover

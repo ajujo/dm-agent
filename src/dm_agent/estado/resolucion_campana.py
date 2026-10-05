@@ -2,13 +2,19 @@
 
 La campaña activa se decide con una precedencia **estricta**:
 
-    --campaña (explícita)  >  selección persistida  >  campaña_activa legacy
+    --campaña (explícita)  >  selección persistida  >  ERROR
 
 **Regla de oro (D-5, §5.3): nunca fallback silencioso.** Una fuente de mayor precedencia que
 **existe** pero es **inválida** produce un error temprano y accionable; **jamás** cae a una
 fuente inferior. Solo la **ausencia** de la fuente superior habilita la inferior — no su
-invalidez. Las tres combinaciones que esto prohíbe son: explícita inválida → persistida,
-explícita inválida → legacy y persistida inválida → legacy.
+invalidez. Las combinaciones que esto prohíbe son: explícita inválida → persistida y
+persistida inválida → ninguna otra fuente.
+
+**R1-06 W6 (retirada de FB-2).** El paso legacy `campaña_activa` (`config/proyecto.json`) se
+**retira** de esta resolución: sin `--campaña` ni selección persistida el resultado es
+`(None, "ninguna")`, que el borde de arranque convierte en error accionable. `campaña_activa`
+queda sólo como **evidencia de migración** (dato observado por W1 en `DiagnosticoStorage`),
+nunca como autoridad de runtime. La vía `legacy` desaparece del vocabulario de `via`.
 
 **El resolver es puro.** No imprime (§5.2.1), no escribe ningún fichero, no emite eventos, no
 crea `seleccion_campana.json` (§6.1), no repara `meta.json` (R1-05) y no toca
@@ -17,9 +23,8 @@ módulo: adelantarla aquí rompería la frontera de waves (D-12).
 
 **El resultado es etiquetado (§6.1, F1/F2 de la ronda 10).** `ResultadoResolucion` lleva
 `(campaña_id, via)` y no un `str | None`: el borde de arranque (W4) necesita saber **por qué
-vía** se resolvió para emitir el aviso legacy **sin releer** la selección ni adivinar. El
-`None` del paso 3 (ausencia total) **lo convierte en error el llamador** (§5.2.1 / D-6), no el
-resolver: aquí se devuelve el valor, allí se decide el mensaje.
+vía** se resolvió. El `None` del paso 3 (ausencia total) **lo convierte en error el llamador**
+(§5.2.1 / D-6), no el resolver: aquí se devuelve el valor, allí se decide el mensaje.
 
 **Ubicación (A-2, §8.3).** Módulo de la capa `estado/`, junto al artefacto. **No** se exporta
 en `esquemas/__init__.py` ni en `estado/__init__.py`, **no** es una tool y **no** entra en
@@ -31,7 +36,7 @@ from __future__ import annotations
 
 from dataclasses import dataclass
 from pathlib import Path
-from typing import Any, Literal
+from typing import Literal
 
 from dm_agent.estado.gestor import (
     ErrorEstadoInvalido,
@@ -44,9 +49,9 @@ from dm_agent.estado.seleccion import (
 )
 
 #: Vía por la que se resolvió la campaña (§6.1). Vocabulario **cerrado**: el borde de arranque
-#: lo consume tal cual para decidir el aviso legacy, así que un valor nuevo aquí sería una
-#: tercera vía sin contrato. Se declara como alias para que el tipo del campo lo fije.
-ViaResolucion = Literal["explicita", "persistida", "legacy", "ninguna"]
+#: lo consume tal cual. R1-06 W6 retiró la vía `"legacy"` (`campaña_activa`); un valor nuevo
+#: aquí sería una tercera fuente sin contrato. Se declara como alias para fijar el tipo.
+ViaResolucion = Literal["explicita", "persistida", "ninguna"]
 
 
 @dataclass(frozen=True)
@@ -55,8 +60,7 @@ class ResultadoResolucion:
 
     Attributes:
         campaña_id: Id resuelto, o `None` cuando no había ninguna fuente (vía `"ninguna"`).
-        via: Por qué vía se resolvió. El borde de arranque lo usa para saber si se tomó el
-            paso 3 (aviso legacy) **sin releer** la selección.
+        via: Por qué vía se resolvió (`explicita`/`persistida`/`ninguna`).
     """
 
     campaña_id: str | None
@@ -119,91 +123,27 @@ def validar_registrada(gestor: GestorEstado, campaña_id: str) -> str:
     return campaña_id
 
 
-def campaña_activa_legacy(gestor: GestorEstado, campaña_id: object) -> str:
-    """Vía **legacy/deprecada** del paso 3: devuelve el id sin exigir registro (§6.1).
-
-    No es una validación laxa por descuido: es la **excepción transitoria** de §6.1. Hoy
-    `bucle.py:258` no comprueba `meta.json` y `storage/` está todo legacy, así que exigir
-    registro aquí rompería el arranque real. Esta función **solo** devuelve el id —no registra
-    la campaña, no escribe `meta.json`, no crea `seleccion_campana.json`, no la promueve a
-    persistida— y es deliberadamente **el único sitio** que tolera una campaña no registrada.
-
-    La tolerancia es a la **falta de registro**, no a un valor que no es un id: `campaña_activa`
-    viene de un `proyecto.json` que `validar_proyecto` **no** valida (`config/validacion.py`),
-    así que un `null` o un número llegarían aquí. Un valor así no es «una campaña heredada»; es
-    una configuración rota, y el `str | None` que declara `ResultadoResolucion` lo prohíbe. Se
-    levanta `ErrorResolucionCampaña` para no devolver un `campaña_id` que no es un id.
-
-    El nombre y este comentario la marcan como **legacy** a propósito: su retirada (§6.4) debe
-    ser un `grep campaña_activa_legacy`, no una arqueología. `gestor` se recibe para mantener la
-    firma simétrica con `validar_registrada` y para que el día que la tolerancia se retire haya
-    donde comprobarla, aunque hoy no se use.
-
-    La tolerancia es a la **falta de registro**, no a la forma del id. Un id que no es un
-    **nombre simple** (`"../evil"`, `"/abs"`, `"a/b"`, `"."`, `".."`) se rechaza con el mismo
-    criterio que `Campaña._validar_id` y `CampañaSeleccionada.campaña_id`: el id se resuelve a
-    `campañas/<id>/` en los consumidores (W4+), así que un valor con separadores escapa del
-    contenedor. R1-04 replica la **regla** (no importa el validador, para no acoplar capas),
-    igual que hace el resto de la base.
-
-    Límite declarado (revisión adversarial de W3): la regla replica **exactamente** la de los
-    otros dos validadores, y por eso hereda su mismo hueco — un nombre con un byte NUL embebido
-    (`"a\\x00b"`) pasa el predicado de `Path(...).parts` en los tres. No se cierra aquí a
-    propósito: cerrarlo solo en este sitio dejaría tres criterios distintos para «qué es un id»,
-    y cerrarlo en los tres excede W3 (tocaría `Campaña` v1, congelado por C-2, y el esquema de
-    W0/W1). Es un hueco **preexistente y compartido**, no introducido por R1-04; queda registrado
-    para que su arreglo sea una decisión consciente y no un efecto colateral.
-
-    Args:
-        gestor: Dueño del directorio de campañas (no se consulta en la vía tolerante).
-        campaña_id: Valor de `campaña_activa`; debe ser un id (nombre simple de directorio).
-
-    Returns:
-        El mismo `campaña_id`, exista o no `meta.json`.
-
-    Raises:
-        ErrorResolucionCampaña: Si el valor no es una cadena o no es un nombre simple.
-    """
-    del gestor  # vía tolerante: no toca el disco, solo conserva el id de la configuración
-    if not isinstance(campaña_id, str) or not campaña_id.strip():
-        raise ErrorResolucionCampaña(
-            f"`campaña_activa` de proyecto.json debe ser un id de campaña (cadena no vacía) y "
-            f"viene {campaña_id!r}: corrige la configuración heredada o usa `--campaña <id>`"
-        )
-    partes = Path(campaña_id).parts
-    if len(partes) != 1 or partes[0] != campaña_id or partes[0] in {".", ".."}:
-        raise ErrorResolucionCampaña(
-            f"`campaña_activa` de proyecto.json debe ser un nombre simple de campaña (sin "
-            f"separadores de ruta y distinto de '.' y '..') y viene {campaña_id!r}; el id es el "
-            "nombre del directorio de la campaña"
-        )
-    return campaña_id
-
-
 def resolver_campaña(
     gestor: GestorEstado,
     raiz_storage: Path,
-    proyecto: dict[str, Any],
     *,
     campaña_explicita: str | None,
 ) -> ResultadoResolucion:
     """Resuelve la campaña activa por precedencia (§5.2), sin fallback silencioso.
 
-    Algoritmo (los tres pasos son excluyentes y el primero que **existe** decide):
+    Algoritmo (los pasos son excluyentes y el primero que **existe** decide):
 
     1. **Explícita** (`--campaña`): si se pidió, `validar_registrada` decide. Inválida ⇒
        `ErrorResolucionCampaña`. No se consulta ninguna otra fuente (se retorna antes).
     2. **Persistida**: `cargar_seleccion_de_campaña` (**una sola lectura**). Ausente ⇒ paso 3.
        Ilegible/inválida ⇒ `ErrorSeleccionInvalida`, **sin** fallback. Válida ⇒
        `validar_registrada` sobre su `campaña_id`; inválida ⇒ error, **sin** fallback.
-    3. **Legacy**: `campaña_activa` del `proyecto`. Si existe la clave ⇒ vía `legacy` tolerante
-       (`campaña_activa_legacy`). Si no ⇒ `(None, "ninguna")` — que el llamador convierte en
-       error accionable (D-6, §5.2.1).
+    3. **Sin fuente**: `(None, "ninguna")` — que el llamador convierte en error accionable
+       (D-6, §5.2.1 / R1-06 W6). **No** existe paso legacy: `campaña_activa` ya no es autoridad.
 
     Args:
         gestor: Dueño del directorio de campañas (para `validar_registrada`).
         raiz_storage: Directorio `storage/` donde vive `seleccion_campana.json`.
-        proyecto: El `dict` de `config/proyecto.json`; de él se lee `campaña_activa`.
         campaña_explicita: Id pedido por `--campaña`, o `None`.
 
     Returns:
@@ -223,16 +163,6 @@ def resolver_campaña(
     if seleccion is not None:
         return ResultadoResolucion(validar_registrada(gestor, seleccion.campaña_id), "persistida")
 
-    # Paso 3 — legacy. Tolerante a no registrada (excepción transitoria de §6.1). La
-    # presencia se decide por **pertenencia de clave**, no por `.get(...) is not None`: una
-    # clave presente con `null` (o con un valor que no es un id) no es «sin legacy» — es un
-    # `proyecto.json` malformado, y tratarlo como ausencia reintroduciría por la puerta de
-    # atrás el «no hay nada» silencioso que D-6 prohíbe. Además `campaña_id` está declarado
-    # `str | None`, así que devolver un `int` rompería el contrato del resultado.
-    if "campaña_activa" in proyecto:
-        return ResultadoResolucion(
-            campaña_activa_legacy(gestor, proyecto["campaña_activa"]), "legacy"
-        )
-
-    # Sin explícita, sin persistida, sin legacy: None ⇒ el llamador lo convierte en error (D-6).
+    # Paso 3 — sin fuente. R1-06 W6: NO hay fallback a `campaña_activa`. El llamador convierte
+    # este `None` en un error accionable (D-6).
     return ResultadoResolucion(None, "ninguna")

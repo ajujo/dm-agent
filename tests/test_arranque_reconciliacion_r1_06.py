@@ -322,17 +322,20 @@ def test_bucle_target_registrado_sin_m_fail_closed_sin_sesion(tmp_path: Path) ->
     assert not dir_ses.exists() or not list(dir_ses.glob("*.jsonl"))
 
 
-def test_fb2_resuelve_target_pero_w4_no_admite(
+def test_seleccion_moderna_resuelve_target_pero_w4_no_admite(
     tmp_path: Path, monkeypatch: pytest.MonkeyPatch
 ) -> None:
-    """FB-2 `campaña_activa` sigue RESOLVIENDO el target hasta W6, pero W4 NO lo admite.
+    """R1-06 W6: la **selección moderna** (selector persistido) resuelve el target; W4 no lo admite.
 
-    Separación load-bearing (W4-A1=A): target resolution (R1-04, FB-2) ≠ storage admission
-    (W4). El resolver no se toca (W6 es su owner de retirada); el caso L3/class B sin
-    evidencia load-bearing produce `MIGRATION_REQUIRED` y el arranque falla cerrado.
+    Separación load-bearing (W4-A1=A): target resolution (R1-04, ya **sin** FB-2 tras W6) ≠
+    storage admission (W4). Una campaña **registrada** (`meta.json`) con historia pero sin `M`
+    load-bearing es clase B: el selector la resuelve, pero el gate W4 produce
+    `MIGRATION_REQUIRED` y el arranque falla cerrado.
     """
     _campana_legacy_l3(tmp_path, "a")
-    config = _escribir_config(tmp_path, campana_activa="a")
+    _meta_valida(tmp_path, "a")
+    _persistir_selector(tmp_path, "a")
+    config = _escribir_config(tmp_path, campana_activa=None)
     antes = _firma(tmp_path)
     from tests.test_arranque_producto_e2e import _EndpointExplosivo
 
@@ -347,7 +350,7 @@ def test_fb2_resuelve_target_pero_w4_no_admite(
     monkeypatch.setattr(bucle, "resolver_campaña", _spy)
     with pytest.raises(ErrorResolucionCampaña):
         SesionInteractiva(config_dir=config, http_client=_EndpointExplosivo(), storage_dir=tmp_path)
-    assert resueltos == [("a", "legacy")]  # TARGET RESOLVED VIA FB-2: YES
+    assert resueltos == [("a", "persistida")]  # TARGET RESOLVED: MODERN AUTHORITY
     assert _firma(tmp_path) == antes  # GAMEPLAY ADMITTED: NO
     assert not (tmp_path / SUBDIR_CAMPAÑAS / "a" / "estado_partida.json").exists()
 

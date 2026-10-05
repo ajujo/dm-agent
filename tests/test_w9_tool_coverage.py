@@ -79,7 +79,9 @@ def _registro_productivo(tmp_path: Path) -> Any:
     )
     gestor = GestorEstado(tmp_path)
     gestor.escribir_meta_por_texto("c1", texto_meta_persistido(Campaña(id="c1", nombre="c1")))
-    return SesionInteractiva(config_dir=config, http_client=_SinRed(), storage_dir=tmp_path)
+    return SesionInteractiva(
+        config_dir=config, http_client=_SinRed(), storage_dir=tmp_path, campaña="c1"
+    )
 
 
 def _arbol_hash(raiz: Path) -> str:
