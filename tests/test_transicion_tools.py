@@ -27,6 +27,7 @@ from dm_agent.esquemas.ficha import Ficha
 from dm_agent.estado.combate import GestorCombateNarrativo
 from dm_agent.estado.eventos import RegistroEventosEstado
 from dm_agent.estado.gestor import GestorEstado
+from dm_agent.estado.seleccion import ErrorResolucionCampaña
 from dm_agent.estado.transicion import (
     _FICHERO_PENDIENTE,
     GestorTransiciones,
@@ -740,18 +741,19 @@ def _arranca_bucle(tmp_path):
 def test_el_arranque_del_bucle_repara_el_pendiente_huerfano(storage, tmp_path, capsys):
     """`SesionInteractiva.__init__` cierra el pendiente de la campana activa (I-4).
 
-    Sin este paso el pendiente solo se cerraria en la siguiente mutacion de la misma
-    campana, y una sesion que no llega a mutar nada dejaria el hecho sin auditar para
-    siempre. Se comprueba el log **tras construir el objeto**, sin invocar una tool.
+    R1-06 W4 (W4-A1=A): la campana clase B sin `M` no entra en gameplay, pero el escalon 1
+    (R0-03) corre **antes** del gate: el pendiente se repara igual. Se comprueba el log
+    tras construir el objeto, sin invocar una tool.
     """
     s = storage
     _crear_ficha(s)
     _pendiente_huerfano(s)
     assert _tipos(s) == ["daño_aplicado"], "el primer dano ya esta comitado"
 
-    bucle = _arranca_bucle(tmp_path)
+    with pytest.raises(ErrorResolucionCampaña) as exc:
+        _arranca_bucle(tmp_path)
+    assert "no puede arrancar" in str(exc.value)
 
-    assert bucle.transiciones is not None
     assert not ruta_pendiente(tmp_path).exists()
     assert _tipos(s) == ["daño_aplicado", "daño_aplicado"]
     # Dos hechos distintos, no el mismo duplicado: `reparar` recupera el `id` del
@@ -769,7 +771,8 @@ def test_el_arranque_sin_pendiente_no_imprime_nada(storage, tmp_path, capsys):
     """
     _crear_ficha(storage)
 
-    _arranca_bucle(tmp_path)
+    with pytest.raises(ErrorResolucionCampaña):
+        _arranca_bucle(tmp_path)
 
     assert "[reparación]" not in capsys.readouterr().err
     assert not ruta_pendiente(tmp_path).exists()
@@ -791,7 +794,8 @@ def test_el_arranque_no_repara_la_campana_equivocada(storage, tmp_path):
     _pendiente_huerfano(s, campaña_id=otra)
     assert ruta_pendiente(tmp_path, otra).exists()
 
-    _arranca_bucle(tmp_path)
+    with pytest.raises(ErrorResolucionCampaña):
+        _arranca_bucle(tmp_path)
 
     assert not ruta_pendiente(tmp_path).exists()
     assert ruta_pendiente(tmp_path, otra).exists(), "no hay que tocar otras campanas"

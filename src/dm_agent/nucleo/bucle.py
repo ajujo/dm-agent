@@ -508,11 +508,31 @@ class SesionInteractiva:
                 raise ErrorResolucionCampaña(
                     f"no se pudo bootstrapear la campaña {self.campaña_id!r}: {exc}"
                 ) from exc
+        elif admision.estado is arranque.EstadoAdmision.DELEGADO_R1_06:
+            # R1-06 W4 (W4-A1=A): FB-2/`campaña_activa` sigue resolviendo el target (W6 owner),
+            # pero la ADMISIÓN del storage resuelto es de W4. El gate corre aquí, dentro del
+            # constructor y antes de cualquier `Sesion.crear`/`continuar_ultima`. Sólo un `M`
+            # current re-admitido (`READY`) continúa; `MIGRATION_REQUIRED` (clase B/L3 sin
+            # campos load-bearing) y el resto de no-admisiones son fatales accionables, con
+            # cero escritura de gameplay.
+            reconciliacion = arranque.reconciliar_arranque(raiz, self.campaña_id, admision)
+            if reconciliacion.estado is not arranque.EstadoReconciliacion.READY:
+                raise ErrorResolucionCampaña(
+                    f"el storage de la campaña {self.campaña_id!r} no puede arrancar "
+                    f"({reconciliacion.estado.value}): {reconciliacion.motivo}"
+                )
+            admision = reconciliacion.admision
         elif admision.estado is arranque.EstadoAdmision.RECOVERY_REQUIRED:
-            # Fatal de arranque (NK11.9): cero entrada al REPL, sin tocar estado.
-            raise ErrorResolucionCampaña(
-                f"arranque RECOVERY_REQUIRED para {self.campaña_id!r}: {admision.motivo}"
-            )
+            # R1-06 W4: `M` legacy migrable. `admitir_unidad` ya decidió; el gate confirma la
+            # clase (L4/L5) y **no muta**. Un `RECOVERY_REQUIRED` que no sea reconciliable en
+            # W4 conserva el fatal de arranque de R1-05 (cero REPL, sin traza).
+            reconciliacion = arranque.reconciliar_arranque(raiz, self.campaña_id, admision)
+            if reconciliacion.estado is not arranque.EstadoReconciliacion.READY:
+                raise ErrorResolucionCampaña(
+                    f"el storage de la campaña {self.campaña_id!r} no puede arrancar "
+                    f"({reconciliacion.estado.value}): {reconciliacion.motivo}"
+                )
+            admision = reconciliacion.admision
         elif admision.estado is arranque.EstadoAdmision.RECUPERAR:
             # Escalones 4-7. Con `M` v2 confirmado, el recovery del turno lo ejecuta
             # `TurnoDurable` antes del primer trabajo (y repara allí la proyección); el
@@ -551,9 +571,6 @@ class SesionInteractiva:
                 f"U {admision.tipo_unidad!r} pendiente con M ausente para "
                 f"{self.campaña_id!r}: fail-closed (NK11.2, NK11.3)"
             )
-        elif admision.estado is arranque.EstadoAdmision.DELEGADO_R1_06:
-            # Frontera R1-06: se preserva el camino legacy sin reparar ni proyectar nada.
-            return
 
         try:
             arranque.reparar_proyeccion(raiz, self.campaña_id)

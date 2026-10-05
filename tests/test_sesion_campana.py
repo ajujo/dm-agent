@@ -356,8 +356,9 @@ def test_un_registro_de_apertura_corrupto_no_se_reinterpreta_como_historico(
     prohíbe.
     """
     _registrar(tmp_path, REGISTRADA)
+    _inicializar(tmp_path, REGISTRADA)
     sesiones = tmp_path / "sesiones"
-    sesiones.mkdir(parents=True)
+    sesiones.mkdir(parents=True, exist_ok=True)
     (sesiones / "s-rota.jsonl").write_text('{"tipo": "sesion"}\n', encoding="utf-8")
 
     ctx = _arrancar(tmp_path, campaña=REGISTRADA)
@@ -481,8 +482,9 @@ def test_una_cabecera_truncada_no_se_continua_ni_muta_el_fichero(tmp_path: Path)
     la CLI, sin traza), y la sesión **no** se abre ni se toca: bytes idénticos y `ctx.sesion` None.
     """
     _registrar(tmp_path, REGISTRADA)
+    _inicializar(tmp_path, REGISTRADA)
     sesiones = tmp_path / "sesiones"
-    sesiones.mkdir(parents=True)
+    sesiones.mkdir(parents=True, exist_ok=True)
     ruta = sesiones / "s-cortada.jsonl"
     ruta.write_bytes(b'{"tipo": "sesion", "campa')
     bytes_antes = ruta.read_bytes()
@@ -523,6 +525,7 @@ def test_t_cli_10_continuar_sesion_historica_avisa_por_stderr_y_continua(tmp_pat
     error.
     """
     _registrar(tmp_path, REGISTRADA)
+    _inicializar(tmp_path, REGISTRADA)
     historica = Sesion.crear(tmp_path / "sesiones", id="s-historica")
     historica.registrar_usuario("turno viejo")
 
@@ -541,6 +544,7 @@ def test_t_cli_10_continuar_sesion_historica_avisa_por_stderr_y_continua(tmp_pat
 def test_t_cli_10_la_sesion_historica_no_gana_cabecera_al_continuar(tmp_path: Path) -> None:
     """El aviso **no** escribe una cabecera a mitad: el `.jsonl` histórico queda igual."""
     _registrar(tmp_path, REGISTRADA)
+    _inicializar(tmp_path, REGISTRADA)
     historica = Sesion.crear(tmp_path / "sesiones", id="s-historica")
     historica.registrar_usuario("turno viejo")
     bytes_antes = historica.ruta.read_bytes()
@@ -558,6 +562,7 @@ def test_t_cli_10_la_sesion_historica_no_gana_cabecera_al_continuar(tmp_path: Pa
 def test_t_cli_11_continuar_con_la_misma_campana_es_normal(tmp_path: Path) -> None:
     """T-CLI-11: sesión de la misma campaña ⇒ continúa **sin** error y **sin** aviso."""
     _registrar(tmp_path, REGISTRADA)
+    _inicializar(tmp_path, REGISTRADA)
     Sesion.crear(tmp_path / "sesiones", id="s-misma", campaña_id=REGISTRADA)
 
     ctx = _arrancar(tmp_path, campaña=REGISTRADA)
@@ -575,6 +580,7 @@ def test_t_cli_11_continuar_con_la_misma_campana_es_normal(tmp_path: Path) -> No
 def test_el_comando_continuar_del_repl_no_reinterpreta_la_campana(tmp_path: Path) -> None:
     """El comando `/continuar` del REPL muestra la sesión sin producir error ni cambiar campaña."""
     _registrar(tmp_path, REGISTRADA)
+    _inicializar(tmp_path, REGISTRADA)
     Sesion.crear(tmp_path / "sesiones", id="s-misma", campaña_id=REGISTRADA)
     ctx = _arrancar(tmp_path, campaña=REGISTRADA)
     ctx.continuar_ultima()
@@ -851,6 +857,12 @@ def test_una_escritura_parcial_luego_cero_no_deja_pasar_la_continuacion(
     real_write = os.write
     estado = {"escrito": False}
 
+    # Campaña CURRENT (M v2) antes de simular la escritura parcial: el gate W4 no admite
+    # un storage clase B sin `M`; la sesión truncada debe ser la última para que `continuar_ultima`
+    # la lea.
+    _registrar(tmp_path, REGISTRADA)
+    _inicializar(tmp_path, REGISTRADA)
+
     def _write_parcial_luego_cero(fd: int, datos) -> int:
         if not estado["escrito"]:
             estado["escrito"] = True
@@ -871,7 +883,6 @@ def test_una_escritura_parcial_luego_cero_no_deja_pasar_la_continuacion(
     bytes_antes = ruta.read_bytes()
 
     # Y continuar sobre esa cabecera truncada falla sin mutar el fichero.
-    _registrar(tmp_path, REGISTRADA)
     ctx = _arrancar(tmp_path, campaña=REGISTRADA)
     with pytest.raises(ErrorResolucionCampaña):
         ctx.continuar_ultima()
@@ -1127,6 +1138,7 @@ def test_n1_nueva_sesion_traduce_error_sesion_invalida_a_error_resolucion(
     * el `raise ... from exc` conserva el encadenamiento (`__cause__`).
     """
     _registrar(tmp_path, REGISTRADA)
+    _inicializar(tmp_path, REGISTRADA)
     ruta_seleccion(tmp_path).write_text(
         json.dumps({"version_schema": 1, "campaña_id": REGISTRADA}), encoding="utf-8"
     )
@@ -1157,6 +1169,7 @@ def test_n1_no_cambia_la_semantica_de_continuar_ultima(tmp_path: Path, monkeypat
     traducción de W8c vive en `nueva_sesion` y **no** debe tocar este camino.
     """
     _registrar(tmp_path, REGISTRADA)
+    _inicializar(tmp_path, REGISTRADA)
     ruta_seleccion(tmp_path).write_text(
         json.dumps({"version_schema": 1, "campaña_id": REGISTRADA}), encoding="utf-8"
     )

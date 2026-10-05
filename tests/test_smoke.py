@@ -9,8 +9,13 @@ def test_paquete_importa():
     assert dm_agent.__version__.count(".") == 2
 
 
-def test_cli_main_arranca_y_sale_limpio(monkeypatch, tmp_path):
-    """main([]) arranca la REPL; con EOF inmediato debe salir con 0 sin traceback."""
+def test_cli_main_arranca_y_sale_limpio(monkeypatch, tmp_path, capsys):
+    """main([]) sobre el storage legacy embarcado falla cerrado: exit 2 sin traceback.
+
+    R1-06 W4 (W4-A1=A): el storage real (campañas L3 sin `M`) es clase B y no entra en
+    gameplay hasta migrar. El borde debe dar mensaje accionable y `return 2`, nunca una traza.
+    La cobertura del camino REPL vivo se mantiene en `test_arranque_producto_e2e.py`.
+    """
     import builtins
 
     from dm_agent.cli import main
@@ -23,4 +28,8 @@ def test_cli_main_arranca_y_sale_limpio(monkeypatch, tmp_path):
         raise EOFError
 
     monkeypatch.setattr(builtins, "input", _eof)
-    assert main([]) == 0
+    codigo = main([])
+    capturado = capsys.readouterr()
+    assert codigo == 2
+    assert "Traceback" not in capturado.out
+    assert "Traceback" not in capturado.err

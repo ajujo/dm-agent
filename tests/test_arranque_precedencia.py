@@ -110,12 +110,16 @@ def test_m_ausente_clase_b_delegado(tmp_path: Path) -> None:
     assert admision.clase_storage == "B"
 
 
-def test_arrancar_delegado_no_escribe_m(tmp_path: Path) -> None:
+def test_arrancar_delegado_fail_closed_no_escribe_m(tmp_path: Path) -> None:
+    """Clase B: `arrancar` falla cerrado (W4-A1=A) y no fabrica `M`.
+
+    W4-CONTRACT §17.1: el veredicto pasa de `READY` silencioso a fatal accionable.
+    """
     dir_campaña = tmp_path / SUBDIR_CAMPAÑAS / CAMPAÑA
     (dir_campaña / "fichas").mkdir(parents=True)
     (dir_campaña / "fichas" / "pj:alguien.json").write_text("{}", encoding="utf-8")
-    resultado = arranque.arrancar(tmp_path, CAMPAÑA, reparar_r0_03=lambda: None)
-    assert resultado.estado is EstadoArranque.READY
+    with pytest.raises(ErrorArranque):
+        arranque.arrancar(tmp_path, CAMPAÑA, reparar_r0_03=lambda: None)
     assert not (dir_campaña / "estado_partida.json").exists()
 
 

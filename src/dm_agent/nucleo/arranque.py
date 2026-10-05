@@ -123,6 +123,44 @@ class ResultadoArranque:
     bitacora_regenerada: bool = False
 
 
+class EstadoReconciliacion(StrEnum):
+    """Veredicto estructurado de la reconciliación legacy clase B (R1-06 W4).
+
+    No colapsa la taxonomía de W1/W3 en un error genérico: cada estado conserva la razón
+    (`motivo`, `diagnostico`, `outcome_transformacion`, `campos_bloqueantes`).
+    """
+
+    READY = "READY"
+    MIGRATION_REQUIRED = "MIGRATION_REQUIRED"
+    RECOVERY_REQUIRED = "RECOVERY_REQUIRED"
+    UNDECIDABLE = "UNDECIDABLE"
+    CORRUPT = "CORRUPT"
+    DELEGATE_W5 = "DELEGATE_W5"
+
+
+@dataclass(frozen=True)
+class ResultadoReconciliacion:
+    """Resultado de `reconciliar_arranque` (R1-06 W4).
+
+    - `estado`: veredicto W4.
+    - `motivo`: explicación accionable.
+    - `admision`: la admisión **final** (re-admitida tras reconciliar), o la de entrada si no
+      hubo mutación.
+    - `diagnostico`: `DiagnosticoStorage` de W1 (o `None` si no se pudo clasificar).
+    - `outcome_transformacion`: reservado para W5 si aplica un outcome de W3 (`None` en W4).
+    - `campos_bloqueantes`: campos required no publicables (§5.7 all-or-nothing).
+    - `mutado`: `False` siempre en W4 (el arranque normal decide, no aplica).
+    """
+
+    estado: EstadoReconciliacion
+    motivo: str
+    admision: ResultadoAdmision
+    diagnostico: Any | None = None
+    outcome_transformacion: Any | None = None
+    campos_bloqueantes: tuple[str, ...] = ()
+    mutado: bool = False
+
+
 # -- rutas y lectores ------------------------------------------------------- #
 
 
@@ -500,6 +538,211 @@ def reparar_proyeccion(raiz: Path | str, campaña_id: str) -> bool:
     return True
 
 
+# -- reconciliación legacy clase B (R1-06 W4) ------------------------------- #
+
+#: Mensaje accionable para un storage legacy que no puede reconciliarse en el arranque. Apunta
+#: al entry point administrativo real (W2.b), nunca a `rm`/editar JSON.
+_MENSAJE_MIGRACION = (
+    "ejecuta `dm-agent migrar-storage --campaña {campana}` para registrarla/migrarla por la vía "
+    "administrativa explícita (con backup verificado); el arranque normal no fabrica historia ni "
+    "migra storage legacy no demostrable"
+)
+
+
+def reconciliar_arranque(
+    raiz: Path | str, campaña_id: str, admision: ResultadoAdmision
+) -> ResultadoReconciliacion:
+    """Reconciliación legacy clase B + integración de arranque (R1-06 W4).
+
+    Consume W1 (`diagnosticar_storage`) y la adjudicación **pura** de W3
+    (`extraer_evidencia`/`adjudicar_campos`/`campos_bloqueantes`) sin duplicar clasificación
+    ni semántica de transform. **No** implementa journal ni matriz fase × artefacto (W5).
+
+    **Read-only (decide, no aplica).** El PLAN §7.2 autoriza auto-reconciliar sólo si D2 se
+    cumple (“historia resultante demostrable”). Ninguna clase legacy alcanzable produce un
+    estado arrancable sin evidencia nueva: L3 bloquea 13 campos required, y la transform
+    `M` v1→v2 de W3 deja fronteras `FORMA_V2_NULL` que la admisión/proyección de R1-05 no
+    puede arrancar. Por tanto W4 **no** muta storage legacy en el arranque: decide, falla
+    cerrado y delega la migración al entry point administrativo (`migrar-storage`).
+
+    Orden: `U` física primero (D6) → clasificación W1 → decisión estructurada.
+
+    **STARTUP MUST NOT MAKE HISTORY UP:** no fabrica `M`, no registra, no reescribe `meta`/`M`.
+
+    Args:
+        raiz: raíz de storage.
+        campaña_id: campaña target ya resuelta por R1-04.
+        admision: resultado de `admitir_unidad` que disparó la reconciliación.
+
+    Returns:
+        `ResultadoReconciliacion`. No lanza por storage legacy esperable: ese caso se
+        representa como estado estructurado y el borde lo convierte en mensaje accionable.
+    """
+    raiz = Path(raiz)
+
+    # D6 (defensa en profundidad): una `U` física gana siempre; no se migra por debajo.
+    ruta_pendiente = ruta_u(raiz, campaña_id)
+    if ruta_pendiente.exists() or ruta_pendiente.is_symlink():
+        return ResultadoReconciliacion(
+            EstadoReconciliacion.RECOVERY_REQUIRED,
+            f"U pendiente en disco ({ruta_pendiente}): recovery R1-05 primero (D6); no se migra "
+            "por debajo de una U",
+            admision,
+        )
+
+    # Import perezoso: `estado.migracion_*` importa `nucleo.arranque` (ciclo de importación).
+    from dm_agent.estado.migracion_deteccion import (
+        ClaseStorage,
+        ErrorDeteccion,
+        diagnosticar_storage,
+    )
+
+    try:
+        diagnostico = diagnosticar_storage(raiz, campaña_id)
+    except ErrorDeteccion as exc:
+        if admision.estado is EstadoAdmision.DELEGADO_R1_06:
+            # La vía legacy tolera un target que aún no existe en disco (R1-04 §6.1); su
+            # materialización/sesión es posterior. W4 clasifica lo observable y **preserva**
+            # el handoff de R1-05 (W6) sin mutar.
+            return ResultadoReconciliacion(
+                EstadoReconciliacion.MIGRATION_REQUIRED,
+                f"legacy clase B no clasificable todavía ({exc}). "
+                + _MENSAJE_MIGRACION.format(campana=campaña_id),
+                admision,
+            )
+        return ResultadoReconciliacion(
+            EstadoReconciliacion.UNDECIDABLE,
+            f"no se pudo clasificar el storage de {campaña_id!r}: {exc}",
+            admision,
+        )
+
+    motivos = "; ".join(diagnostico.motivos)
+    if diagnostico.corrupto:
+        return ResultadoReconciliacion(
+            EstadoReconciliacion.CORRUPT,
+            "meta.json/estado_partida.json ilegible o incoherente (D4): fail-closed, sin reparación "
+            f"automática en el arranque ({motivos})",
+            admision,
+            diagnostico,
+        )
+    if diagnostico.interrupted or diagnostico.mixed_schema:
+        return ResultadoReconciliacion(
+            EstadoReconciliacion.DELEGATE_W5,
+            "migración interrumpida / mixed-schema: la adjudicación física y la reanudación son de "
+            f"W5 (journal); no se arranca ni se muta ({motivos})",
+            admision,
+            diagnostico,
+        )
+
+    # Clase B (`M` ausente, "legacy pre-existente", trunk NK12.3): la vía current no puede
+    # derivar un `M` demostrable para ninguna de las formas reales (L3 bloquea 13 campos) y la
+    # retirada del fallback es **W6** (PLAN §8-W6), no W4. El gate **clasifica** y devuelve
+    # `MIGRATION_REQUIRED` accionable; el borde decide preservar el handoff R1-05 (transitorio)
+    # o fallar según el target. `STARTUP MUST NOT MAKE HISTORY UP`: 0 escrituras.
+    if admision.estado is EstadoAdmision.DELEGADO_R1_06:
+        # Consume la adjudicación **pura** de W3 (read-only) para exponer la razón exacta
+        # (campos required no publicables). No publica, no muta.
+        from dm_agent.estado.migracion_transforms import (
+            adjudicar_campos,
+            campos_bloqueantes,
+            extraer_evidencia,
+        )
+
+        evidencia = extraer_evidencia(raiz, campaña_id, diagnostico)
+        bloqueantes = campos_bloqueantes(adjudicar_campos(evidencia))
+        return ResultadoReconciliacion(
+            EstadoReconciliacion.MIGRATION_REQUIRED,
+            f"legacy clase B sin M current ({motivos}). "
+            + _MENSAJE_MIGRACION.format(campana=campaña_id),
+            admision,
+            diagnostico,
+            None,
+            bloqueantes,
+        )
+
+    if diagnostico.unknown:
+        return ResultadoReconciliacion(
+            EstadoReconciliacion.UNDECIDABLE,
+            f"estado no clasificable de forma inequívoca: fail-closed ({motivos})",
+            admision,
+            diagnostico,
+        )
+
+    if diagnostico.clase not in (
+        ClaseStorage.L3_LEGACY_SIN_META,
+        ClaseStorage.L4_M_V1,
+        ClaseStorage.L5_M_V2_LEGACY,
+    ):
+        # Cualquier otra clase (L0/L1/L2/L8) no es de W4: R1-05 conserva la semántica.
+        return ResultadoReconciliacion(
+            EstadoReconciliacion.RECOVERY_REQUIRED,
+            f"estado {diagnostico.clase} fuera de la reconciliación legacy W4 (R1-05): {motivos}",
+            admision,
+            diagnostico,
+        )
+
+    # Precondición W3: `meta.json` de W2 válido y de la misma campaña. W4 no auto-adopta
+    # (la evidencia L3 bloquea el `M`; el surface de registro es el entry point administrativo).
+    if not (diagnostico.tiene_registro and not diagnostico.registro_corrupto):
+        return ResultadoReconciliacion(
+            EstadoReconciliacion.MIGRATION_REQUIRED,
+            f"legacy {diagnostico.clase} sin registro current (meta.json): "
+            + _MENSAJE_MIGRACION.format(campana=campaña_id),
+            admision,
+            diagnostico,
+        )
+
+    # L5: `M` v2 válido de forma con fronteras `null` (firma `001`). No se reescribe (W3
+    # `YA_ACTUAL`); no produce un estado arrancable (admisión/proyección exigen frontera
+    # confirmada). Se falla cerrado sin mutación.
+    if diagnostico.clase is ClaseStorage.L5_M_V2_LEGACY:
+        return ResultadoReconciliacion(
+            EstadoReconciliacion.RECOVERY_REQUIRED,
+            "M v2 legacy con fronteras null (ya no current): no es arrancable sin reconciliación "
+            "administrativa; el arranque normal no muta storage legacy. "
+            + _MENSAJE_MIGRACION.format(campana=campaña_id),
+            admision,
+            diagnostico,
+        )
+
+    # L4 (`M` v1): decisión **read-only** con la adjudicación pura de W3 (sin publicar). El
+    # PLAN §7.2 autoriza auto-reconciliar sólo si D2 se cumple; la transform v1→v2 produce un
+    # `M` de forma con fronteras `FORMA_V2_NULL` que la admisión/proyección de R1-05 **no**
+    # puede arrancar (frontera de narrativa `null`), luego “historia resultante demostrable”
+    # **no** se cumple: no se autoriza write en el arranque.
+    from dm_agent.estado.migracion_transforms import (
+        adjudicar_campos,
+        campos_bloqueantes,
+        extraer_evidencia,
+    )
+
+    evidencia = extraer_evidencia(raiz, campaña_id, diagnostico)
+    bloqueantes = campos_bloqueantes(adjudicar_campos(evidencia))
+    if bloqueantes:
+        return ResultadoReconciliacion(
+            EstadoReconciliacion.MIGRATION_REQUIRED,
+            "M v1 legacy sin evidencia publicable (all-or-nothing §5.7): "
+            + ", ".join(bloqueantes)
+            + ". "
+            + _MENSAJE_MIGRACION.format(campana=campaña_id),
+            admision,
+            diagnostico,
+            None,
+            bloqueantes,
+        )
+    return ResultadoReconciliacion(
+        EstadoReconciliacion.RECOVERY_REQUIRED,
+        "M v1 legacy con forma publicable, pero su transform v1→v2 deja fronteras "
+        "`FORMA_V2_NULL` no arrancables: requiere migración/reconciliación administrativa "
+        "(el arranque normal no muta storage legacy). "
+        + _MENSAJE_MIGRACION.format(campana=campaña_id),
+        admision,
+        diagnostico,
+        None,
+        (),
+    )
+
+
 # -- orquestador de la precedencia ------------------------------------------ #
 
 
@@ -544,11 +787,35 @@ def arrancar(
         )
 
     if admision.estado is EstadoAdmision.DELEGADO_R1_06:
-        # Preservación legacy (R1-06): no se repara ni se convierte nada.
-        return ResultadoArranque(EstadoArranque.READY, admision)
+        # R1-06 W4 (W4-A1=A): reconciliación legacy clase B (read-only). FB-2 sigue resolviendo
+        # el target (W6 es su owner de retirada), pero una vez resuelto, **la admisión es de
+        # W4**: sólo un `M` current re-admitido (`READY`) continúa. La clase B/L3 sin campos
+        # load-bearing demostrables produce `MIGRATION_REQUIRED` ⇒ fatal accionable, con el
+        # mismo contrato que RECOVERY_REQUIRED/UNDECIDABLE/CORRUPT/DELEGATE_W5. Separar
+        # resolución de target (selección) de admisión de storage es load-bearing.
+        reconciliacion = reconciliar_arranque(raiz, campaña_id, admision)
+        if reconciliacion.estado is not EstadoReconciliacion.READY:
+            raise ErrorArranque(reconciliacion.motivo)
+        bitacora_regenerada = reparar_proyeccion(raiz, campaña_id)
+        return ResultadoArranque(
+            EstadoArranque.READY,
+            reconciliacion.admision,
+            bitacora_regenerada=bitacora_regenerada,
+        )
 
     if admision.estado is EstadoAdmision.RECOVERY_REQUIRED:
-        raise ErrorArranque(f"RECOVERY_REQUIRED en arranque: {admision.motivo}")
+        # R1-06 W4: `M` legacy migrable o genéricamente no admitido. El gate clasifica
+        # (W1/W3, read-only); sólo `READY` (re-admisión física `ADMITIDO`) permite continuar.
+        # Cualquier otra cosa es fatal de arranque con motivo accionable (cero REPL).
+        reconciliacion = reconciliar_arranque(raiz, campaña_id, admision)
+        if reconciliacion.estado is not EstadoReconciliacion.READY:
+            raise ErrorArranque(reconciliacion.motivo)
+        bitacora_regenerada = reparar_proyeccion(raiz, campaña_id)
+        return ResultadoArranque(
+            EstadoArranque.READY,
+            reconciliacion.admision,
+            bitacora_regenerada=bitacora_regenerada,
+        )
 
     recuperados = 0
     if admision.estado is EstadoAdmision.RECUPERAR:
@@ -574,11 +841,14 @@ __all__ = [
     "ErrorArranque",
     "EstadoAdmision",
     "EstadoArranque",
+    "EstadoReconciliacion",
     "ResultadoAdmision",
     "ResultadoArranque",
+    "ResultadoReconciliacion",
     "admitir_unidad",
     "arrancar",
     "leer_m",
+    "reconciliar_arranque",
     "reparar_proyeccion",
     "ruta_campaña",
     "ruta_e",

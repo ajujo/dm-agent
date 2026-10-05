@@ -264,15 +264,15 @@ def test_la_via_persistida_no_reescribe_el_artefacto(tmp_path: Path) -> None:
 
 
 def test_la_via_legacy_no_persiste_el_artefacto(tmp_path: Path) -> None:
-    """C-10: el fallback legacy arranca **sin** crear `seleccion_campana.json` ni registrar la campaña.
+    """C-10: el fallback legacy resuelve, pero W4 **no** lo admite (W4-A1=A) ni lo persiste.
 
-    Es la excepción transitoria de §6.1: la vía legacy arranca (tolerante a no registrada) pero
-    **no** promueve la campaña a persistida ni escribe `meta.json`.
+    La vía legacy resuelve el target (tolerante a no registrada) pero el storage clase B sin
+    `M` no entra en gameplay: no promueve la campaña a persistida, no escribe `meta.json`.
     """
     _montar_legacy(tmp_path, "campana_heredada")
-    ctx = _arrancar(tmp_path, campaña_activa="campana_heredada")
+    with pytest.raises(ErrorResolucionCampaña):
+        _arrancar(tmp_path, campaña_activa="campana_heredada")
 
-    assert ctx.campaña_id == "campana_heredada"
     assert not ruta_seleccion(tmp_path).exists()
     assert not (tmp_path / "campañas" / "campana_heredada" / "meta.json").exists()
 

@@ -125,6 +125,25 @@ def _montar_legacy(storage: Path, campaña_id: str) -> None:
     (storage / "campañas" / campaña_id / "fichas").mkdir(parents=True, exist_ok=True)
 
 
+def _inicializar(storage: Path, campaña_id: str) -> None:
+    """Bootstrapea la campaña (M v2 + sesión inicial) para dejarla CURRENT (admitida).
+
+    W4-A1=A: una campaña registrada sin `M` y con historia ya no pasa el gate de admisión
+    (clase B). Los tests cuyo contrato es el **aviso de sesión histórica** (W6) necesitan
+    una campaña current para llegar al borde; se bootstrapea antes de sembrar la sesión.
+    """
+    from dm_agent.estado.coordinador import (
+        CoordinadorUnidad,
+        EjecutorReplayReal,
+        bootstrap_clase_a,
+    )
+
+    co = CoordinadorUnidad(
+        storage, campaña_id, ejecutor_replay=EjecutorReplayReal(storage, campaña_id)
+    )
+    bootstrap_clase_a(co, timestamp="2026-01-01T00:00:00+00:00")
+
+
 def _arrancar(tmp_path: Path, **kwargs: object) -> SesionInteractiva:
     """Construye `SesionInteractiva` con dirs inyectados; sin red, sin config del repo."""
     return SesionInteractiva(
@@ -138,15 +157,22 @@ def _arrancar(tmp_path: Path, **kwargs: object) -> SesionInteractiva:
     )
 
 
-def _arrancar_capturando(tmp_path: Path, **kwargs: object) -> tuple[SesionInteractiva, str]:
+def _arrancar_capturando(tmp_path: Path, **kwargs: object) -> tuple[SesionInteractiva | None, str]:
     """Construye el borde capturando stderr (construcción a nivel de objeto, sin CLI).
 
     Devuelve `(ctx, stderr)`. Se usa `redirect_stderr` porque aquí se construye el objeto
     directamente, no se pasa por `cli.main` (donde `capsys` capturaría igual).
+
+    R1-06 W4 (W4-A1=A): una campaña legacy sin `M` (clase B) ya **no** se admite. El aviso
+    de resolución legacy se emite y después el gate falla cerrado. Se captura el fatal y se
+    devuelve `None` como `ctx`, para que el test asierte aviso + no admisión.
     """
     err = StringIO()
-    with redirect_stderr(err):
-        ctx = _arrancar(tmp_path, **kwargs)
+    try:
+        with redirect_stderr(err):
+            ctx: SesionInteractiva | None = _arrancar(tmp_path, **kwargs)
+    except ErrorResolucionCampaña:
+        return None, err.getvalue()
     return ctx, err.getvalue()
 
 
@@ -169,7 +195,7 @@ def test_legacy_ganador_avisa_por_stderr_con_los_cuatro_literales(tmp_path: Path
 
     ctx, err = _arrancar_capturando(tmp_path, campaña_activa=LEGACY)
 
-    assert ctx.campaña_id == LEGACY
+    assert ctx is None, "W4-A1=A: la clase B sin M no entra en gameplay"
     for literal in LITERALES_EXIGIDOS:
         assert literal in err, f"el aviso no contiene el literal exigido {literal!r}: {err!r}"
 
@@ -186,7 +212,7 @@ def test_legacy_no_registrada_avisa_del_diagnostico_de_registro(tmp_path: Path) 
 
     ctx, err = _arrancar_capturando(tmp_path, campaña_activa=LEGACY)
 
-    assert ctx.campaña_id == LEGACY, "la vía legacy debe seguir arrancando (tolerante)"
+    assert ctx is None, "W4-A1=A: la resolución legacy no admite un storage clase B sin M"
     assert "no está registrada" in err, f"falta el diagnóstico de no registrada: {err!r}"
     assert "R1-06" in err, f"el diagnóstico debe citar la migración (R1-06): {err!r}"
     # El aviso base sigue presente junto al diagnóstico (no lo sustituye).
@@ -327,9 +353,10 @@ def test_legacy_no_persiste_ni_muta_nada(tmp_path: Path) -> None:
     proyecto_antes = (config / "proyecto.json").read_bytes()
     meta = tmp_path / "campañas" / LEGACY / "meta.json"
 
-    ctx = SesionInteractiva(config_dir=config, http_client=_SinRed(), storage_dir=tmp_path)
+    # W4-A1=A: la vía legacy resuelve el target pero NO lo admite (clase B sin `M`).
+    with pytest.raises(ErrorResolucionCampaña):
+        SesionInteractiva(config_dir=config, http_client=_SinRed(), storage_dir=tmp_path)
 
-    assert ctx.campaña_id == LEGACY
     assert not ruta_seleccion(tmp_path).exists(), "la vía legacy creó seleccion_campana.json"
     assert not meta.exists(), "la vía legacy creó/registró meta.json"
     assert (config / "proyecto.json").read_bytes() == proyecto_antes, (
@@ -361,7 +388,7 @@ def test_el_aviso_va_a_stderr_y_no_a_stdout(
         _monkeypatch_restaurar()
 
     capturado = capsys.readouterr()
-    assert codigo == 0
+    assert codigo == 2, "W4-A1=A: la clase B sin M no arranca (fatal accionable, sin REPL)"
     assert MARCADOR_AVISO_LEGACY in capturado.err, (
         f"el aviso debía estar en stderr: {(capturado.err or '')[:200]!r}"
     )
@@ -409,15 +436,18 @@ def test_el_aviso_legacy_no_se_confunde_con_el_de_sesion_historica_de_w6(
     sesión pre-R1-04). Y continuar una sesión histórica con una campaña **resuelta por explícita** no
     emite el aviso de W7. Se comprueba que ninguno de los dos se dispara por la causa del otro.
     """
-    # (a) construcción legacy: aviso de W7 sí, aviso de W6 no (W6 solo sale al continuar).
+    # (a) construcción legacy: aviso de W7 sí, aviso de W6 no; y el gate no admite clase B.
     _montar_legacy(tmp_path, LEGACY)
     ctx, err = _arrancar_capturando(tmp_path, campaña_activa=LEGACY)
+    assert ctx is None, "W4-A1=A: la clase B sin M no entra en gameplay"
     assert MARCADOR_AVISO_LEGACY in err
     assert "no registra campaña" not in err, "el aviso de W6 no debe salir en la construcción"
 
     # (b) continuar una sesión histórica con campaña resuelta por **explícita** (vía no-legacy):
-    #     sale el aviso de W6, pero **no** el de W7.
+    #     sale el aviso de W6, pero **no** el de W7. La campaña debe ser CURRENT (con M) para
+    #     que el gate la admita; el aviso de sesión histórica vive en `continuar_ultima`.
     _registrar(tmp_path, REGISTRADA)
+    _inicializar(tmp_path, REGISTRADA)
     historica = Sesion.crear(tmp_path / "sesiones", id="s-historica")
     historica.registrar_usuario("turno viejo")
     ctx2 = _arrancar(tmp_path, campaña=REGISTRADA, campaña_activa=LEGACY)
@@ -456,7 +486,7 @@ def test_el_aviso_legacy_sale_tambien_con_nueva_y_continuar(tmp_path: Path) -> N
                 codigo = cli.main(flag)
         finally:
             _monkeypatch_restaurar()
-        assert codigo == 0, f"`{flag[0]}` debía arrancar por legacy: rc={codigo}"
+        assert codigo == 2, f"`{flag[0]}` debía fallar cerrado (W4-A1=A): rc={codigo}"
         assert MARCADOR_AVISO_LEGACY in err.getvalue(), (
             f"el aviso legacy debía salir con `{flag[0]}`: {err.getvalue()!r}"
         )

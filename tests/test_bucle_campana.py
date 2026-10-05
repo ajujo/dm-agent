@@ -124,6 +124,24 @@ def _registrar(storage: Path, campaña_id: str) -> None:
     gestor.escribir_meta_por_texto(campaña_id, texto_meta_persistido(campaña))
 
 
+def _inicializar(storage: Path, campaña_id: str) -> None:
+    """Bootstrapea la campaña (M v2 + sesión inicial) para dejarla CURRENT (admitida).
+
+    W4-A1=A: una campaña registrada sin `M` (clase B) ya no pasa el gate de admisión. Los
+    contratos de estabilidad de campaña/sesión necesitan una campaña current.
+    """
+    from dm_agent.estado.coordinador import (
+        CoordinadorUnidad,
+        EjecutorReplayReal,
+        bootstrap_clase_a,
+    )
+
+    co = CoordinadorUnidad(
+        storage, campaña_id, ejecutor_replay=EjecutorReplayReal(storage, campaña_id)
+    )
+    bootstrap_clase_a(co, timestamp="2026-01-01T00:00:00+00:00")
+
+
 def _arrancar(tmp_path: Path, **kwargs: object) -> SesionInteractiva:
     """Construye `SesionInteractiva` con dirs inyectados; sin red, sin config del repo."""
     return SesionInteractiva(
@@ -414,9 +432,12 @@ def test_t_cli_4_continuar_no_cambia_la_campana_resuelta(tmp_path: Path) -> None
 def test_t_cli_4_la_campana_resuelta_por_config_no_la_mueve_nueva_sesion(tmp_path: Path) -> None:
     """T-CLI-4: sin `--campaña`, la campaña resuelta por config (paso 3) tampoco la mueve `--nueva`.
 
-    El id lo decide el resolver en el arranque (aquí por la vía legacy de `campaña_activa`); crear
-    una sesión después no lo re-resuelve ni lo cambia.
+    El id lo decide el resolver en el arranque (aquí por la vía legacy de `campaña_activa`);
+    crear una sesión después no lo re-resuelve ni lo cambia. La campaña es CURRENT (con `M`)
+    para que W4 la admita: la resolución legacy no basta (W4-A1=A).
     """
+    _registrar(tmp_path, REGISTRADA)
+    _inicializar(tmp_path, REGISTRADA)
     ctx = _arrancar(tmp_path, campaña_activa=REGISTRADA)
 
     assert ctx.campaña_id == REGISTRADA
