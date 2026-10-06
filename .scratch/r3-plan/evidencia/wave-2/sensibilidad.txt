@@ -1,0 +1,50 @@
+### SENSIBILIDAD W2 — mutantes sobre copias aisladas (/tmp/w2-sens, fuera del repo) ###
+Cada mutante altera UN dato del catálogo; se corre el test focal del worktree (vía copia).
+
+== control src-base ==
+15 passed in 0.10s
+
+== m1 ==
+FAILED tests/test_catalogo_contenido.py::test_identidad_de_lanzador_source_backed
+FAILED tests/test_catalogo_contenido.py::test_clase_lanzadora_no_materializa_conjuros
+FAILED tests/test_catalogo_contenido.py::test_paquete_ca_source_backed - KeyE...
+FAILED tests/test_catalogo_contenido.py::test_equipo_inicial_source_backed - ...
+FAILED tests/test_catalogo_contenido.py::test_sugerencia_atributos_source_backed
+7 failed, 8 passed in 0.12s
+
+== m2 ==
+FAILED tests/test_catalogo_contenido.py::test_ids_exactos_de_clases_especies_y_trasfondos
+FAILED tests/test_catalogo_contenido.py::test_paladin_no_es_un_integrado_distribuido
+2 failed, 13 passed in 0.11s
+
+== m3 ==
+FAILED tests/test_catalogo_contenido.py::test_dado_golpe_source_backed - Asse...
+1 failed, 14 passed in 0.11s
+
+== m4 ==
+FAILED tests/test_catalogo_contenido.py::test_equipo_inicial_source_backed - ...
+1 failed, 14 passed in 0.11s
+
+== m5 ==
+FAILED tests/test_catalogo_contenido.py::test_sugerencia_atributos_source_backed
+FAILED tests/test_catalogo_contenido.py::test_entradas_sin_metadata_de_fuente
+FAILED tests/test_catalogo_contenido.py::test_sin_claves_de_mecanica_r4 - dm_...
+FAILED tests/test_catalogo_contenido.py::test_descripciones_presentes_y_no_vacias
+FAILED tests/test_catalogo_contenido.py::test_carga_determinista - dm_agent.p...
+15 failed in 0.18s
+
+== m6 ==
+FAILED tests/test_catalogo_contenido.py::test_sugerencia_atributos_source_backed
+FAILED tests/test_catalogo_contenido.py::test_entradas_sin_metadata_de_fuente
+FAILED tests/test_catalogo_contenido.py::test_sin_claves_de_mecanica_r4 - dm_...
+FAILED tests/test_catalogo_contenido.py::test_descripciones_presentes_y_no_vacias
+FAILED tests/test_catalogo_contenido.py::test_carga_determinista - dm_agent.p...
+15 failed in 0.17s
+
+== m7 ==
+FAILED tests/test_catalogo_contenido.py::test_fuente_exacta_a_nivel_de_catalogo
+1 failed, 14 passed in 0.11s
+
+== m8 ==
+FAILED tests/test_catalogo_contenido.py::test_paquete_ca_source_backed - asse...
+1 failed, 14 passed in 0.11s

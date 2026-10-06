@@ -1,0 +1,456 @@
+$ PYTHONPATH=src pytest -q tests/test_catalogo_contenido.py
+FFFFFFFFFFFFFFF                                                          [100%]
+=================================== FAILURES ===================================
+__________________ test_catalogo_real_carga_como_un_catalogo ___________________
+
+    def test_catalogo_real_carga_como_un_catalogo() -> None:
+>       catalogo = _catalogo()
+                   ^^^^^^^^^^^
+
+tests/test_catalogo_contenido.py:137: 
+_ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ 
+tests/test_catalogo_contenido.py:109: in _catalogo
+    return cargar_catalogo()
+           ^^^^^^^^^^^^^^^^^
+src/dm_agent/personaje/catalogo.py:102: in cargar_catalogo
+    crudo_clases = _leer_json(ruta_clases)
+                   ^^^^^^^^^^^^^^^^^^^^^^^
+_ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ 
+
+ruta = PosixPath('/home/ajujo/Lab/Workspace/dm-agent-r3-w2/compendio/srd_5.2.1/clases.json')
+
+    def _leer_json(ruta: Path) -> object:
+        """Lee `ruta` como JSON traduciendo cualquier fallo a `ErrorCatalogo`.
+    
+        `UnicodeDecodeError` entra en el mismo error que `JSONDecodeError`: el error de
+        dominio es "no puedo leer esto", y el tipo de excepción de Python es un detalle.
+        """
+        if not ruta.is_file():
+>           raise ErrorCatalogo(f"falta el fichero de catálogo: {ruta}")
+E           dm_agent.personaje.catalogo.ErrorCatalogo: falta el fichero de catálogo: /home/ajujo/Lab/Workspace/dm-agent-r3-w2/compendio/srd_5.2.1/clases.json
+
+src/dm_agent/personaje/catalogo.py:53: ErrorCatalogo
+____________________ test_fuente_exacta_a_nivel_de_catalogo ____________________
+
+    def test_fuente_exacta_a_nivel_de_catalogo() -> None:
+>       fuente = _catalogo().fuente
+                 ^^^^^^^^^^^
+
+tests/test_catalogo_contenido.py:143: 
+_ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ 
+tests/test_catalogo_contenido.py:109: in _catalogo
+    return cargar_catalogo()
+           ^^^^^^^^^^^^^^^^^
+src/dm_agent/personaje/catalogo.py:102: in cargar_catalogo
+    crudo_clases = _leer_json(ruta_clases)
+                   ^^^^^^^^^^^^^^^^^^^^^^^
+_ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ 
+
+ruta = PosixPath('/home/ajujo/Lab/Workspace/dm-agent-r3-w2/compendio/srd_5.2.1/clases.json')
+
+    def _leer_json(ruta: Path) -> object:
+        """Lee `ruta` como JSON traduciendo cualquier fallo a `ErrorCatalogo`.
+    
+        `UnicodeDecodeError` entra en el mismo error que `JSONDecodeError`: el error de
+        dominio es "no puedo leer esto", y el tipo de excepción de Python es un detalle.
+        """
+        if not ruta.is_file():
+>           raise ErrorCatalogo(f"falta el fichero de catálogo: {ruta}")
+E           dm_agent.personaje.catalogo.ErrorCatalogo: falta el fichero de catálogo: /home/ajujo/Lab/Workspace/dm-agent-r3-w2/compendio/srd_5.2.1/clases.json
+
+src/dm_agent/personaje/catalogo.py:53: ErrorCatalogo
+_______________ test_ids_exactos_de_clases_especies_y_trasfondos _______________
+
+    def test_ids_exactos_de_clases_especies_y_trasfondos() -> None:
+>       catalogo = _catalogo()
+                   ^^^^^^^^^^^
+
+tests/test_catalogo_contenido.py:155: 
+_ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ 
+tests/test_catalogo_contenido.py:109: in _catalogo
+    return cargar_catalogo()
+           ^^^^^^^^^^^^^^^^^
+src/dm_agent/personaje/catalogo.py:102: in cargar_catalogo
+    crudo_clases = _leer_json(ruta_clases)
+                   ^^^^^^^^^^^^^^^^^^^^^^^
+_ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ 
+
+ruta = PosixPath('/home/ajujo/Lab/Workspace/dm-agent-r3-w2/compendio/srd_5.2.1/clases.json')
+
+    def _leer_json(ruta: Path) -> object:
+        """Lee `ruta` como JSON traduciendo cualquier fallo a `ErrorCatalogo`.
+    
+        `UnicodeDecodeError` entra en el mismo error que `JSONDecodeError`: el error de
+        dominio es "no puedo leer esto", y el tipo de excepción de Python es un detalle.
+        """
+        if not ruta.is_file():
+>           raise ErrorCatalogo(f"falta el fichero de catálogo: {ruta}")
+E           dm_agent.personaje.catalogo.ErrorCatalogo: falta el fichero de catálogo: /home/ajujo/Lab/Workspace/dm-agent-r3-w2/compendio/srd_5.2.1/clases.json
+
+src/dm_agent/personaje/catalogo.py:53: ErrorCatalogo
+_________________ test_paladin_no_es_un_integrado_distribuido __________________
+
+    def test_paladin_no_es_un_integrado_distribuido() -> None:
+>       catalogo = _catalogo()
+                   ^^^^^^^^^^^
+
+tests/test_catalogo_contenido.py:162: 
+_ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ 
+tests/test_catalogo_contenido.py:109: in _catalogo
+    return cargar_catalogo()
+           ^^^^^^^^^^^^^^^^^
+src/dm_agent/personaje/catalogo.py:102: in cargar_catalogo
+    crudo_clases = _leer_json(ruta_clases)
+                   ^^^^^^^^^^^^^^^^^^^^^^^
+_ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ 
+
+ruta = PosixPath('/home/ajujo/Lab/Workspace/dm-agent-r3-w2/compendio/srd_5.2.1/clases.json')
+
+    def _leer_json(ruta: Path) -> object:
+        """Lee `ruta` como JSON traduciendo cualquier fallo a `ErrorCatalogo`.
+    
+        `UnicodeDecodeError` entra en el mismo error que `JSONDecodeError`: el error de
+        dominio es "no puedo leer esto", y el tipo de excepción de Python es un detalle.
+        """
+        if not ruta.is_file():
+>           raise ErrorCatalogo(f"falta el fichero de catálogo: {ruta}")
+E           dm_agent.personaje.catalogo.ErrorCatalogo: falta el fichero de catálogo: /home/ajujo/Lab/Workspace/dm-agent-r3-w2/compendio/srd_5.2.1/clases.json
+
+src/dm_agent/personaje/catalogo.py:53: ErrorCatalogo
+________________________ test_dado_golpe_source_backed _________________________
+
+    def test_dado_golpe_source_backed() -> None:
+>       por_id = _por_id(_catalogo().clases)
+                         ^^^^^^^^^^^
+
+tests/test_catalogo_contenido.py:170: 
+_ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ 
+tests/test_catalogo_contenido.py:109: in _catalogo
+    return cargar_catalogo()
+           ^^^^^^^^^^^^^^^^^
+src/dm_agent/personaje/catalogo.py:102: in cargar_catalogo
+    crudo_clases = _leer_json(ruta_clases)
+                   ^^^^^^^^^^^^^^^^^^^^^^^
+_ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ 
+
+ruta = PosixPath('/home/ajujo/Lab/Workspace/dm-agent-r3-w2/compendio/srd_5.2.1/clases.json')
+
+    def _leer_json(ruta: Path) -> object:
+        """Lee `ruta` como JSON traduciendo cualquier fallo a `ErrorCatalogo`.
+    
+        `UnicodeDecodeError` entra en el mismo error que `JSONDecodeError`: el error de
+        dominio es "no puedo leer esto", y el tipo de excepción de Python es un detalle.
+        """
+        if not ruta.is_file():
+>           raise ErrorCatalogo(f"falta el fichero de catálogo: {ruta}")
+E           dm_agent.personaje.catalogo.ErrorCatalogo: falta el fichero de catálogo: /home/ajujo/Lab/Workspace/dm-agent-r3-w2/compendio/srd_5.2.1/clases.json
+
+src/dm_agent/personaje/catalogo.py:53: ErrorCatalogo
+___________________ test_identidad_de_lanzador_source_backed ___________________
+
+    def test_identidad_de_lanzador_source_backed() -> None:
+>       por_id = _por_id(_catalogo().clases)
+                         ^^^^^^^^^^^
+
+tests/test_catalogo_contenido.py:176: 
+_ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ 
+tests/test_catalogo_contenido.py:109: in _catalogo
+    return cargar_catalogo()
+           ^^^^^^^^^^^^^^^^^
+src/dm_agent/personaje/catalogo.py:102: in cargar_catalogo
+    crudo_clases = _leer_json(ruta_clases)
+                   ^^^^^^^^^^^^^^^^^^^^^^^
+_ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ 
+
+ruta = PosixPath('/home/ajujo/Lab/Workspace/dm-agent-r3-w2/compendio/srd_5.2.1/clases.json')
+
+    def _leer_json(ruta: Path) -> object:
+        """Lee `ruta` como JSON traduciendo cualquier fallo a `ErrorCatalogo`.
+    
+        `UnicodeDecodeError` entra en el mismo error que `JSONDecodeError`: el error de
+        dominio es "no puedo leer esto", y el tipo de excepción de Python es un detalle.
+        """
+        if not ruta.is_file():
+>           raise ErrorCatalogo(f"falta el fichero de catálogo: {ruta}")
+E           dm_agent.personaje.catalogo.ErrorCatalogo: falta el fichero de catálogo: /home/ajujo/Lab/Workspace/dm-agent-r3-w2/compendio/srd_5.2.1/clases.json
+
+src/dm_agent/personaje/catalogo.py:53: ErrorCatalogo
+_________________ test_clase_lanzadora_no_materializa_conjuros _________________
+
+    def test_clase_lanzadora_no_materializa_conjuros() -> None:
+>       por_id = _por_id(_catalogo().clases)
+                         ^^^^^^^^^^^
+
+tests/test_catalogo_contenido.py:182: 
+_ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ 
+tests/test_catalogo_contenido.py:109: in _catalogo
+    return cargar_catalogo()
+           ^^^^^^^^^^^^^^^^^
+src/dm_agent/personaje/catalogo.py:102: in cargar_catalogo
+    crudo_clases = _leer_json(ruta_clases)
+                   ^^^^^^^^^^^^^^^^^^^^^^^
+_ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ 
+
+ruta = PosixPath('/home/ajujo/Lab/Workspace/dm-agent-r3-w2/compendio/srd_5.2.1/clases.json')
+
+    def _leer_json(ruta: Path) -> object:
+        """Lee `ruta` como JSON traduciendo cualquier fallo a `ErrorCatalogo`.
+    
+        `UnicodeDecodeError` entra en el mismo error que `JSONDecodeError`: el error de
+        dominio es "no puedo leer esto", y el tipo de excepción de Python es un detalle.
+        """
+        if not ruta.is_file():
+>           raise ErrorCatalogo(f"falta el fichero de catálogo: {ruta}")
+E           dm_agent.personaje.catalogo.ErrorCatalogo: falta el fichero de catálogo: /home/ajujo/Lab/Workspace/dm-agent-r3-w2/compendio/srd_5.2.1/clases.json
+
+src/dm_agent/personaje/catalogo.py:53: ErrorCatalogo
+________________________ test_paquete_ca_source_backed _________________________
+
+    def test_paquete_ca_source_backed() -> None:
+>       por_id = _por_id(_catalogo().clases)
+                         ^^^^^^^^^^^
+
+tests/test_catalogo_contenido.py:189: 
+_ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ 
+tests/test_catalogo_contenido.py:109: in _catalogo
+    return cargar_catalogo()
+           ^^^^^^^^^^^^^^^^^
+src/dm_agent/personaje/catalogo.py:102: in cargar_catalogo
+    crudo_clases = _leer_json(ruta_clases)
+                   ^^^^^^^^^^^^^^^^^^^^^^^
+_ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ 
+
+ruta = PosixPath('/home/ajujo/Lab/Workspace/dm-agent-r3-w2/compendio/srd_5.2.1/clases.json')
+
+    def _leer_json(ruta: Path) -> object:
+        """Lee `ruta` como JSON traduciendo cualquier fallo a `ErrorCatalogo`.
+    
+        `UnicodeDecodeError` entra en el mismo error que `JSONDecodeError`: el error de
+        dominio es "no puedo leer esto", y el tipo de excepción de Python es un detalle.
+        """
+        if not ruta.is_file():
+>           raise ErrorCatalogo(f"falta el fichero de catálogo: {ruta}")
+E           dm_agent.personaje.catalogo.ErrorCatalogo: falta el fichero de catálogo: /home/ajujo/Lab/Workspace/dm-agent-r3-w2/compendio/srd_5.2.1/clases.json
+
+src/dm_agent/personaje/catalogo.py:53: ErrorCatalogo
+______________________ test_equipo_inicial_source_backed _______________________
+
+    def test_equipo_inicial_source_backed() -> None:
+>       por_id = _por_id(_catalogo().clases)
+                         ^^^^^^^^^^^
+
+tests/test_catalogo_contenido.py:200: 
+_ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ 
+tests/test_catalogo_contenido.py:109: in _catalogo
+    return cargar_catalogo()
+           ^^^^^^^^^^^^^^^^^
+src/dm_agent/personaje/catalogo.py:102: in cargar_catalogo
+    crudo_clases = _leer_json(ruta_clases)
+                   ^^^^^^^^^^^^^^^^^^^^^^^
+_ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ 
+
+ruta = PosixPath('/home/ajujo/Lab/Workspace/dm-agent-r3-w2/compendio/srd_5.2.1/clases.json')
+
+    def _leer_json(ruta: Path) -> object:
+        """Lee `ruta` como JSON traduciendo cualquier fallo a `ErrorCatalogo`.
+    
+        `UnicodeDecodeError` entra en el mismo error que `JSONDecodeError`: el error de
+        dominio es "no puedo leer esto", y el tipo de excepción de Python es un detalle.
+        """
+        if not ruta.is_file():
+>           raise ErrorCatalogo(f"falta el fichero de catálogo: {ruta}")
+E           dm_agent.personaje.catalogo.ErrorCatalogo: falta el fichero de catálogo: /home/ajujo/Lab/Workspace/dm-agent-r3-w2/compendio/srd_5.2.1/clases.json
+
+src/dm_agent/personaje/catalogo.py:53: ErrorCatalogo
+_____________________ test_objeto_id_unico_en_cada_paquete _____________________
+
+    def test_objeto_id_unico_en_cada_paquete() -> None:
+>       for clase in _catalogo().clases:
+                     ^^^^^^^^^^^
+
+tests/test_catalogo_contenido.py:210: 
+_ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ 
+tests/test_catalogo_contenido.py:109: in _catalogo
+    return cargar_catalogo()
+           ^^^^^^^^^^^^^^^^^
+src/dm_agent/personaje/catalogo.py:102: in cargar_catalogo
+    crudo_clases = _leer_json(ruta_clases)
+                   ^^^^^^^^^^^^^^^^^^^^^^^
+_ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ 
+
+ruta = PosixPath('/home/ajujo/Lab/Workspace/dm-agent-r3-w2/compendio/srd_5.2.1/clases.json')
+
+    def _leer_json(ruta: Path) -> object:
+        """Lee `ruta` como JSON traduciendo cualquier fallo a `ErrorCatalogo`.
+    
+        `UnicodeDecodeError` entra en el mismo error que `JSONDecodeError`: el error de
+        dominio es "no puedo leer esto", y el tipo de excepción de Python es un detalle.
+        """
+        if not ruta.is_file():
+>           raise ErrorCatalogo(f"falta el fichero de catálogo: {ruta}")
+E           dm_agent.personaje.catalogo.ErrorCatalogo: falta el fichero de catálogo: /home/ajujo/Lab/Workspace/dm-agent-r3-w2/compendio/srd_5.2.1/clases.json
+
+src/dm_agent/personaje/catalogo.py:53: ErrorCatalogo
+___________________ test_sugerencia_atributos_source_backed ____________________
+
+    def test_sugerencia_atributos_source_backed() -> None:
+>       por_id = _por_id(_catalogo().clases)
+                         ^^^^^^^^^^^
+
+tests/test_catalogo_contenido.py:216: 
+_ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ 
+tests/test_catalogo_contenido.py:109: in _catalogo
+    return cargar_catalogo()
+           ^^^^^^^^^^^^^^^^^
+src/dm_agent/personaje/catalogo.py:102: in cargar_catalogo
+    crudo_clases = _leer_json(ruta_clases)
+                   ^^^^^^^^^^^^^^^^^^^^^^^
+_ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ 
+
+ruta = PosixPath('/home/ajujo/Lab/Workspace/dm-agent-r3-w2/compendio/srd_5.2.1/clases.json')
+
+    def _leer_json(ruta: Path) -> object:
+        """Lee `ruta` como JSON traduciendo cualquier fallo a `ErrorCatalogo`.
+    
+        `UnicodeDecodeError` entra en el mismo error que `JSONDecodeError`: el error de
+        dominio es "no puedo leer esto", y el tipo de excepción de Python es un detalle.
+        """
+        if not ruta.is_file():
+>           raise ErrorCatalogo(f"falta el fichero de catálogo: {ruta}")
+E           dm_agent.personaje.catalogo.ErrorCatalogo: falta el fichero de catálogo: /home/ajujo/Lab/Workspace/dm-agent-r3-w2/compendio/srd_5.2.1/clases.json
+
+src/dm_agent/personaje/catalogo.py:53: ErrorCatalogo
+_____________________ test_entradas_sin_metadata_de_fuente _____________________
+
+    def test_entradas_sin_metadata_de_fuente() -> None:
+>       catalogo = _catalogo()
+                   ^^^^^^^^^^^
+
+tests/test_catalogo_contenido.py:233: 
+_ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ 
+tests/test_catalogo_contenido.py:109: in _catalogo
+    return cargar_catalogo()
+           ^^^^^^^^^^^^^^^^^
+src/dm_agent/personaje/catalogo.py:102: in cargar_catalogo
+    crudo_clases = _leer_json(ruta_clases)
+                   ^^^^^^^^^^^^^^^^^^^^^^^
+_ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ 
+
+ruta = PosixPath('/home/ajujo/Lab/Workspace/dm-agent-r3-w2/compendio/srd_5.2.1/clases.json')
+
+    def _leer_json(ruta: Path) -> object:
+        """Lee `ruta` como JSON traduciendo cualquier fallo a `ErrorCatalogo`.
+    
+        `UnicodeDecodeError` entra en el mismo error que `JSONDecodeError`: el error de
+        dominio es "no puedo leer esto", y el tipo de excepción de Python es un detalle.
+        """
+        if not ruta.is_file():
+>           raise ErrorCatalogo(f"falta el fichero de catálogo: {ruta}")
+E           dm_agent.personaje.catalogo.ErrorCatalogo: falta el fichero de catálogo: /home/ajujo/Lab/Workspace/dm-agent-r3-w2/compendio/srd_5.2.1/clases.json
+
+src/dm_agent/personaje/catalogo.py:53: ErrorCatalogo
+________________________ test_sin_claves_de_mecanica_r4 ________________________
+
+    def test_sin_claves_de_mecanica_r4() -> None:
+>       claves = _claves(_catalogo().model_dump())
+                         ^^^^^^^^^^^
+
+tests/test_catalogo_contenido.py:239: 
+_ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ 
+tests/test_catalogo_contenido.py:109: in _catalogo
+    return cargar_catalogo()
+           ^^^^^^^^^^^^^^^^^
+src/dm_agent/personaje/catalogo.py:102: in cargar_catalogo
+    crudo_clases = _leer_json(ruta_clases)
+                   ^^^^^^^^^^^^^^^^^^^^^^^
+_ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ 
+
+ruta = PosixPath('/home/ajujo/Lab/Workspace/dm-agent-r3-w2/compendio/srd_5.2.1/clases.json')
+
+    def _leer_json(ruta: Path) -> object:
+        """Lee `ruta` como JSON traduciendo cualquier fallo a `ErrorCatalogo`.
+    
+        `UnicodeDecodeError` entra en el mismo error que `JSONDecodeError`: el error de
+        dominio es "no puedo leer esto", y el tipo de excepción de Python es un detalle.
+        """
+        if not ruta.is_file():
+>           raise ErrorCatalogo(f"falta el fichero de catálogo: {ruta}")
+E           dm_agent.personaje.catalogo.ErrorCatalogo: falta el fichero de catálogo: /home/ajujo/Lab/Workspace/dm-agent-r3-w2/compendio/srd_5.2.1/clases.json
+
+src/dm_agent/personaje/catalogo.py:53: ErrorCatalogo
+___________________ test_descripciones_presentes_y_no_vacias ___________________
+
+    def test_descripciones_presentes_y_no_vacias() -> None:
+>       catalogo = _catalogo()
+                   ^^^^^^^^^^^
+
+tests/test_catalogo_contenido.py:244: 
+_ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ 
+tests/test_catalogo_contenido.py:109: in _catalogo
+    return cargar_catalogo()
+           ^^^^^^^^^^^^^^^^^
+src/dm_agent/personaje/catalogo.py:102: in cargar_catalogo
+    crudo_clases = _leer_json(ruta_clases)
+                   ^^^^^^^^^^^^^^^^^^^^^^^
+_ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ 
+
+ruta = PosixPath('/home/ajujo/Lab/Workspace/dm-agent-r3-w2/compendio/srd_5.2.1/clases.json')
+
+    def _leer_json(ruta: Path) -> object:
+        """Lee `ruta` como JSON traduciendo cualquier fallo a `ErrorCatalogo`.
+    
+        `UnicodeDecodeError` entra en el mismo error que `JSONDecodeError`: el error de
+        dominio es "no puedo leer esto", y el tipo de excepción de Python es un detalle.
+        """
+        if not ruta.is_file():
+>           raise ErrorCatalogo(f"falta el fichero de catálogo: {ruta}")
+E           dm_agent.personaje.catalogo.ErrorCatalogo: falta el fichero de catálogo: /home/ajujo/Lab/Workspace/dm-agent-r3-w2/compendio/srd_5.2.1/clases.json
+
+src/dm_agent/personaje/catalogo.py:53: ErrorCatalogo
+___________________________ test_carga_determinista ____________________________
+
+    def test_carga_determinista() -> None:
+>       primero = _catalogo().model_dump()
+                  ^^^^^^^^^^^
+
+tests/test_catalogo_contenido.py:253: 
+_ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ 
+tests/test_catalogo_contenido.py:109: in _catalogo
+    return cargar_catalogo()
+           ^^^^^^^^^^^^^^^^^
+src/dm_agent/personaje/catalogo.py:102: in cargar_catalogo
+    crudo_clases = _leer_json(ruta_clases)
+                   ^^^^^^^^^^^^^^^^^^^^^^^
+_ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ 
+
+ruta = PosixPath('/home/ajujo/Lab/Workspace/dm-agent-r3-w2/compendio/srd_5.2.1/clases.json')
+
+    def _leer_json(ruta: Path) -> object:
+        """Lee `ruta` como JSON traduciendo cualquier fallo a `ErrorCatalogo`.
+    
+        `UnicodeDecodeError` entra en el mismo error que `JSONDecodeError`: el error de
+        dominio es "no puedo leer esto", y el tipo de excepción de Python es un detalle.
+        """
+        if not ruta.is_file():
+>           raise ErrorCatalogo(f"falta el fichero de catálogo: {ruta}")
+E           dm_agent.personaje.catalogo.ErrorCatalogo: falta el fichero de catálogo: /home/ajujo/Lab/Workspace/dm-agent-r3-w2/compendio/srd_5.2.1/clases.json
+
+src/dm_agent/personaje/catalogo.py:53: ErrorCatalogo
+=========================== short test summary info ============================
+FAILED tests/test_catalogo_contenido.py::test_catalogo_real_carga_como_un_catalogo
+FAILED tests/test_catalogo_contenido.py::test_fuente_exacta_a_nivel_de_catalogo
+FAILED tests/test_catalogo_contenido.py::test_ids_exactos_de_clases_especies_y_trasfondos
+FAILED tests/test_catalogo_contenido.py::test_paladin_no_es_un_integrado_distribuido
+FAILED tests/test_catalogo_contenido.py::test_dado_golpe_source_backed - dm_a...
+FAILED tests/test_catalogo_contenido.py::test_identidad_de_lanzador_source_backed
+FAILED tests/test_catalogo_contenido.py::test_clase_lanzadora_no_materializa_conjuros
+FAILED tests/test_catalogo_contenido.py::test_paquete_ca_source_backed - dm_a...
+FAILED tests/test_catalogo_contenido.py::test_equipo_inicial_source_backed - ...
+FAILED tests/test_catalogo_contenido.py::test_objeto_id_unico_en_cada_paquete
+FAILED tests/test_catalogo_contenido.py::test_sugerencia_atributos_source_backed
+FAILED tests/test_catalogo_contenido.py::test_entradas_sin_metadata_de_fuente
+FAILED tests/test_catalogo_contenido.py::test_sin_claves_de_mecanica_r4 - dm_...
+FAILED tests/test_catalogo_contenido.py::test_descripciones_presentes_y_no_vacias
+FAILED tests/test_catalogo_contenido.py::test_carga_determinista - dm_agent.p...
+15 failed in 0.17s
+rc=1

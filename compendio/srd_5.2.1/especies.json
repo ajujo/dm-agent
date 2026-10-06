@@ -1,0 +1,24 @@
+{
+  "especies": [
+    {
+      "id": "human",
+      "nombre": "Humano",
+      "descripcion": "Pueblo versátil y ambicioso, conocido por su capacidad de adaptación y su afán de superación."
+    },
+    {
+      "id": "dwarf",
+      "nombre": "Enano",
+      "descripcion": "Pueblo recio y tenaz de las montañas, célebre por su resistencia y su afinidad con la piedra y el metal."
+    },
+    {
+      "id": "elf",
+      "nombre": "Elfo",
+      "descripcion": "Pueblo longevo y de gracia sobrenatural, ligado a la magia feérica y a antiguos linajes."
+    },
+    {
+      "id": "halfling",
+      "nombre": "Mediano",
+      "descripcion": "Pueblo menudo y afortunado, valorado por su agilidad, su sigilo natural y su buen ánimo."
+    }
+  ]
+}

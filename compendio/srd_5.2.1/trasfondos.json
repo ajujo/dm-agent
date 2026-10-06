@@ -1,0 +1,24 @@
+{
+  "trasfondos": [
+    {
+      "id": "acolyte",
+      "nombre": "Acólito",
+      "descripcion": "Servidor de un templo o culto, formado en los ritos y las enseñanzas de su fe."
+    },
+    {
+      "id": "criminal",
+      "nombre": "Criminal",
+      "descripcion": "Personaje con contactos en el hampa y experiencia en los bajos fondos."
+    },
+    {
+      "id": "sage",
+      "nombre": "Erudito",
+      "descripcion": "Estudioso dedicado a los secretos del multiverso, los libros y las tradiciones antiguas."
+    },
+    {
+      "id": "soldier",
+      "nombre": "Soldado",
+      "descripcion": "Veterano de la guerra, disciplinado y curtido en la vida militar."
+    }
+  ]
+}
