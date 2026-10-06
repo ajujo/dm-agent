@@ -1,0 +1,7 @@
+migrar-storage: la campaña 'cx' no es adoptable por W2: clase=L4, mixed=False, unknown=False, corrupto=False (M v1: forma legacy; migra por 001 (R1-06 W3))
+caso1 L4-sin-meta: clase=L4 rc=2 M.version=1
+migrar-storage cx: ya registrada (no-op); backup=None
+caso2 L4-con-meta: clase=L4 rc=0 M.version=1
+migrar-storage cx: registrada; backup=_backups/cx/ba6d0c0c035c4fc5a77b967bed676e60
+caso3 resume-L4: rc=0 M.version=1
+caso4 primitivo-W3: outcome=PUBLICADO M.version=2
