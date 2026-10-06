@@ -7,6 +7,7 @@ tabla de aristas y su consulta porque son la única autoridad del ciclo (§12), 
 los dos constructores puros del evento de aventura con sus constantes de tipo cerradas.
 R1-04 añade `CampañaSeleccionada`, el puntero versionado que el selector persistente de
 campaña guarda en `storage/seleccion_campana.json`, con su serializador.
+R3-01 (W1) añade `Catalogo`, la forma del catálogo SRD-lite con fuente a nivel de catálogo.
 Solo modelos y validaciones; las tools que los manipulan llegan en F3.3+ y las de
 aventura en R1-03.
 """
@@ -23,6 +24,16 @@ from dm_agent.esquemas.aventura import (
     evento_aventura_estado_cambiado,
 )
 from dm_agent.esquemas.campana import VERSION_ESQUEMA_CAMPAÑA, Campaña
+from dm_agent.esquemas.catalogo import (
+    VERSION_ESQUEMA_CATALOGO,
+    Catalogo,
+    EntradaClase,
+    EntradaEspecie,
+    EntradaTrasfondo,
+    FuenteCatalogo,
+    ItemEquipoInicial,
+    PaqueteCreacion,
+)
 from dm_agent.esquemas.estado import VERSION_ESQUEMA_ESTADO, EstadoPartida, FaseActual
 from dm_agent.esquemas.evento import Evento, crear_evento
 from dm_agent.esquemas.ficha import Atributos, Ficha, ObjetoInventario
@@ -58,6 +69,13 @@ __all__ = [
     "AventuraEstado",
     "Campaña",
     "CampañaSeleccionada",
+    "Catalogo",
+    "EntradaClase",
+    "EntradaEspecie",
+    "EntradaTrasfondo",
+    "FuenteCatalogo",
+    "ItemEquipoInicial",
+    "PaqueteCreacion",
     "EstadoPartida",
     "Evento",
     "FaseActual",
@@ -85,6 +103,7 @@ __all__ = [
     "TRANSICIONES_DE_AVENTURA",
     "VERSION_ESQUEMA_AVENTURA",
     "VERSION_ESQUEMA_CAMPAÑA",
+    "VERSION_ESQUEMA_CATALOGO",
     "VERSION_ESQUEMA_ESTADO",
     "VERSION_ESQUEMA_GUION",
     "VERSION_ESQUEMA_SELECCION",
