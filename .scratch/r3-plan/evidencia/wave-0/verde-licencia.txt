@@ -1,0 +1,4 @@
+$ pytest -q tests/test_catalogo_licencia.py
+...                                                                      [100%]
+3 passed in 0.02s
+rc=0
