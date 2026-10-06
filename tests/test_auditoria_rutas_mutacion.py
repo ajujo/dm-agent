@@ -474,6 +474,7 @@ ESCRITORES_ESTADO_DE_CAMPAÑA = {
     "escribir_estado_partida_por_texto",
     "escribir_meta_por_texto",
     "escribir_meta_aventura_por_texto",
+    "escribir_guion_por_texto",
     "guardar_por_texto",
     "escribir_lista_en",
 }
@@ -591,6 +592,11 @@ _ESCRITORES_SIN_EVENTO = {
     # único punto que escribe `aventuras/<aid>/meta.json`. Su ausencia sería roja por G-E1
     # (rojo medido: N-1) y por el blanco de abajo (rojo medido: N-5).
     "escribir_meta_aventura_por_texto": "aventuras/<aventura_id>/meta.json",
+    # R2 W1. `escribir_guion_por_texto` está en el árbol (GestorEstado) y es el único punto
+    # que escribe `aventuras/<aid>/guion_estructurado.json` (H1). Su ausencia sería roja por
+    # G-E1 y por el blanco de `test_los_escalones_sin_log_no_decan...`; R2-A4 mantiene que no
+    # hay writer productivo con evento (la autoría es R5).
+    "escribir_guion_por_texto": "aventuras/<aventura_id>/guion_estructurado.json",
 }
 
 
@@ -1338,6 +1344,7 @@ def test_los_escalones_sin_log_no_decan_a_un_escritor_por_duplicado() -> None:
         "estado_partida.json": {"escribir_estado_partida_por_texto"},
         "meta.json": {"escribir_meta_por_texto"},
         "aventuras/<aventura_id>/meta.json": {"escribir_meta_aventura_por_texto"},
+        "aventuras/<aventura_id>/guion_estructurado.json": {"escribir_guion_por_texto"},
     }
 
 
@@ -2922,7 +2929,7 @@ def test_gl_el_vocabulario_humano_casa_con_lo_que_el_arbol_derivada() -> None:
     """
     assert _definiciones_de_escritores() == ESCRITORES_ESTADO_DE_CAMPAÑA
     # Sana: el universal no es ∅ ni de un árbol vacío ni de una forma que no casa con nada.
-    assert len(ESCRITORES_ESTADO_DE_CAMPAÑA) == 6
+    assert len(ESCRITORES_ESTADO_DE_CAMPAÑA) == 7
 
 
 def _renombrar_por_derivación(raiz: Path = SRC) -> set[str]:
@@ -3559,10 +3566,10 @@ def test_gs_negro_3_las_tablas_de_campana_no_pueden_crecer(tmp_path: Path) -> No
     modulo_auditor = _sys.modules[__name__]
 
     def _guarda_del_vocabulario() -> tuple[bool, bool]:
-        """Ejecuta la igualdad de la guarda real (`:2755`) y el `len == 6` hermana (`:2758`)."""
+        """Ejecuta la igualdad de la guarda real (`:2755`) y el `len == 7` hermana (`:2758`)."""
         return (
             _definiciones_de_escritores() == modulo_auditor.ESCRITORES_ESTADO_DE_CAMPAÑA,
-            len(modulo_auditor.ESCRITORES_ESTADO_DE_CAMPAÑA) == 6,
+            len(modulo_auditor.ESCRITORES_ESTADO_DE_CAMPAÑA) == 7,
         )
 
     original = modulo_auditor.ESCRITORES_ESTADO_DE_CAMPAÑA
@@ -3579,7 +3586,7 @@ def test_gs_negro_3_las_tablas_de_campana_no_pueden_crecer(tmp_path: Path) -> No
         modulo_auditor.ESCRITORES_ESTADO_DE_CAMPAÑA = original
     # El arbol real sigue dando 6 con la tabla restaurada: el rojo era de la mutacion.
     assert _definiciones_de_escritores() == ESCRITORES_ESTADO_DE_CAMPAÑA
-    assert len(ESCRITORES_ESTADO_DE_CAMPAÑA) == 6
+    assert len(ESCRITORES_ESTADO_DE_CAMPAÑA) == 7
 
     # Rama 2: AUToRIZADOS_A_ESCRIBIR solo no da rojo; la llamada ajena si (G-L).
     assert PERMITIDOS_GL is AUTORIZADOS_A_ESCRIBIR or PERMITIDOS_GL == AUTORIZADOS_A_ESCRIBIR

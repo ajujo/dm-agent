@@ -30,6 +30,8 @@ from dm_agent.esquemas.aventura import Aventura
 from dm_agent.esquemas.campana import Campaña
 from dm_agent.esquemas.estado import EstadoPartida
 from dm_agent.esquemas.ficha import Ficha
+from dm_agent.esquemas.guion import GuionAventura
+from dm_agent.esquemas.guion_validacion import ErrorGuionInvalido, ErrorGuionNoEncontrado
 from dm_agent.estado.io import _escribir_json_atomico, fsync_dir
 
 if TYPE_CHECKING:  # solo tipos: `estado.transicion` importa este módulo
@@ -38,6 +40,7 @@ if TYPE_CHECKING:  # solo tipos: `estado.transicion` importa este módulo
 _SUBDIR_CAMPAÑAS = "campañas"
 _FICHERO_ESTADO = "estado_partida.json"
 _FICHERO_META = "meta.json"
+_FICHERO_GUION = "guion_estructurado.json"
 _SUBDIR_AVENTURAS = "aventuras"
 _SUBDIR_FICHAS = "fichas"
 _SUBDIR_SNAPSHOTS = "snapshots"
@@ -191,6 +194,33 @@ def _nombre_simple_segmento(campo: str, valor: str) -> str:
     return valor
 
 
+def _guion_desde_texto(texto: str) -> GuionAventura:
+    """Convierte el texto canónico en `GuionAventura`, traduciendo el fallo a error de guion.
+
+    Reutiliza el gate de versión del **esquema** (no añade una política propia): un
+    `version_schema` no entendido llega igual desde aquí que desde el loader. El `try` solo
+    renombra el `ValidationError` (JSON inválido incluido) al error tipado del guion.
+    """
+    try:
+        return GuionAventura.model_validate_json(texto)
+    except ValidationError as e:
+        raise ErrorGuionInvalido(f"guion estructurado inválido: {e}") from e
+
+
+def _exigir_binding_guion(guion: GuionAventura, campaña_id: str, aventura_id: str) -> None:
+    """LOW-11: el guion debe declarar el binding exacto de su ruta (campaña y aventura)."""
+    if guion.campaña_id != campaña_id:
+        raise ErrorGuionInvalido(
+            f"el guion declara la campaña {guion.campaña_id!r} y está bajo {campaña_id!r}: "
+            "binding de campaña cruzado"
+        )
+    if guion.aventura_id != aventura_id:
+        raise ErrorGuionInvalido(
+            f"el guion declara la aventura {guion.aventura_id!r} y está bajo {aventura_id!r}:"
+            " binding de aventura cruzado"
+        )
+
+
 class GestorEstado:
     def __init__(
         self,
@@ -243,6 +273,16 @@ class GestorEstado:
         denunciarla.
         """
         return self.ruta_campaña(campaña_id) / _SUBDIR_AVENTURAS / aventura_id / _FICHERO_META
+
+    def ruta_guion_estructurado(self, campaña_id: str, aventura_id: str) -> Path:
+        """Ruta de `aventuras/<aventura_id>/guion_estructurado.json` (dueño único).
+
+        Proyección pura de `ruta_campaña` como `ruta_meta_aventura`: los dos segmentos entran
+        tal cual y el criterio de nombre simple se aplica en el punto de escritura, no aquí.
+        Es el **único** sitio que compone la ruta del guion (H1: `guion_estructurado.json` es
+        la fuente canónica).
+        """
+        return self.ruta_campaña(campaña_id) / _SUBDIR_AVENTURAS / aventura_id / _FICHERO_GUION
 
     # -- Rutas -----------------------------------------------------------------
 
@@ -363,6 +403,56 @@ class GestorEstado:
         destino.parent.mkdir(parents=True, exist_ok=True)
         _escribir_json_atomico(destino, texto)
         return destino
+
+    # -- Guion estructurado (R2 W1) -------------------------------------------
+
+    def escribir_guion_por_texto(self, campaña_id: str, aventura_id: str, texto: str) -> Path:
+        """Único punto de escritura de `aventuras/<id>/guion_estructurado.json` (atómico).
+
+        Escritor crudo **auditado** (patrón `escribir_meta_aventura_por_texto`): recibe
+        texto y no modelo, y no crea pendiente ni evento. R2-A4: R2 no tiene writer
+        productivo con evento (la autoría es R5); esta vía es el permiso de owner con el que
+        R5 escribirá. No hay snapshot: el contenido es inmutable en R2.
+
+        LOW-11: exige una `Aventura` registrada y que el guion declare el binding exacto
+        `campaña_id`/`aventura_id`, para no crear verdad canónica huérfana ni cruzada.
+        """
+        campaña_id = _nombre_simple_segmento("campaña_id", campaña_id)
+        aventura_id = _nombre_simple_segmento("aventura_id", aventura_id)
+        self._exigir_aventura_registrada(campaña_id, aventura_id)
+        guion = _guion_desde_texto(texto)
+        _exigir_binding_guion(guion, campaña_id, aventura_id)
+        destino = self.ruta_guion_estructurado(campaña_id, aventura_id)
+        destino.parent.mkdir(parents=True, exist_ok=True)
+        _escribir_json_atomico(destino, texto)
+        return destino
+
+    def cargar_guion(self, campaña_id: str, aventura_id: str) -> GuionAventura:
+        """Lee el guion canónico de una aventura. **Lectura pura** (no abre pendiente).
+
+        LOW-11: exige una `Aventura` registrada; ausencia de `Aventura` o del guion ⇒
+        `ErrorGuionNoEncontrado`; JSON/esquema inválido o binding cruzado ⇒
+        `ErrorGuionInvalido`. No repara, no escribe y no infiere desde `guion.md`.
+        """
+        self._exigir_aventura_registrada(campaña_id, aventura_id)
+        ruta = self.ruta_guion_estructurado(campaña_id, aventura_id)
+        if not ruta.is_file():
+            raise ErrorGuionNoEncontrado(f"no existe el guion: {ruta}")
+        try:
+            texto = ruta.read_text(encoding="utf-8")
+        except UnicodeDecodeError as e:
+            raise ErrorGuionInvalido(f"guion no decodificable como UTF-8 en {ruta}") from e
+        guion = _guion_desde_texto(texto)
+        _exigir_binding_guion(guion, campaña_id, aventura_id)
+        return guion
+
+    def _exigir_aventura_registrada(self, campaña_id: str, aventura_id: str) -> None:
+        """LOW-11: sin `Aventura` registrada no hay guion que leer ni escribir."""
+        if self.cargar_aventura(campaña_id, aventura_id) is None:
+            raise ErrorGuionNoEncontrado(
+                f"no hay Aventura registrada {aventura_id!r} en la campaña {campaña_id!r}: "
+                "el guion exige dueño registrado"
+            )
 
     # -- Aventura (episodio) --------------------------------------------------
 

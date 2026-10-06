@@ -66,10 +66,12 @@ CAMPOS_RUNTIME_PROHIBIDOS = {
     "runtime",
 }
 
-#: Nombres de escritor productivo de guion que R2-A4 prohíbe. En W0 no existe ninguno;
-#: W1 añade `escribir_guion_por_texto` como escritor crudo **auditado** y actualiza esta
-#: guarda (el vocabulario de permisos viaja con W1, PLAN W0 paso 5).
-_ESCRITOR_PRODUCTIVO = re.compile(r"^(?:guardar|escribir|save|actualizar)_guion\w*$")
+#: Nombres de escritor de guion. En W0 no existía ninguno; W1 (R2-A4) añade exactamente
+#: **un** escritor crudo **auditado** (`escribir_guion_por_texto` en el dueño), registrado
+#: en el vocabulario de permisos de `tests/test_auditoria_rutas_mutacion.py`. Cualquier otro
+#: `guardar/escribir/save/actualizar_guion*` sigue siendo un writer productivo no autorizado.
+_ESCRITOR_GUION = re.compile(r"^(?:guardar|escribir|save|actualizar)_guion\w*$")
+_ESCRITORES_GUION_AUTORIZADOS = {("estado/gestor.py", "escribir_guion_por_texto")}
 
 
 def _escena(id_: str = "sotano", **kw: object) -> Escena:
@@ -408,22 +410,27 @@ def test_npc_encuentro_tesoro_sin_mecanica() -> None:
 
 
 def test_writer_guard_sin_writer_productivo() -> None:
-    """R2-A4: en W0 no existe ningún escritor productivo de guion en `src/`.
+    """R2-A4: en el árbol solo existe **un** escritor crudo de guion, y está auditado.
 
-    W1 añadirá `escribir_guion_por_texto` (escritor crudo auditado) y actualizará esta
-    guarda junto con el vocabulario de permisos; el permiso viaja con W1 (PLAN W0 paso 5).
+    W0 asertaba que no hubiera ninguno; W1 añade `escribir_guion_por_texto` en el dueño
+    (`estado/gestor.py`) como escritor crudo **auditado** (permiso de owner registrado en
+    `tests/test_auditoria_rutas_mutacion.py`). La guarda pasa a fijar el conjunto exacto: un
+    segundo escritor de guion, o un `guardar_guion*`/`save_guion*`/`actualizar_guion*`, es
+    rojo. R2-A4 sigue: no hay writer productivo con evento (la autoría es R5).
     """
-    encontrados: list[str] = []
+    encontrados: set[tuple[str, str]] = set()
     for archivo in sorted(SRC.rglob("*.py")):
         if "__pycache__" in archivo.parts:
             continue
         arbol = ast.parse(archivo.read_text(encoding="utf-8"), filename=str(archivo))
         for nodo in ast.walk(arbol):
-            if isinstance(
-                nodo, (ast.FunctionDef, ast.AsyncFunctionDef)
-            ) and _ESCRITOR_PRODUCTIVO.match(nodo.name):
-                encontrados.append(f"{archivo.relative_to(SRC)}::{nodo.name}")
-    assert encontrados == [], f"writer productivo de guion en R2 (R2-A4): {encontrados}"
+            if isinstance(nodo, (ast.FunctionDef, ast.AsyncFunctionDef)) and _ESCRITOR_GUION.match(
+                nodo.name
+            ):
+                encontrados.add((str(archivo.relative_to(SRC)), nodo.name))
+    assert encontrados == _ESCRITORES_GUION_AUTORIZADOS, (
+        f"escritores de guion fuera del permiso de W1 (R2-A4): {sorted(encontrados)}"
+    )
 
 
 def test_guion_py_no_usa_primitivos_de_escritura() -> None:
