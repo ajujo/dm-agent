@@ -36,7 +36,13 @@ from dm_agent.esquemas.catalogo import (
 )
 from dm_agent.esquemas.estado import VERSION_ESQUEMA_ESTADO, EstadoPartida, FaseActual
 from dm_agent.esquemas.evento import Evento, crear_evento
-from dm_agent.esquemas.ficha import Atributos, Ficha, ObjetoInventario
+from dm_agent.esquemas.ficha import (
+    Atributos,
+    Ficha,
+    ObjetoInventario,
+    ProcedenciaMecanica,
+    ProcedenciaValor,
+)
 from dm_agent.esquemas.guion import (
     VERSION_ESQUEMA_GUION,
     Acceso,
@@ -92,6 +98,8 @@ __all__ = [
     "Iluminacion",
     "ObjetoEscena",
     "ObjetoInventario",
+    "ProcedenciaMecanica",
+    "ProcedenciaValor",
     "NpcGuion",
     "Requisito",
     "Tesoro",

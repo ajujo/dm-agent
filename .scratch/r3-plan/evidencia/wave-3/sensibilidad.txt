@@ -1,0 +1,40 @@
+### SENSIBILIDAD W3 — mutantes sobre copias aisladas (/tmp/w3-sens, fuera del repo) ###
+Cada mutante altera UNA guarda; se corre el focal (esquema+tools+identidad).
+
+== control base ==
+62 passed in 0.20s
+
+== m1 ==
+FAILED tests/test_personaje_identidad.py::test_identidad_mismatch_clase - Ass...
+FAILED tests/test_personaje_identidad.py::test_identidad_mismatch_raza - Asse...
+FAILED tests/test_personaje_identidad.py::test_identidad_mismatch_trasfondo
+FAILED tests/test_personaje_identidad.py::test_guardar_mismatch_falla_sin_persistir
+FAILED tests/test_personaje_identidad.py::test_actualizar_mismatch_explicito_falla_y_no_persiste
+FAILED tests/test_personaje_identidad.py::test_actualizar_display_divergente_falla_y_no_persiste
+6 failed, 56 passed in 0.22s
+
+== m2 ==
+FAILED tests/test_personaje_identidad.py::test_guardar_mismatch_falla_sin_persistir
+FAILED tests/test_personaje_identidad.py::test_guardar_id_desconocido_falla
+2 failed, 60 passed in 0.21s
+
+== m3 ==
+FAILED tests/test_personaje_identidad.py::test_actualizar_solo_clase_id_deriva_display
+FAILED tests/test_personaje_identidad.py::test_actualizar_mismatch_explicito_falla_y_no_persiste
+FAILED tests/test_personaje_identidad.py::test_actualizar_display_divergente_falla_y_no_persiste
+FAILED tests/test_personaje_identidad.py::test_actualizar_id_desconocido_falla
+4 failed, 58 passed in 0.22s
+
+== m4 ==
+FAILED tests/test_personaje_identidad.py::test_guardar_legacy_tyr_sin_ids_ok_y_sin_inferencia
+1 failed, 61 passed in 0.21s
+
+== m5 ==
+FAILED tests/test_esquemas_f3.py::test_crear_ficha_valida - AssertionError: a...
+FAILED tests/test_esquemas_f3.py::test_version_schema_por_defecto_en_los_tres
+FAILED tests/test_esquemas_f3.py::test_ficha_v1_legacy_sin_ids_valida - Asser...
+3 failed, 59 passed in 0.22s
+
+== m6 ==
+FAILED tests/test_esquemas_f3.py::test_ficha_rechaza_competencias - Failed: D...
+1 failed, 61 passed in 0.21s

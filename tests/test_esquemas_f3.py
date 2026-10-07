@@ -11,6 +11,8 @@ from dm_agent.esquemas import (
     Evento,
     Ficha,
     ObjetoInventario,
+    ProcedenciaMecanica,
+    ProcedenciaValor,
     crear_evento,
 )
 from dm_agent.esquemas.estado import FaseActual
@@ -215,3 +217,66 @@ def test_version_schema_por_defecto_en_los_tres():
     assert _ficha().version_schema == 1
     assert EstadoPartida(id="e", campaña_id="c").version_schema == 2
     assert Evento(id="ev", tipo="t").version_schema == 1
+
+
+# --- Ficha canónica R3 (W3): IDs opcionales, legacy y procedencia -------------
+
+
+def test_ficha_v1_legacy_sin_ids_valida():
+    """G13: una ficha legacy sin IDs sigue siendo válida y v1 (sin bump ni migración)."""
+    f = _ficha()
+    assert f.version_schema == 1
+    assert f.clase_id is None
+    assert f.especie_id is None
+    assert f.trasfondo_id is None
+    # el display libre legacy se conserva tal cual, sin inferencia
+    assert f.clase == "Pícaro"
+    assert f.raza == "Elfo"
+
+
+def test_ficha_campos_canonicos_opcionales_y_defaults():
+    f = _ficha()
+    assert f.historia == ""
+    assert f.procedencia is None
+    con_ids = _ficha(clase_id="rogue", especie_id="elf", trasfondo_id="criminal", historia="x")
+    assert (con_ids.clase_id, con_ids.especie_id, con_ids.trasfondo_id) == (
+        "rogue",
+        "elf",
+        "criminal",
+    )
+    assert con_ids.historia == "x"
+
+
+def test_ficha_rechaza_competencias():
+    """G14: R3 no introduce `competencias`; `extra=\"forbid\"` la rechaza (B-1 es R4-01)."""
+    with pytest.raises(ValidationError):
+        _ficha(competencias=["sigilo"])
+
+
+def test_procedencia_valor_forma_simple_sin_componentes():
+    v = ProcedenciaValor(fuente="srd_5.2.1", metodo="dado_golpe + mod_constitucion")
+    assert v.fuente == "srd_5.2.1"
+    assert v.metodo == "dado_golpe + mod_constitucion"
+    # F-10: sin DSL de componentes
+    with pytest.raises(ValidationError):
+        ProcedenciaValor(fuente="x", metodo="y", componentes={"a": 1})
+
+
+def test_procedencia_mecanica_forma_simple():
+    proc = ProcedenciaMecanica(
+        fuente="srd_5.2.1",
+        hp_max=ProcedenciaValor(fuente="srd_5.2.1", metodo="dado_golpe+mod_con"),
+        ca=ProcedenciaValor(fuente="srd_5.2.1", metodo="armadura"),
+        bonificador_competencia=ProcedenciaValor(fuente="srd_5.2.1", metodo="nivel1=2"),
+    )
+    f = _ficha(procedencia=proc)
+    assert f.procedencia is not None
+    assert f.procedencia.ca.metodo == "armadura"
+    with pytest.raises(ValidationError):
+        ProcedenciaMecanica(
+            fuente="x",
+            hp_max=ProcedenciaValor(fuente="x", metodo="m"),
+            ca=ProcedenciaValor(fuente="x", metodo="m"),
+            bonificador_competencia=ProcedenciaValor(fuente="x", metodo="m"),
+            componentes={},
+        )

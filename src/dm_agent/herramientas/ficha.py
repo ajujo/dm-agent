@@ -44,6 +44,12 @@ from dm_agent.estado.transicion import GestorTransiciones
 from dm_agent.herramientas.base import ResultadoHerramienta
 from dm_agent.herramientas.planificadores_dominio import plan_dominio, transicion_ficha
 from dm_agent.nucleo.mutaciones import MutadorFicha
+from dm_agent.personaje.catalogo import ErrorCatalogo, cargar_catalogo
+from dm_agent.personaje.identidad import (
+    PARES_IDENTIDAD,
+    nombre_canonico,
+    validar_identidad_canonica,
+)
 
 # Campos de primer nivel que `ficha.actualizar` puede tocar: todos menos los
 # inmutables. `atributos` se permite reemplazar entero (no parcial) en F3.3.
@@ -67,6 +73,58 @@ def _error_validacion(e: ValidationError) -> ResultadoHerramienta:
     # Mensaje compacto, sin traceback.
     errores = [f"{'.'.join(str(x) for x in err['loc'])}: {err['msg']}" for err in e.errors()]
     return ResultadoHerramienta(ok=False, errores=errores or [str(e)])
+
+
+def _tiene_ids(ficha: Ficha) -> bool:
+    """¿Declara la ficha al menos un ID canónico? Sin IDs es legacy (R3-A2)."""
+    return any(getattr(ficha, id_field) is not None for id_field, _ in PARES_IDENTIDAD)
+
+
+def _validar_identidad_ficha(ficha: Ficha) -> list[str]:
+    """Valida la identidad canónica contra el catálogo por defecto (vacío si legacy).
+
+    Una ficha legacy sin IDs no carga el catálogo: no hay identidad que validar y no
+    depende de que el catálogo esté disponible. Con IDs presentes, un catálogo
+    indisponible es un error tipado, no un fallo silencioso.
+    """
+    if not _tiene_ids(ficha):
+        return []
+    try:
+        catalogo = cargar_catalogo()
+    except ErrorCatalogo as e:
+        return [f"catálogo no disponible: {e}"]
+    return validar_identidad_canonica(ficha, catalogo)
+
+
+def _derivar_display(datos: dict[str, Any], cambios: dict[str, Any]) -> tuple[list[str], set[str]]:
+    """Deriva el display del catálogo al cambiar un `*_id` sin cambiar su display.
+
+    Solo actúa cuando el llamador cambia el `*_id` y **no** el display: si el display
+    viaja en `cambios`, no se pisa y es el validador compartido quien decide (un par
+    contradictorio falla). Devuelve `(errores, campos_derivados)`.
+    """
+    pares = [
+        (id_field, display_field)
+        for id_field, display_field in PARES_IDENTIDAD
+        if id_field in cambios and display_field not in cambios and cambios[id_field] is not None
+    ]
+    if not pares:
+        return [], set()
+    try:
+        catalogo = cargar_catalogo()
+    except ErrorCatalogo as e:
+        return [f"catálogo no disponible: {e}"], set()
+    errores: list[str] = []
+    derivados: set[str] = set()
+    for id_field, display_field in pares:
+        id_valor = cambios[id_field]
+        nombre = nombre_canonico(catalogo, id_field, id_valor)
+        if nombre is None:
+            errores.append(f"{id_field} desconocido: {id_valor!r} no está en el catálogo")
+        else:
+            datos[display_field] = nombre
+            derivados.add(display_field)
+    return errores, derivados
 
 
 #: Actor que figura en los eventos de ficha: quien invoca la tool es el DM (o el
@@ -141,6 +199,9 @@ def _calcular_ficha_guardar(
         ficha = Ficha.model_validate(datos_ficha)
     except ValidationError as e:
         return _error_validacion(e), None
+    errores_identidad = _validar_identidad_ficha(ficha)
+    if errores_identidad:
+        return ResultadoHerramienta(ok=False, errores=errores_identidad), None
     evento = crear_evento(
         "ficha_guardada",
         actor=_ACTOR_DM,
@@ -250,20 +311,28 @@ def _calcular_ficha_actualizar(
         return ResultadoHerramienta(ok=False, errores=[f"ficha inválida: {e}"]), None
 
     datos = ficha.model_dump()
+    errores_derivacion, derivados = _derivar_display(datos, cambios)
+    if errores_derivacion:
+        return ResultadoHerramienta(ok=False, errores=errores_derivacion), None
     datos.update(cambios)
     try:
         actualizada = Ficha.model_validate(datos)
     except ValidationError as e:
         return _error_validacion(e), None
 
+    errores_identidad = _validar_identidad_ficha(actualizada)
+    if errores_identidad:
+        return ResultadoHerramienta(ok=False, errores=errores_identidad), None
+
     evento = crear_evento(
         "ficha_actualizada",
         actor=_ACTOR_DM,
         objetivo=personaje_id,
         tool=nombre,
-        # Se listan los campos realmente escritos, no sus valores: el evento debe decir
-        # qué cambió sin duplicar la ficha en el log.
-        datos={"cambios": sorted(cambios)},
+        # Se listan los campos realmente escritos (incluido el display derivado del
+        # catálogo), no sus valores: el evento debe decir qué cambió sin duplicar la
+        # ficha en el log.
+        datos={"cambios": sorted(set(cambios) | derivados)},
     )
     return (
         ResultadoHerramienta(ok=True, datos={"ficha": actualizada.model_dump(mode="json")}),
@@ -288,7 +357,8 @@ class _ToolFichaActualizar(_ToolFichaBase):
                 "description": (
                     "Campos de primer nivel a modificar. Permitidos: nombre, clase, nivel, raza, "
                     "trasfondo, atributos (entero), hp_max, hp_actual, ca, bonificador_competencia, "
-                    "xp, condiciones, inventario, notas."
+                    "xp, condiciones, inventario, notas, clase_id, especie_id, trasfondo_id, "
+                    "historia, procedencia. Al cambiar un `*_id` se deriva su display del catálogo."
                 ),
             },
         },
