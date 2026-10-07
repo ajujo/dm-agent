@@ -1,0 +1,8 @@
+== control base ==
+34 passed in 0.18s
+== m_fallback unica ficha restaurado ==
+1 failed, 33 passed in 0.19s
+== m_combate deriva del combate activo ==
+1 failed, 33 passed in 0.19s
+== control final ==
+34 passed in 0.18s

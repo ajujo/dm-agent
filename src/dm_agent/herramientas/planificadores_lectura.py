@@ -48,6 +48,10 @@ TOOLS_LECTURA: tuple[str, ...] = (
     "hp_xp.consultar_estado_vital",
     "inventario.listar",
     "narrativa.reciente",
+    "personaje.catalogo",
+    "personaje.obtener_activo",
+    "personaje.proponer",
+    "personaje.validar",
 )
 
 #: Excepciones de una tool read-only que se traducen a un plan `ok=False` en vez de

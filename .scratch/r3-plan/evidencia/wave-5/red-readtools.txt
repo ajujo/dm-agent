@@ -1,0 +1,13 @@
+$ PYTHONPATH=src pytest -q tests/test_tools_personaje.py
+Hint: make sure your test modules/packages have valid Python names.
+Traceback:
+../../../miniconda3/envs/rpg/lib/python3.11/importlib/__init__.py:126: in import_module
+    return _bootstrap._gcd_import(name[level:], package, level)
+           ^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^
+tests/test_tools_personaje.py:24: in <module>
+    from dm_agent.herramientas.personaje import crear_herramientas_personaje_lectura
+E   ModuleNotFoundError: No module named 'dm_agent.herramientas.personaje'
+=========================== short test summary info ============================
+ERROR tests/test_tools_personaje.py
+!!!!!!!!!!!!!!!!!!!! Interrupted: 1 error during collection !!!!!!!!!!!!!!!!!!!!
+1 error in 0.19s
