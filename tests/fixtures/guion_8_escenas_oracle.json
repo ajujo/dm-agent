@@ -1,0 +1,203 @@
+{
+  "escenas": {
+    "sotano": {
+      "id": "sotano",
+      "nombre": "Sótano",
+      "descripcion": "Un sótano húmedo y oscuro, con paredes de piedra y una puerta pesada que da hacia un pasillo. El aire es denso y el suelo está cubierto de polvo y escombros.",
+      "opciones": [
+        "Inspeccionar el sótano con más detalle.",
+        "Cruzar la puerta pesada.",
+        "Buscar una salida alternativa.",
+        "Escuchar si hay algo al otro lado de la puerta."
+      ],
+      "riesgos": [
+        "El sótano podría contener trampas o criaturas acechando en la oscuridad."
+      ],
+      "condiciones_de_acceso": [],
+      "efectos_de_entrada": {}
+    },
+    "pasillo_humedo": {
+      "id": "pasillo_humedo",
+      "nombre": "Pasillo húmedo",
+      "descripcion": "Un pasillo de piedra húmeda desciende ligeramente desde la puerta abierta. El agua gotea de las paredes y el suelo está resbaladizo. Al fondo, una luz amarillenta ilumina un cruce.",
+      "opciones": [
+        "Avanzar hacia la luz amarillenta.",
+        "Escuchar antes de seguir.",
+        "Examinar las paredes húmedas.",
+        "Volver al sótano."
+      ],
+      "riesgos": [
+        "El sonido puede propagarse por el pasillo.",
+        "La luz del fondo podría delatar presencia de criaturas."
+      ],
+      "condiciones_de_acceso": [],
+      "efectos_de_entrada": {}
+    },
+    "tunel_estrecho": {
+      "id": "tunel_estrecho",
+      "nombre": "Túnel estrecho",
+      "descripcion": "Un túnel angosto que apenas permite gatear. Las paredes de piedra están tan cerca que rozan los hombros. El aire es viciado y el camino es oscuro.",
+      "opciones": [
+        "Gatear por el túnel con cuidado.",
+        "Escuchar si hay algo al otro lado.",
+        "Examinar las paredes del túnel.",
+        "Retroceder."
+      ],
+      "riesgos": [
+        "El túnel podría terminar en un abismo o una trampa.",
+        "Algo podría estar acechando en la oscuridad del túnel."
+      ],
+      "condiciones_de_acceso": [],
+      "efectos_de_entrada": {}
+    },
+    "escalera_mohosa": {
+      "id": "escalera_mohosa",
+      "nombre": "Escalera mohosa",
+      "descripcion": "Una escalera de piedra cubierta de moho que conduce hacia arriba. Los peldaños están resbaladizos y algunos parecen inestables. El aire mejora ligeramente a medida que se asciende.",
+      "opciones": [
+        "Subir la escalera con precaución.",
+        "Examinar los peldaños antes de subir.",
+        "Buscar una ruta alternativa.",
+        "Bajar de nuevo."
+      ],
+      "riesgos": [
+        "Los peldaños mohosos podrían ceder bajo el peso.",
+        "La escalera podría conducir a una zona custodiada."
+      ],
+      "condiciones_de_acceso": [],
+      "efectos_de_entrada": {}
+    },
+    "cruce_iluminado": {
+      "id": "cruce_iluminado",
+      "nombre": "Cruce iluminado",
+      "descripcion": "Un cruce amplio iluminado por una luz amarillenta que parece provenir de una fuente natural. Tres pasillos convergen aquí: uno hacia la izquierda, otro hacia la derecha y un tercero que desciende en espiral.",
+      "opciones": [
+        "Tomar el pasillo de la izquierda.",
+        "Tomar el pasillo de la derecha.",
+        "Descender por la espiral.",
+        "Volver al pasillo húmedo."
+      ],
+      "riesgos": [
+        "La luz podría atraer criaturas fototrópicas.",
+        "Uno de los pasillos podría ser una trampa."
+      ],
+      "condiciones_de_acceso": [],
+      "efectos_de_entrada": {}
+    },
+    "camara_sellada": {
+      "id": "camara_sellada",
+      "nombre": "Cámara sellada",
+      "descripcion": "Una cámara cerrada tras una puerta de hierro que exige una llave para abrirse. El aire dentro parece quieto y el suelo está cubierto de polvo.",
+      "opciones": [
+        "Abrir la puerta con la llave.",
+        "Examinar la cerradura antes de intentar nada.",
+        "Escuchar si hay algo dentro.",
+        "Retroceder."
+      ],
+      "riesgos": [
+        "La cámara podría contener algo que aguarda en silencio."
+      ],
+      "condiciones_de_acceso": [
+        {
+          "tipo": "objeto",
+          "objeto": "llave",
+          "descripcion": "La puerta de hierro exige una llave."
+        }
+      ],
+      "efectos_de_entrada": {
+        "cambia_hp": false,
+        "requiere_llave": true
+      }
+    },
+    "pozo_seco": {
+      "id": "pozo_seco",
+      "nombre": "Pozo seco",
+      "descripcion": "Un pozo seco y profundo en el suelo de piedra, con una escalera de hierro que desciende hacia la oscuridad. No hay agua y el fondo no se ve.",
+      "opciones": [
+        "Descender por la escalera de hierro.",
+        "Examinar el brocal del pozo.",
+        "Escuchar si algo suena en el fondo.",
+        "Alejarse del pozo."
+      ],
+      "riesgos": [
+        "El descenso puede consumir un tiempo apreciable."
+      ],
+      "condiciones_de_acceso": [],
+      "efectos_de_entrada": {
+        "cambia_hp": false,
+        "pierde_tiempo": true
+      }
+    },
+    "biblioteca_derruida": {
+      "id": "biblioteca_derruida",
+      "nombre": "Biblioteca derruida",
+      "descripcion": "Una biblioteca en ruinas con estanterías derruidas y papeles dispersos. El polvo cubre los volúmenes y el silencio es denso.",
+      "opciones": [
+        "Revisar las estanterías derruidas.",
+        "Examinar los volúmenes dispersos.",
+        "Escuchar si hay algo entre las ruinas.",
+        "Retroceder."
+      ],
+      "riesgos": [
+        "Entre las ruinas podría haber algo agazapado."
+      ],
+      "condiciones_de_acceso": [
+        {
+          "tipo": "condicion",
+          "condicion": "atado",
+          "descripcion": "No se puede entrar estando atado."
+        }
+      ],
+      "efectos_de_entrada": {
+        "cambia_hp": false,
+        "revela_peligro": true
+      }
+    }
+  },
+  "aliases_destino": {
+    "puerta": "pasillo_humedo",
+    "cruzo la puerta": "pasillo_humedo",
+    "cruzo el umbral": "pasillo_humedo",
+    "umbral": "pasillo_humedo",
+    "luz": "pasillo_humedo",
+    "avanzo hacia la luz": "pasillo_humedo",
+    "voy hacia la luz": "pasillo_humedo",
+    "hacia la luz": "pasillo_humedo",
+    "pasillo húmedo": "pasillo_humedo",
+    "pasillo_humedo": "pasillo_humedo",
+    "cruce": "cruce_iluminado",
+    "bifurcación": "cruce_iluminado",
+    "cruce_iluminado": "cruce_iluminado",
+    "cruce iluminado": "cruce_iluminado",
+    "túnel": "tunel_estrecho",
+    "tunel": "tunel_estrecho",
+    "túnel estrecho": "tunel_estrecho",
+    "tunel_estrecho": "tunel_estrecho",
+    "tunel estrecho": "tunel_estrecho",
+    "gateo por el túnel": "tunel_estrecho",
+    "gateo por el tunel": "tunel_estrecho",
+    "escalera": "escalera_mohosa",
+    "escalera mohosa": "escalera_mohosa",
+    "escalera_mohosa": "escalera_mohosa",
+    "subo la escalera": "escalera_mohosa",
+    "bajo la escalera": "escalera_mohosa",
+    "sótano": "sotano",
+    "sotano": "sotano",
+    "vuelvo al sótano": "sotano",
+    "regreso al sótano": "sotano",
+    "vuelvo al sotano": "sotano",
+    "regreso al sotano": "sotano",
+    "pasillo de la izquierda": "cruce_iluminado",
+    "pasillo de la derecha": "cruce_iluminado",
+    "pasillo izquierdo": "cruce_iluminado",
+    "pasillo derecho": "cruce_iluminado",
+    "camara": "camara_sellada",
+    "camara sellada": "camara_sellada",
+    "cámara": "camara_sellada",
+    "cámara sellada": "camara_sellada",
+    "pozo": "pozo_seco",
+    "pozo seco": "pozo_seco",
+    "biblioteca": "biblioteca_derruida",
+    "biblioteca derruida": "biblioteca_derruida"
+  }
+}

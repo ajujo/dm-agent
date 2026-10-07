@@ -1,0 +1,38 @@
+{
+  "aventura_id": "av_cap",
+  "campaña_id": "campana_demo",
+  "titulo": "Capacidad",
+  "capitulo_inicial_id": "cap:uno",
+  "capitulos": [
+    {
+      "id": "cap:uno",
+      "titulo": "Uno",
+      "orden": 0,
+      "resumen": "r",
+      "escenas": [
+        {
+          "id": "cripta",
+          "titulo": "Cripta",
+          "orden": 0,
+          "descripcion": "d",
+          "objetos": [
+            {
+              "id": "obj:secreto",
+              "nombre": "Secreto",
+              "visibilidad": "oculto"
+            }
+          ],
+          "accesos": [
+            {
+              "id": "acc:pasaje",
+              "nombre": "Pasaje",
+              "tipo": "pasaje",
+              "destino_escena_id": null,
+              "visibilidad": "oculto"
+            }
+          ]
+        }
+      ]
+    }
+  ]
+}

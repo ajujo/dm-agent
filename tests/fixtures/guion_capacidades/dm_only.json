@@ -1,0 +1,46 @@
+{
+  "aventura_id": "av_cap",
+  "campaña_id": "campana_demo",
+  "titulo": "Capacidad",
+  "capitulo_inicial_id": "cap:uno",
+  "capitulos": [
+    {
+      "id": "cap:uno",
+      "titulo": "Uno",
+      "orden": 0,
+      "resumen": "r",
+      "escenas": [
+        {
+          "id": "sala",
+          "titulo": "Sala",
+          "orden": 0,
+          "descripcion": "d",
+          "npcs": [
+            "npj:traidor"
+          ],
+          "accesos": [
+            {
+              "id": "acc:sala_bodega",
+              "nombre": "A bodega",
+              "tipo": "puerta",
+              "destino_escena_id": "bodega"
+            }
+          ]
+        },
+        {
+          "id": "bodega",
+          "titulo": "Bodega",
+          "orden": 1,
+          "descripcion": "d"
+        }
+      ]
+    }
+  ],
+  "npcs": [
+    {
+      "id": "npj:traidor",
+      "nombre": "Traidor",
+      "secreto": "Es un traidor."
+    }
+  ]
+}
