@@ -1,0 +1,3 @@
+$ PYTHONPATH=src pytest -q tests/test_personaje_creacion.py -k "personaje_id or borrador"
+..............                                                           [100%]
+14 passed, 23 deselected in 0.10s

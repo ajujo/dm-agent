@@ -63,6 +63,7 @@ from dm_agent.esquemas.guion import (
     TipoRequisito,
     Visibilidad,
 )
+from dm_agent.esquemas.personaje import BorradorPersonaje, EleccionesPersonaje
 from dm_agent.esquemas.seleccion_campana import (
     VERSION_ESQUEMA_SELECCION,
     CampañaSeleccionada,
@@ -86,6 +87,8 @@ __all__ = [
     "Evento",
     "FaseActual",
     "Ficha",
+    "BorradorPersonaje",
+    "EleccionesPersonaje",
     "Acceso",
     "Capitulo",
     "Cerradura",

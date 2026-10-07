@@ -1,0 +1,17 @@
+Mismo error de colección que red-creacion.txt: la implementación W4 (esquemas/personaje + creacion) no existía.
+$ PYTHONPATH=src pytest -q tests/test_personaje_creacion.py -k "personaje_id or borrador"
+==================================== ERRORS ====================================
+______________ ERROR collecting tests/test_personaje_creacion.py _______________
+ImportError while importing test module '/home/ajujo/Lab/Workspace/dm-agent-r3-w4/tests/test_personaje_creacion.py'.
+Hint: make sure your test modules/packages have valid Python names.
+Traceback:
+../../../miniconda3/envs/rpg/lib/python3.11/importlib/__init__.py:126: in import_module
+    return _bootstrap._gcd_import(name[level:], package, level)
+           ^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^
+tests/test_personaje_creacion.py:17: in <module>
+    from dm_agent.esquemas.personaje import BorradorPersonaje, EleccionesPersonaje
+E   ModuleNotFoundError: No module named 'dm_agent.esquemas.personaje'
+=========================== short test summary info ============================
+ERROR tests/test_personaje_creacion.py
+!!!!!!!!!!!!!!!!!!!! Interrupted: 1 error during collection !!!!!!!!!!!!!!!!!!!!
+1 error in 0.17s

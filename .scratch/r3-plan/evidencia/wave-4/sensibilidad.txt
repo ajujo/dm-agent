@@ -1,0 +1,21 @@
+== control base ==
+38 passed in 0.15s
+== m1 hit die erróneo ==
+4 failed, 34 passed in 0.17s
+== m2 proficiency errónea ==
+4 failed, 34 passed in 0.17s
+== m3 display canónico no derivado ==
+6 failed, 32 passed in 0.21s
+== m4 pesada usa min(mod,0) ==
+1 failed, 37 passed in 0.17s
+== m5 medio recorta el negativo ==
+2 failed, 36 passed in 0.18s
+== m6 procedencia omitida ==
+1 failed, 37 passed in 0.17s
+== m7 sugerencia aleatoria ==
+1 failed, 37 passed in 0.19s
+== m8 escribe ficha ==
+1 failed, 37 passed in 0.17s
+== reset ==
+== control final ==
+38 passed in 0.15s
