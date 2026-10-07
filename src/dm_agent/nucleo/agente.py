@@ -67,6 +67,7 @@ from dm_agent.estado.combate import GestorCombateNarrativo
 from dm_agent.herramientas.registro import HerramientaNoRegistrada, RegistroHerramientas
 from dm_agent.llm.cliente import ClienteLLM, ToolCall
 from dm_agent.memoria.contexto import ConstructorContextoMemoria
+from dm_agent.memoria.contexto_guion import ConstructorContextoGuion
 from dm_agent.nucleo.contexto_operativo import construir_bloque_contexto_operativo
 from dm_agent.nucleo.seleccion_tools import TOOLS_CONDICIONES, seleccionar_tools_para_turno
 from dm_agent.persistencia.sesion import Sesion
@@ -139,6 +140,8 @@ def construir_mensajes_llm(
     bloque_memoria: str,
     bloque_contexto: str,
     historial: list[dict[str, Any]],
+    *,
+    bloque_guion: str = "",
 ) -> list[dict[str, Any]]:
     """Construye la lista de `messages` a enviar al LLM con un único mensaje
     `system` al principio (F6.5.1).
@@ -153,6 +156,8 @@ def construir_mensajes_llm(
     partes = [system_prompt]
     if bloque_memoria:
         partes.append(bloque_memoria)
+    if bloque_guion:
+        partes.append(bloque_guion)
     if bloque_contexto:
         partes.append(bloque_contexto)
     messages: list[dict[str, Any]] = [{"role": "system", "content": "\n\n".join(partes)}]
@@ -200,6 +205,7 @@ class AgenteDM:
         max_iter_turno: int = 8,
         debug: bool = False,
         constructor_memoria: ConstructorContextoMemoria | None = None,
+        constructor_guion: ConstructorContextoGuion | None = None,
         campaña_id: str | None = None,
         gestor_combate: GestorCombateNarrativo | None = None,
     ) -> None:
@@ -211,6 +217,8 @@ class AgenteDM:
         self.debug = debug
         # Inyección de memoria narrativa (F4.3): solo si hay constructor y campaña.
         self.constructor_memoria = constructor_memoria
+        # Divulgación progresiva (R2 W4): proyección filtrada del guion, opcional.
+        self.constructor_guion = constructor_guion
         self.campaña_id = campaña_id
         # Contexto operativo activo (F6.5-B): solo si hay gestor y campaña.
         self.gestor_combate = gestor_combate
@@ -242,7 +250,22 @@ class AgenteDM:
             self._bloque_memoria(),
             self._bloque_contexto_operativo(),
             historial,
+            bloque_guion=self._bloque_guion(),
         )
+
+    def _bloque_guion(self) -> str:
+        """Bloque de guion permitido (R2 W4), o "" si no procede.
+
+        La proyección se construye con el choke point único (`proyectar`) dentro del
+        constructor, que solo acepta/produce `ContextoGuion`: el `GuionAventura` crudo
+        nunca llega a `construir_mensajes_llm`.
+        """
+        if self.constructor_guion is None or not self.campaña_id:
+            return ""
+        contexto = self.constructor_guion.contexto_dm(self.campaña_id)
+        if contexto is None:
+            return ""
+        return self.constructor_guion.construir_bloque_dm(contexto)
 
     def _bloque_memoria(self) -> str:
         """Bloque de memoria narrativa a inyectar, o "" si no procede."""

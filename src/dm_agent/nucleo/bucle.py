@@ -58,6 +58,7 @@ from dm_agent.herramientas.turno import TurnoConfirmar
 from dm_agent.llm.cliente import ClienteLLM, ErrorLLM
 from dm_agent.memoria.cierre_sesion import CierreSesionNarrativa, ErrorCierre
 from dm_agent.memoria.contexto import ConstructorContextoMemoria
+from dm_agent.memoria.contexto_guion import ConstructorContextoGuion
 from dm_agent.memoria.entidades import GestorEntidadesNarrativas
 from dm_agent.memoria.narrativa import GestorMemoriaNarrativa
 from dm_agent.memoria.resumen import ResumidorNarrativo
@@ -552,6 +553,7 @@ class SesionInteractiva:
             max_iter_turno=self.max_iter,
             debug=self.debug,
             constructor_memoria=self.constructor_memoria,
+            constructor_guion=ConstructorContextoGuion(self.gestor),
             campaña_id=self.campaña_id,
             gestor_combate=self.combate,
         )
