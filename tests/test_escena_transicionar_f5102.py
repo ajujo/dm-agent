@@ -17,7 +17,11 @@ from unittest.mock import MagicMock
 import pytest
 
 from dm_agent.esquemas.ficha import Atributos, Ficha, ObjetoInventario
-from dm_agent.herramientas.escena import ESCENAS, crear_tool_transicionar
+from dm_agent.herramientas.escena import crear_tool_transicionar
+from tests._escena_runtime_w5 import ORACLE as ORACLE_GUION
+from tests._escena_runtime_w5 import configurar_gestor_estructurado
+
+ESCENAS = ORACLE_GUION["escenas"]
 
 # -- Fixtures -----------------------------------------------------------------
 
@@ -54,6 +58,7 @@ def ficha_base(tmp_path: Path) -> Ficha:
 def gestor_estado_mock(ficha_base: Ficha, tmp_path: Path) -> MagicMock:
     mock = MagicMock()
     mock.cargar_ficha.return_value = ficha_base
+    configurar_gestor_estructurado(mock)
     return mock
 
 
@@ -177,13 +182,11 @@ class TestCondicionesAcceso:
         r = _ejecutar(tool, "pozo_seco")
         assert r.ok is True
 
-    def test_destino_desconocido_tiene_ambas_claves(self, tool: Any) -> None:
-        """Destino desconocido devuelve ok=True y escena genérica con ambas claves."""
+    def test_destino_desconocido_falla(self, tool: Any) -> None:
+        """P-18 (REPLACE): destino desconocido falla cerrado (no escena genérica)."""
         r = _ejecutar(tool, "habitacion_inexistente")
-        assert r.ok is True
-        escena = r.datos["escena"]
-        assert "condiciones_de_acceso" in escena
-        assert "efectos_de_entrada" in escena
+        assert r.ok is False
+        assert r.datos == {}
 
 
 # -- Tests de efectos de entrada ----------------------------------------------

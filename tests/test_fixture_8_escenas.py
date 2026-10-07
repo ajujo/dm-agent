@@ -15,8 +15,9 @@ from pathlib import Path
 
 from dm_agent.esquemas.guion import TipoAcceso, Visibilidad
 from dm_agent.esquemas.guion_validacion import validar_guion
+from dm_agent.herramientas.escena import resolver_destino
 from dm_agent.render import render_escena_jugador_md, render_guion_md
-from tests._guion_compat_w3 import cargar_fixture, escena_por_id, resolver_destino
+from tests._guion_compat_w3 import cargar_fixture, escena_por_id
 
 FIXTURES = Path(__file__).resolve().parent / "fixtures"
 ORACLE = json.loads((FIXTURES / "guion_8_escenas_oracle.json").read_text(encoding="utf-8"))

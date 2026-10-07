@@ -15,11 +15,19 @@ import pytest
 
 from dm_agent.esquemas.ficha import Atributos, Ficha
 from dm_agent.herramientas.escena import (
-    ESCENAS,
     _ToolTransicionarEscena,
     crear_tool_transicionar,
-    normalizar_destino,
+    resolver_destino,
 )
+from tests._escena_runtime_w5 import (
+    ORACLE as ORACLE_GUION,
+)
+from tests._escena_runtime_w5 import (
+    configurar_gestor_estructurado,
+    guion_fixture_a,
+)
+
+ESCENAS = ORACLE_GUION["escenas"]
 
 # -- Fixtures -----------------------------------------------------------------
 
@@ -56,6 +64,7 @@ def ficha_base(tmp_path: Path) -> Ficha:
 def gestor_estado_mock(ficha_base: Ficha, tmp_path: Path) -> MagicMock:
     mock = MagicMock()
     mock.cargar_ficha.return_value = ficha_base
+    configurar_gestor_estructurado(mock)
     return mock
 
 
@@ -203,7 +212,7 @@ class TestTransicionDestinosConocidos:
 
 
 class TestDestinoDesconocido:
-    """Verifica que destinos desconocidos devuelven escena genérica pero ok=True."""
+    """P-18 (REPLACE por autoridad): destino desconocido **falla cerrado**."""
 
     def _ejecutar(self, tool: Any, destino: str) -> Any:
         return tool.ejecutar(
@@ -215,19 +224,17 @@ class TestDestinoDesconocido:
             },
         )
 
-    def test_destino_desconocido_ok(self, tool: Any) -> None:
-        """Destino desconocido devuelve ok=True."""
+    def test_destino_desconocido_falla(self, tool: Any) -> None:
+        """Destino desconocido devuelve ok=False (no escena genérica)."""
         r = self._ejecutar(tool, "habitacion_desconocida")
-        assert r.ok is True
+        assert r.ok is False
+        assert r.datos == {}
 
-    def test_destino_desconocido_escena_generica(self, tool: Any) -> None:
-        """Destino desconocido devuelve escena genérica."""
+    def test_destino_desconocido_sin_datos_escena(self, tool: Any) -> None:
+        """No hay `datos["escena"]` ni escena genérica."""
         r = self._ejecutar(tool, "habitacion_desconocida")
-        escena = r.datos["escena"]
-        assert escena["id"] == "habitacion_desconocida"
-        assert "desconocida" in escena["nombre"].lower() or "Desconocida" in escena["nombre"]
-        assert len(escena["descripcion"]) > 0
-        assert len(escena["opciones"]) >= 2
+        assert "escena" not in r.datos
+        assert r.errores
 
 
 # -- Tests de aliases ---------------------------------------------------------
@@ -296,17 +303,17 @@ class TestAliasDestino:
         assert r.ok is True
         assert r.datos["destino"] == "sotano"
 
-    def test_normalizar_destino_exacto(self) -> None:
-        """normalizar_destino con ID exacto devuelve el ID."""
-        assert normalizar_destino("pasillo_humedo") == "pasillo_humedo"
+    def test_resolver_destino_exacto(self) -> None:
+        """`resolver_destino` con ID exacto devuelve el ID."""
+        assert resolver_destino(guion_fixture_a(), "pasillo_humedo") == "pasillo_humedo"
 
-    def test_normalizar_destino_alias(self) -> None:
-        """normalizar_destino con alias devuelve ID canónico."""
-        assert normalizar_destino("puerta") == "pasillo_humedo"
+    def test_resolver_destino_alias(self) -> None:
+        """`resolver_destino` con alias devuelve ID canónico."""
+        assert resolver_destino(guion_fixture_a(), "puerta") == "pasillo_humedo"
 
-    def test_normalizar_destino_desconocido(self) -> None:
-        """normalizar_destino con destino desconocido lo devuelve como está."""
-        assert normalizar_destino("lugar_inexistente") == "lugar_inexistente"
+    def test_resolver_destino_desconocido(self) -> None:
+        """`resolver_destino` con destino desconocido devuelve `None` (P-18)."""
+        assert resolver_destino(guion_fixture_a(), "lugar_inexistente") is None
 
 
 # -- Tests de registro narrativo ----------------------------------------------

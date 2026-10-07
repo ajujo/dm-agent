@@ -312,6 +312,12 @@ Una transición de escena solo ocurre cuando el jugador declara movimiento o ent
 - Si la acción es exploración general, usa `exploracion_resolver_accion`.
 - Si la acción es transición explícita, usa `escena_transicionar`.
 
+**Autoridad del guion (R2 W5):**
+
+- Los destinos válidos son las escenas y alias declarados en el **guion estructurado** de la aventura activa; no hay escenas hardcodeadas.
+- Un destino que no resuelve a una escena del guion devuelve `ok=False`; no inventes ni narres una escena genérica.
+- El alias global del guion gana al alias local de la escena actual; con un ID exacto de escena, ese ID gana.
+
 **Condiciones de acceso:**
 
 - Si la zona de destino tiene `condiciones_de_acceso` no satisfechas, `escena_transicionar` devuelve `ok=False`; narra el impedimento y qué se necesita, sin permitir la entrada.

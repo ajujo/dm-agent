@@ -31,6 +31,7 @@ from dm_agent.llm.cliente import RespuestaLLM, ToolCall
 from dm_agent.nucleo.agente import AgenteDM
 from dm_agent.nucleo.turno_durable import TurnoDurable
 from dm_agent.persistencia.sesion import Sesion
+from tests._escena_runtime_w5 import montar_guion_estructurado
 from tests._r1_05_harness import w6
 from tests.test_bucle_normal_unit import (
     CAMPAÑA,
@@ -49,6 +50,7 @@ def _args_escena(destino: str) -> dict[str, Any]:
 
 def _abrir_con_ficha(tmp_path: Path) -> CoordinadorUnidad:
     w6.montar_campaña(tmp_path)
+    montar_guion_estructurado(tmp_path, CAMPAÑA, ["cripta_a34", "cripta_b"])
     GestorEstado(tmp_path).guardar_ficha(CAMPAÑA, _ficha())
     return w6.abrir(tmp_path)
 
@@ -195,6 +197,7 @@ def test_commit_materializa_m_escena_actual(tmp_path: Path) -> None:
         id="c1", nombre_api="escena_transicionar", argumentos=args, argumentos_json=json.dumps(args)
     )
     w6.montar_campaña(tmp_path)
+    montar_guion_estructurado(tmp_path, CAMPAÑA, ["cripta_a34", "cripta_b"])
     GestorEstado(tmp_path).guardar_ficha(CAMPAÑA, _ficha())
     turno, _ = _turno_sobre(
         tmp_path,
@@ -214,6 +217,7 @@ def test_crash_tras_apply_antes_de_commit_recovery_m_escena(tmp_path: Path, monk
         id="c1", nombre_api="escena_transicionar", argumentos=args, argumentos_json=json.dumps(args)
     )
     w6.montar_campaña(tmp_path)
+    montar_guion_estructurado(tmp_path, CAMPAÑA, ["cripta_a34", "cripta_b"])
     GestorEstado(tmp_path).guardar_ficha(CAMPAÑA, _ficha())
     turno, _ = _turno_sobre(
         tmp_path,

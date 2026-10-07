@@ -26,6 +26,7 @@ from dm_agent.memoria.narrativa import GestorMemoriaNarrativa
 from dm_agent.nucleo.agente import AgenteDM
 from dm_agent.nucleo.turno_durable import TurnoDurable
 from dm_agent.persistencia.sesion import Sesion
+from tests._escena_runtime_w5 import montar_guion_estructurado
 from tests._r1_05_harness import w6
 
 CAMPAÑA = w6.CAMPAÑA
@@ -278,6 +279,7 @@ def _levantar_con_memoria(
 ) -> tuple[TurnoDurable, _ClienteCaptura]:
     """`TurnoDurable` productivo con el bloque de memoria narrativa activo."""
     w6.montar_campaña(tmp_path)
+    montar_guion_estructurado(tmp_path, CAMPAÑA, ["cripta_a34", "cripta_b"])
     gestor = GestorEstado(tmp_path)
     gestor.guardar_ficha(CAMPAÑA, _ficha())
     memoria = GestorMemoriaNarrativa(tmp_path)
@@ -343,6 +345,7 @@ def test_a34_escena_intent_only_no_aparece_en_contexto(tmp_path: Path) -> None:
     `N` cuando el efecto pasa a `APPLIED`; la mera intención no se inyecta (NK7.2 regla 5).
     """
     w6.montar_campaña(tmp_path)
+    montar_guion_estructurado(tmp_path, CAMPAÑA, ["cripta_a34", "cripta_b"])
     GestorEstado(tmp_path).guardar_ficha(CAMPAÑA, _ficha())
     memoria = GestorMemoriaNarrativa(tmp_path)
     co = w6.abrir(tmp_path)
