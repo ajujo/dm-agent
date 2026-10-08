@@ -53,6 +53,7 @@ TOOLS_PERSONAJE = frozenset(
         "personaje_validar",
         "personaje_crear",
         "personaje_obtener_activo",
+        "personaje_seleccionar",
     }
 )
 
@@ -618,6 +619,15 @@ _PATRON_PERSONAJE = re.compile(
     r"|\bcreacion de personaje\b"
 )
 
+# R3-02 (W7): intención explícita de **seleccionar** el personaje activo. Exige verbo de
+# selección cerca de `personaje`/`pj_`, o la forma «usa a X como personaje activo».
+_PATRON_SELECCION = re.compile(
+    r"\b(?:selecciona|seleccionar|elige|elegir|activa|activar)\s+a\s+[a-z0-9_]+"
+    r"|\b(?:selecciona|seleccionar|elige|elegir|activa|activar)\b.{0,50}(?:personaje|pj_)"
+    r"|\busa a\b.{0,40}\bcomo personaje activo\b"
+    r"|\bpersonaje activo\b"
+)
+
 # F3-04: intención mecánica explícita sobre condiciones de personaje.
 # Conservadora a propósito: verbo de acción + "condición/condiciones" en
 # proximidad (o consulta directa), nunca la palabra suelta. El texto ya está
@@ -729,6 +739,7 @@ def seleccionar_tools_para_turno(
     coincide_transicion = bool(_PATRON_TRANSICION.search(texto_norm))
     coincide_aventura = bool(_PATRON_AVENTURA.search(texto_norm))
     coincide_personaje = bool(_PATRON_PERSONAJE.search(texto_norm))
+    coincide_seleccion = bool(_PATRON_SELECCION.search(texto_norm))
     # F3-04: el veto contextual tiene prioridad sobre la intención positiva.
     # Los cuatro contextos negativos acordados son globales; el falso positivo
     # meteorológico (G3 round 2) es solo de consulta y no bloquea mutaciones
@@ -776,6 +787,7 @@ def seleccionar_tools_para_turno(
             coincide_transicion,
             coincide_aventura,
             coincide_personaje,
+            coincide_seleccion,
             coincide_condiciones,
         )
     ):
@@ -799,6 +811,10 @@ def seleccionar_tools_para_turno(
     # R3-02 (W6): la creación explícita expone la familia `personaje.*` aunque
     # el genérico "personaje" también haya añadido `TOOLS_FICHA` (unión).
     if coincide_personaje:
+        seleccion |= TOOLS_PERSONAJE
+    # R3-02 (W7): la selección explícita expone la familia `personaje.*` (incluye
+    # `personaje_seleccionar`); no depende de la mención genérica.
+    if coincide_seleccion:
         seleccion |= TOOLS_PERSONAJE
     if coincide_inventario:
         if coincide_ataque and not accion_inventario_explicita:

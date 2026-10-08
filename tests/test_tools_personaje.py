@@ -493,12 +493,12 @@ def _ruta_ficha(tmp_path, pid="thalindra"):
     return tmp_path / "campañas" / CAMP / "fichas" / f"{pid}.json"
 
 
-def test_factory_w6_incluye_crear_y_excluye_seleccionar(tmp_path):
+def test_factory_w7_incluye_crear_y_seleccionar(tmp_path):
     gestor = _gestor(tmp_path)
     tools = crear_tools_personaje(gestor, RegistroEventosEstado(tmp_path))
     nombres = {t.nombre for t in tools}
     assert "personaje.crear" in nombres
-    assert "personaje.seleccionar" not in nombres
+    assert "personaje.seleccionar" in nombres
     crear = next(t for t in tools if t.nombre == "personaje.crear")
     assert crear.modifica == ["ficha"]
     assert capacidad_de(crear) == CAPACIDAD_PUBLIC

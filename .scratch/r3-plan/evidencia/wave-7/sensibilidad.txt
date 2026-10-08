@@ -1,0 +1,20 @@
+== control base ==
+24 passed in 0.46s
+== A seleccion baja de combate ==
+1 failed, 23 passed in 0.48s
+== B unica ficha sobre predecesor ==
+1 failed, 23 passed in 0.48s
+== C direct M write ==
+2 failed, 68 passed in 25.69s
+== D sin check same-campaign ==
+2 failed, 22 passed in 0.48s
+== E plan/INTENT tratado APPLIED ==
+2 failed, 22 passed in 0.48s
+== F duplica evento de recovery ==
+2 failed, 22 passed in 0.53s
+== G COMMIT emite v2 ==
+1 error in 0.21s
+== H obtener_activo lee pendiente ==
+2 failed, 22 passed in 0.47s
+== control final ==
+24 passed in 0.47s

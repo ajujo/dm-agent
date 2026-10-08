@@ -1074,20 +1074,21 @@ def _registro_personaje_y_ficha() -> RegistroHerramientas:
         "personaje.validar",
         "personaje.crear",
         "personaje.obtener_activo",
+        "personaje.seleccionar",
     ]:
         registro.registrar(_ToolFake(nombre))
     return registro
 
 
-def test_tools_personaje_no_incluye_seleccionar():
-    """W7 posee `personaje.seleccionar`; W6 no lo expone."""
-    assert "personaje_seleccionar" not in TOOLS_PERSONAJE
+def test_tools_personaje_incluye_seleccionar_w7():
+    """W7 añade `personaje.seleccionar` a la familia; no hay tool de desactivación."""
     assert set(TOOLS_PERSONAJE) == {
         "personaje_catalogo",
         "personaje_proponer",
         "personaje_validar",
         "personaje_crear",
         "personaje_obtener_activo",
+        "personaje_seleccionar",
     }
 
 
@@ -1145,3 +1146,51 @@ def test_agente_no_creacion_no_expone_personaje_crear_al_modelo(tmp_path):
         agente.responder(frase)
         nombres = {t["function"]["name"] for t in cliente.tools_recibidas[0]}
         assert "personaje_crear" not in nombres, frase
+
+
+# --- R3-02 (W7): intención de selección expone `personaje_seleccionar` --------
+
+_POSITIVOS_SELECCION = (
+    "selecciona a pj_a",
+    "usa a pj_a como personaje activo",
+    "elige a pj_b como personaje activo",
+)
+
+_NEGATIVOS_SELECCION = (
+    "lee mi personaje",
+    "muéstrame la ficha de mi personaje",
+    "mi personaje ataca",
+    "el personaje está en la taberna",
+    "actualiza el nombre de mi personaje",
+)
+
+
+def test_selector_seleccion_expone_personaje_seleccionar():
+    for frase in _POSITIVOS_SELECCION:
+        sel = seleccionar_tools_para_turno(frase)
+        assert sel is not None, frase
+        assert "personaje_seleccionar" in sel, frase
+
+
+def test_selector_no_seleccion_no_expone_personaje_seleccionar():
+    for frase in _NEGATIVOS_SELECCION:
+        sel = seleccionar_tools_para_turno(frase)
+        assert sel is None or "personaje_seleccionar" not in sel, frase
+
+
+def test_creacion_sigue_exponiendo_personaje_crear():
+    sel = seleccionar_tools_para_turno("crea mi personaje")
+    assert sel is not None
+    assert "personaje_crear" in sel
+
+
+def test_agente_seleccion_expone_personaje_seleccionar(tmp_path):
+    for i, frase in enumerate(_POSITIVOS_SELECCION):
+        cliente = _ClienteCapturaTools(RespuestaLLM(content="ok"))
+        sesion = Sesion.crear(tmp_path / "sesiones", id=f"sesion-w7-{i}")
+        agente = AgenteDM(
+            cliente, _registro_personaje_y_ficha(), sesion, system_prompt="SYSTEM-BASE-DM"
+        )
+        agente.responder(frase)
+        nombres = {t["function"]["name"] for t in cliente.tools_recibidas[0]}
+        assert "personaje_seleccionar" in nombres, frase

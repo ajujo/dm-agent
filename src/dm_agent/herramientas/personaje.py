@@ -43,6 +43,7 @@ from dm_agent.estado.planificacion import (
     ContextoPlanificacion,
     PlanificadorTool,
     PlanInvocacion,
+    plan_desde_calculo,
 )
 from dm_agent.estado.transicion import GestorTransiciones
 from dm_agent.herramientas.base import ResultadoHerramienta
@@ -100,6 +101,19 @@ _SCHEMA_CAMPAÑA: dict[str, Any] = {
     "type": "object",
     "properties": {"campaña_id": {"type": "string"}},
     "required": ["campaña_id"],
+    "additionalProperties": False,
+}
+
+_SCHEMA_SELECCIONAR: dict[str, Any] = {
+    "type": "object",
+    "properties": {
+        "campaña_id": {"type": "string"},
+        "personaje_id": {
+            "type": "string",
+            "description": "ID de una ficha existente de la campaña.",
+        },
+    },
+    "required": ["campaña_id", "personaje_id"],
     "additionalProperties": False,
 }
 
@@ -417,6 +431,73 @@ def crear_planificador_personaje_crear(gestor: GestorEstado) -> PlanificadorTool
     return lambda ctx, inv: planificar_personaje_crear(gestor, ctx, inv)
 
 
+def _calcular_personaje_seleccionar(
+    gestor: GestorEstado, args: dict[str, Any]
+) -> ResultadoHerramienta:
+    """Cálculo PURO de `personaje.seleccionar`: valida campaña y pertenencia.
+
+    No escribe: la selección se publica por el COMMIT (R1-05). La ficha debe existir en
+    `fichas/` de la **misma** campaña; una ficha de otra campaña no se resuelve nunca.
+    """
+    campaña_id = args.get("campaña_id")
+    personaje_id = args.get("personaje_id")
+    if not campaña_id:
+        return ResultadoHerramienta(ok=False, errores=["falta 'campaña_id'"])
+    if not personaje_id:
+        return ResultadoHerramienta(ok=False, errores=["falta 'personaje_id'"])
+    if not gestor.existe_campaña(campaña_id):
+        return ResultadoHerramienta(ok=False, errores=[f"campaña no existe: {campaña_id!r}"])
+    if personaje_id not in gestor.listar_fichas(campaña_id):
+        return ResultadoHerramienta(
+            ok=False,
+            errores=[f"personaje no existe en la campaña {campaña_id!r}: {personaje_id!r}"],
+        )
+    return ResultadoHerramienta(
+        ok=True, datos={"campaña_id": campaña_id, "personaje_id": personaje_id}
+    )
+
+
+class _ToolPersonajeSeleccionar(_ToolPersonajeBase):
+    nombre = "personaje.seleccionar"
+    descripcion = (
+        "Selecciona el personaje activo de la campaña. La selección se confirma en el "
+        "COMMIT; no escribe `M` directamente."
+    )
+    modifica = ["estado_partida.json"]
+    schema = _SCHEMA_SELECCIONAR
+
+    def __init__(self, gestor: GestorEstado) -> None:
+        self.gestor = gestor
+
+    def ejecutar(self, ctx: Any, **args: Any) -> ResultadoHerramienta:
+        return _calcular_personaje_seleccionar(self.gestor, args)
+
+
+def planificar_personaje_seleccionar(
+    gestor: GestorEstado, ctx: ContextoPlanificacion, inv: Invocacion
+) -> PlanInvocacion:
+    """Planificador PURO de `personaje.seleccionar`.
+
+    Sella la intención (la selección la consume el COMMIT); no inscribe efectos de
+    dominio ni escribe `M`.
+    """
+    resultado = _calcular_personaje_seleccionar(gestor, inv.args_canonicos)
+    return plan_desde_calculo(
+        tool=inv.tool_name,
+        args_canonicos=inv.args_canonicos,
+        ctx=ctx,
+        ok=resultado.ok,
+        datos=resultado.datos,
+        errores=resultado.errores,
+        entrada=None,
+        invocation_id=inv.invocation_id,
+    )
+
+
+def crear_planificador_personaje_seleccionar(gestor: GestorEstado) -> PlanificadorTool:
+    return lambda ctx, inv: planificar_personaje_seleccionar(gestor, ctx, inv)
+
+
 def crear_herramientas_personaje_lectura(gestor: GestorEstado) -> list[Any]:
     """Crea las cuatro tools read-only de personaje (W5).
 
@@ -447,4 +528,5 @@ def crear_tools_personaje(
     return [
         *crear_herramientas_personaje_lectura(gestor),
         _ToolPersonajeCrear(gestor, registro_eventos, transiciones),
+        _ToolPersonajeSeleccionar(gestor),
     ]

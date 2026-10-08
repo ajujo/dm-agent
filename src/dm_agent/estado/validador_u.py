@@ -533,6 +533,15 @@ def _validar_tool_plans(u: TurnoPendiente) -> list[str]:
                 f"plan {plan.invocation_id!r}: tool {plan.tool!r} != invocación "
                 f"{inv.tool_name!r} (f-quater, F-08)"
             )
+        # R3 W7: la selección exige un `personaje_id` de texto (la pertenencia a la
+        # campaña la valida el planner y el COMMIT contra `fichas/`; fail-closed).
+        if plan.tool == "personaje.seleccionar":
+            pid = plan.args_canonicos.get("personaje_id")
+            if not isinstance(pid, str) or not pid:
+                motivos.append(
+                    f"plan {plan.invocation_id!r}: `personaje.seleccionar` sin "
+                    "'personaje_id' de texto (fail-closed, R3-A4)"
+                )
         if plan.args_canonicos != inv.args_canonicos:
             motivos.append(
                 f"plan {plan.invocation_id!r}: args canónicos != invocación (f-quater, F-08)"

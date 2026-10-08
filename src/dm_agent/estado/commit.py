@@ -391,20 +391,31 @@ def derivar_ejes_vivos(
     u: TurnoPendiente,
     raiz: Path,
     *,
+    personaje_seleccionado: str | None = None,
     combate_activo_personaje: str | None = None,
     fichas: list[str] | None = None,
 ) -> tuple[FaseActual, str | None]:
-    """Deriva `(fase_actual, personaje_activo_id)` (NK9.6) — determinista.
+    """Deriva `(fase_actual, personaje_activo_id)` (NK9.6; R3 W7) — determinista.
 
     `fase_actual` ∈ `{COMBATE, EXPLORACION}` (R1-05 no materializa el resto).
-    `personaje_activo_id` por precedencia: (1) combate activo; (2) copia probada del
-    predecesor (`U.prueba_manifest.representacion`); (3) último combate; (4) única
+    `personaje_activo_id` por precedencia: (1) `personaje_seleccionado` explícito de la
+    operación APPLIED de la unidad — **máxima precedencia** (R3 W7); (2) combate activo;
+    (3) copia probada del predecesor (`U.prueba_manifest.representacion`); (4) única
     ficha; (5) `None`. **Nunca** se lee el `M` vivo ni heurísticas de `mtime`.
 
-    El llamador aporta los observables (combate activo, fichas) porque W5 **no** lee
-    dominio vivo por caminos no enumerados; los tests y el coordinador los pasan.
+    La selección explícita solo se acepta si pertenece a `fichas` de la campaña cuando la
+    lista se aporta; si no, `ErrorTargetIncoherente` (fail-closed, R3-A4). El llamador
+    aporta los observables (selección, combate activo, fichas) porque W5 **no** lee dominio
+    vivo por caminos no enumerados; los tests y el coordinador los pasan.
     """
     fase = FaseActual.COMBATE if combate_activo_personaje is not None else FaseActual.EXPLORACION
+    if personaje_seleccionado is not None:
+        if fichas is not None and personaje_seleccionado not in fichas:
+            raise ErrorTargetIncoherente(
+                f"personaje_seleccionado {personaje_seleccionado!r} no pertenece a las fichas "
+                f"de la campaña (fail-closed, R3-A4)"
+            )
+        return fase, personaje_seleccionado
     if combate_activo_personaje is not None:
         return fase, combate_activo_personaje
     pm = u.prueba_manifest
@@ -466,6 +477,7 @@ def recomponer_target(
     commit_id: str,
     eventos_byte_offset: int | None = None,
     eventos_prefix_sha256: str | None = None,
+    personaje_seleccionado: str | None = None,
     combate_activo_personaje: str | None = None,
     fichas: list[str] | None = None,
 ) -> TargetRecompuesto:
@@ -542,7 +554,11 @@ def recomponer_target(
             )
 
     fase, personaje = derivar_ejes_vivos(
-        u, raiz, combate_activo_personaje=combate_activo_personaje, fichas=fichas
+        u,
+        raiz,
+        personaje_seleccionado=personaje_seleccionado,
+        combate_activo_personaje=combate_activo_personaje,
+        fichas=fichas,
     )
     turno_destino = u.turno_base + (1 if str(u.tipo_unidad) == "NORMAL" else 0)
     # M1.2: escena y capítulo del MISMO efecto APPLIED; M1.6: nunca escena≠"" con
@@ -1027,6 +1043,7 @@ def resolver_target_para_preflight(
     raiz: Path,
     *,
     commit_id: str,
+    personaje_seleccionado: str | None = None,
     combate_activo_personaje: str | None = None,
     fichas: list[str] | None = None,
 ) -> TargetRecompuesto:
@@ -1057,6 +1074,7 @@ def resolver_target_para_preflight(
         u,
         raiz,
         commit_id=commit_id,
+        personaje_seleccionado=personaje_seleccionado,
         combate_activo_personaje=combate_activo_personaje,
         fichas=fichas,
     )

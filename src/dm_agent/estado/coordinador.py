@@ -82,11 +82,13 @@ from dm_agent.estado.clasificadores import Clasificacion
 from dm_agent.estado.commit import (
     ErrorCommit,
     ErrorPrepareIlegal,
+    ErrorTargetIncoherente,
     Preflight,
     cobertura_contigua_eventos,
     commit_event_de,
     commit_event_orden,
     construir_commit_event,
+    efectos_de,
     es_clase_b,
     gate_completitud,
     medir_prefijo_precommit,
@@ -2784,6 +2786,7 @@ class CoordinadorUnidad:
         u: TurnoPendiente,
         *,
         timestamp: str,
+        personaje_seleccionado: str | None = None,
         combate_activo_personaje: str | None = None,
         fichas: list[str] | None = None,
     ) -> TurnoPendiente:
@@ -2830,11 +2833,17 @@ class CoordinadorUnidad:
 
         commit_id = commit_event_id(self.campaña_id, u.turno_tx_id)
 
+        # R3 W7: si no viene sellada, se deriva de la operación APPLIED de `U`.
+        if personaje_seleccionado is None:
+            personaje_seleccionado = personaje_seleccionado_aplicado(u)
+        fichas = self._fichas_para_seleccion(personaje_seleccionado, fichas)
+
         # Paso 1: TARGET (NK9.5), UNA vez.
         target_rec = recomponer_target(
             u,
             self.raiz,
             commit_id=commit_id,
+            personaje_seleccionado=personaje_seleccionado,
             combate_activo_personaje=combate_activo_personaje,
             fichas=fichas,
         )
@@ -2856,6 +2865,7 @@ class CoordinadorUnidad:
         u: TurnoPendiente,
         *,
         commit_id: str,
+        personaje_seleccionado: str | None = None,
         combate_activo_personaje: str | None = None,
         fichas: list[str] | None = None,
     ) -> Any:
@@ -2864,9 +2874,24 @@ class CoordinadorUnidad:
             u,
             self.raiz,
             commit_id=commit_id,
+            personaje_seleccionado=personaje_seleccionado,
             combate_activo_personaje=combate_activo_personaje,
             fichas=fichas,
         )
+
+    def _fichas_para_seleccion(
+        self, seleccion: str | None, fichas: list[str] | None = None
+    ) -> list[str] | None:
+        """Fichas de la campaña para validar una selección; `None` sin selección.
+
+        La selección se valida contra `fichas/` reales (fail-closed): la lista no se
+        fabrica si no hay selección, para no alterar el resto de la precedencia.
+        """
+        if seleccion is None or fichas is not None:
+            return fichas
+        from dm_agent.estado.gestor import GestorEstado
+
+        return GestorEstado(self.raiz).listar_fichas(self.campaña_id)
 
     def preflight_commit(self, u: TurnoPendiente) -> Any:
         """`preflight_commit(c, U)` (NK9.4) sobre el `TARGET` recomputado desde `U`.
@@ -2878,7 +2903,14 @@ class CoordinadorUnidad:
         if not es_clase_b(u):
             return Preflight.INVALID
         evento = commit_event_de(u)
-        target_rec = resolver_target_para_preflight(u, self.raiz, commit_id=evento.id)
+        seleccion = personaje_seleccionado_aplicado(u)
+        target_rec = resolver_target_para_preflight(
+            u,
+            self.raiz,
+            commit_id=evento.id,
+            personaje_seleccionado=seleccion,
+            fichas=self._fichas_para_seleccion(seleccion),
+        )
         return preflight_commit(u, self.raiz, target=target_rec.estado, commit_event=evento)
 
     def commit_unidad(
@@ -2886,6 +2918,7 @@ class CoordinadorUnidad:
         u: TurnoPendiente,
         *,
         timestamp: str,
+        personaje_seleccionado: str | None = None,
         combate_activo_personaje: str | None = None,
         fichas: list[str] | None = None,
     ) -> ResultadoCommit:
@@ -2911,6 +2944,12 @@ class CoordinadorUnidad:
 
         actual = self._cargar_actual_exigiendo(u)
 
+        # R3 W7: la selección efectiva se deriva de la operación APPLIED de `U`
+        # (`personaje.seleccionar`); no es una segunda autoridad durable.
+        if personaje_seleccionado is None:
+            personaje_seleccionado = personaje_seleccionado_aplicado(actual)
+        fichas = self._fichas_para_seleccion(personaje_seleccionado, fichas)
+
         # Paso 1-bis-2 (K-C2): condición (C) `validar_U` de PREPARE_LEGAL (NK6.4),
         # aplicada TAMBIÉN en el camino de recovery/COMMIT_PENDIENTE: ningún path de
         # recovery puede confirmar una unidad cuya forma `validar_U` rechaza.
@@ -2928,6 +2967,7 @@ class CoordinadorUnidad:
             actual = self.preparar_commit(
                 actual,
                 timestamp=timestamp,
+                personaje_seleccionado=personaje_seleccionado,
                 combate_activo_personaje=combate_activo_personaje,
                 fichas=fichas,
             )
@@ -2937,6 +2977,7 @@ class CoordinadorUnidad:
             actual,
             self.raiz,
             commit_id=evento.id,
+            personaje_seleccionado=personaje_seleccionado,
             combate_activo_personaje=combate_activo_personaje,
             fichas=fichas,
         )
@@ -3367,6 +3408,41 @@ def _modo_por_clase(clase: str, datos: Mapping[str, Any]) -> str:
 def _transition_kind(clase: str) -> str:
     """`transition_kind` por defecto (vocabulario abierto; señal de forma)."""
     return {"EVENT_BACKED": "dominio", "APPEND_BACKED": "sesion", "CREATE_BACKED": "create"}[clase]
+
+
+def personaje_seleccionado_aplicado(u: TurnoPendiente) -> str | None:
+    """ID de la última operación **APPLIED** `personaje.seleccionar` de `U` (R3 W7).
+
+    La intención vive en el `ToolInvocationPlan` durable (`args_canonicos`), pero el plan
+    por sí solo **no** basta (ACTIVE-CHARACTER-CONTRACT-R3 §3.1: la selección proviene de
+    la operación **APPLIED**). Un plan es elegible solo si **sus** efectos de invocación
+    —`S.tool_call` en `effect_seq_base`, los de dominio en `efectos_previstos` y
+    `S.tool_result` en `tool_result_effect_seq`— están `APPLIED` en `U`. Entre los
+    elegibles se elige el de mayor `effect_seq_base` (orden total de efectos). Un plan
+    meramente durable/`INTENT` no eclipsa a uno APPLIED anterior. Sin elegibles ⇒ `None`.
+
+    Un `personaje_id` ausente/vacío en un plan elegible es `U` incoherente ⇒
+    `ErrorTargetIncoherente` (fail-closed). La pertenencia a la campaña la valida
+    `derivar_ejes_vivos` contra `fichas`.
+    """
+    estados = {efecto.effect_seq: str(efecto.estado) for efecto in efectos_de(u)}
+    elegibles: list[ToolInvocationPlan] = []
+    for plan in u.tool_plans:
+        if plan.tool != "personaje.seleccionar":
+            continue
+        seqs = {plan.effect_seq_base, plan.tool_result_effect_seq, *plan.efectos_previstos}
+        if all(estados.get(seq) == Clasificacion.APPLIED.value for seq in seqs):
+            elegibles.append(plan)
+    if not elegibles:
+        return None
+    plan = max(elegibles, key=lambda p: p.effect_seq_base)
+    valor = plan.args_canonicos.get("personaje_id")
+    if not isinstance(valor, str) or not valor:
+        raise ErrorTargetIncoherente(
+            f"el plan de `personaje.seleccionar` {plan.invocation_id!r} no trae un "
+            "`personaje_id` de texto (fail-closed, R3-A4)"
+        )
+    return valor
 
 
 def _clasificar_entrada_n(entrada: Any) -> tuple[str, str | None, str | None]:
