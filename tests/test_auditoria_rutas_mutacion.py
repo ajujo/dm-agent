@@ -293,6 +293,11 @@ FAMILIAS_MUTANTES = {
     # Edición segura: `crear_tools_aventura` (`aventura.py:347-351`) no da default
     # a `registro_eventos`, así que la aserción de R8 ya pasa; solo fallaba el inventario.
     "crear_tools_aventura",
+    # R3-02 (W6): la familia `personaje` nace con `crear_tools_personaje`.
+    # `personaje.crear` persiste por `MutadorFicha` → `GestorTransiciones.guardar_ficha`
+    # y emite `personaje_creado`; la auditoría la descubre por convención y R8 ya se
+    # satisface (sin default en `registro_eventos`).
+    "crear_tools_personaje",
 }
 
 #: El nombre del gate de I-2. Se busca el gate, no la excepcion: cuando el `raise`

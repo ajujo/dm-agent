@@ -12,9 +12,12 @@ Cuatro tools PUBLIC **sin efecto de dominio**:
   `{"activo": None}`: no calcula ninguna selección efectiva (la precedencia
   combate/predecesor/única ficha es W7).
 
-La mutación (`personaje.seleccionar`) es W7 y la creación efectiva (`personaje.crear`) es
-W6: aquí no se escribe estado, no se emiten eventos y no se crean ficheros. El registro de
-planificadores read-only vive en `herramientas/planificadores_lectura.py`.
+La creación efectiva (`personaje.crear`) es W6: valida, colisiona contra el estado durable,
+persiste por la cadena de mutación aprobada (`MutadorFicha` → `GestorTransiciones`) y emite
+`personaje_creado`. La selección activa (`personaje.seleccionar`) es W7: `crear` **no**
+selecciona. El registro de planificadores read-only vive en
+`herramientas/planificadores_lectura.py`; el planner puro de creación se registra en
+`herramientas/planificadores.py`.
 
 Límites R3/R4. No hay competencias (R4-01), hechizos (R4/H3), motor de equipo/armadura ni
 progresión. El catálogo H2 (4+4+4) es la única fuente de identidad y de datos de creación.
@@ -27,22 +30,41 @@ from typing import Any
 from pydantic import ValidationError
 
 from dm_agent.esquemas.catalogo import Catalogo
+from dm_agent.esquemas.evento import Evento, crear_evento
 from dm_agent.esquemas.personaje import EleccionesPersonaje
+from dm_agent.esquemas.unidad import Invocacion
+from dm_agent.estado.eventos import RegistroEventosEstado
 from dm_agent.estado.gestor import (
     ErrorEstado,
     ErrorEstadoNoEncontrado,
     GestorEstado,
 )
+from dm_agent.estado.planificacion import (
+    ContextoPlanificacion,
+    PlanificadorTool,
+    PlanInvocacion,
+)
+from dm_agent.estado.transicion import GestorTransiciones
 from dm_agent.herramientas.base import ResultadoHerramienta
+from dm_agent.herramientas.planificadores_dominio import plan_dominio, transicion_ficha
+from dm_agent.nucleo.mutaciones import MutadorFicha
 from dm_agent.personaje.catalogo import ErrorCatalogo, cargar_catalogo
 from dm_agent.personaje.creacion import (
+    ErrorCreacion,
     construir_borrador,
+    construir_ficha,
     resolver_personaje_id,
     validar_elecciones,
 )
 from dm_agent.personaje.identidad import NombreNoDerivable, PersonajeIdInvalido
 
-__all__ = ["crear_herramientas_personaje_lectura"]
+__all__ = ["crear_herramientas_personaje_lectura", "crear_tools_personaje"]
+
+#: Actor que figura en los eventos de personaje: quien invoca la tool es el DM.
+_ACTOR_DM = "dm"
+
+#: Marca del error de colisión durable de `personaje_id` (F-7).
+ERROR_PERSONAJE_ID_OCUPADO = "personaje_id_ocupado"
 
 #: Las cuatro tools read-only de W5, en el orden que fija el PLAN.
 NOMBRES_TOOLS_PERSONAJE_LECTURA: tuple[str, ...] = (
@@ -78,6 +100,26 @@ _SCHEMA_CAMPAÑA: dict[str, Any] = {
     "type": "object",
     "properties": {"campaña_id": {"type": "string"}},
     "required": ["campaña_id"],
+    "additionalProperties": False,
+}
+
+_SCHEMA_CREAR: dict[str, Any] = {
+    "type": "object",
+    "properties": {
+        "campaña_id": {
+            "type": "string",
+            "description": "Campaña autorizada; debe coincidir con la de las elecciones.",
+        },
+        "elecciones": {
+            "type": "object",
+            "description": (
+                "Selecciones completas de creación (mismos campos que `personaje.proponer`): "
+                "campaña_id, nombre, clase_id/especie_id/trasfondo_id, y opcionalmente "
+                "personaje_id, nivel, atributos, equipo_inicial e historia."
+            ),
+        },
+    },
+    "required": ["campaña_id", "elecciones"],
     "additionalProperties": False,
 }
 
@@ -240,16 +282,169 @@ class _ToolPersonajeObtenerActivo(_ToolPersonajeBase):
         )
 
 
+def _calcular_personaje_crear(
+    gestor: GestorEstado, args: dict[str, Any], *, nombre: str
+) -> tuple[ResultadoHerramienta, tuple[Any, Evento] | None]:
+    """Cálculo PURO de `personaje.crear`: valida, colisiona y sella la creación (PLAN).
+
+    No escribe. Devuelve la `Ficha` candidata y su evento `personaje_creado` cuando todo
+    es válido; `(resultado, None)` si no hay mutación. La colisión es durable (contra
+    `fichas/` de la campaña) y aplica a **nuevas** peticiones: el reintento de una
+    publicación interrumpida lo resuelve la recuperación R0-03, no este cálculo.
+    """
+    campaña_id = args.get("campaña_id")
+    if not campaña_id:
+        return ResultadoHerramienta(ok=False, errores=["falta 'campaña_id'"]), None
+    elecciones, error = _parsear_elecciones(args)
+    if error is not None:
+        return error, None
+    assert elecciones is not None
+    if elecciones.campaña_id != campaña_id:
+        return (
+            ResultadoHerramienta(
+                ok=False,
+                errores=[
+                    f"campaña_id del despacho {campaña_id!r} != campaña_id de las "
+                    f"elecciones {elecciones.campaña_id!r}"
+                ],
+            ),
+            None,
+        )
+    catalogo, error = _cargar_catalogo()
+    if error is not None:
+        return error, None
+    assert catalogo is not None
+    if not gestor.existe_campaña(campaña_id):
+        return ResultadoHerramienta(ok=False, errores=[f"campaña no existe: {campaña_id!r}"]), None
+    try:
+        ficha = construir_ficha(elecciones, catalogo)
+    except ErrorCreacion as e:
+        return ResultadoHerramienta(ok=False, errores=list(e.errores)), None
+    except (NombreNoDerivable, PersonajeIdInvalido) as e:
+        return ResultadoHerramienta(ok=False, errores=[str(e)]), None
+    if ficha.id in gestor.listar_fichas(campaña_id):
+        return (
+            ResultadoHerramienta(
+                ok=False,
+                errores=[
+                    f"{ERROR_PERSONAJE_ID_OCUPADO}: {ficha.id!r} ya existe en la campaña "
+                    f"{campaña_id!r}"
+                ],
+            ),
+            None,
+        )
+    evento = crear_evento(
+        "personaje_creado",
+        actor=_ACTOR_DM,
+        objetivo=ficha.id,
+        tool=nombre,
+        datos={
+            "personaje_id": ficha.id,
+            "nombre": ficha.nombre,
+            "clase_id": ficha.clase_id,
+            "especie_id": ficha.especie_id,
+            "trasfondo_id": ficha.trasfondo_id,
+            "nivel": ficha.nivel,
+        },
+    )
+    return (
+        ResultadoHerramienta(
+            ok=True,
+            datos={"personaje_id": ficha.id, "ficha": ficha.model_dump(mode="json")},
+        ),
+        (ficha, evento),
+    )
+
+
+class _ToolPersonajeCrear(_ToolPersonajeBase):
+    nombre = "personaje.crear"
+    descripcion = (
+        "Crea y persiste un personaje canónico en la campaña desde unas elecciones de "
+        "creación. Rechaza un `personaje_id` ya ocupado: no sobrescribe ni renombra."
+    )
+    modifica = ["ficha"]
+    schema = _SCHEMA_CREAR
+
+    def __init__(
+        self,
+        gestor: GestorEstado,
+        registro_eventos: RegistroEventosEstado,
+        transiciones: GestorTransiciones | None = None,
+    ) -> None:
+        self.gestor = gestor
+        self._mutar = MutadorFicha(gestor, registro_eventos, transiciones=transiciones)
+
+    def ejecutar(self, ctx: Any, **args: Any) -> ResultadoHerramienta:
+        resultado, mutacion = _calcular_personaje_crear(self.gestor, args, nombre=self.nombre)
+        if mutacion is not None:
+            ficha, evento = mutacion
+            self._mutar.ficha(args["campaña_id"], ficha, [evento], tool=self.nombre)
+        return resultado
+
+
+def planificar_personaje_crear(
+    gestor: GestorEstado, ctx: ContextoPlanificacion, inv: Invocacion
+) -> PlanInvocacion:
+    """Planificador PURO de `personaje.crear` (no ejecuta APPLY ni escribe)."""
+    resultado, mutacion = _calcular_personaje_crear(
+        gestor, inv.args_canonicos, nombre="personaje.crear"
+    )
+    if mutacion is None:
+        return plan_dominio(
+            tool=inv.tool_name,
+            args_canonicos=inv.args_canonicos,
+            ctx=ctx,
+            ok=False,
+            datos={},
+            errores=resultado.errores,
+        )
+    ficha, evento = mutacion
+    dominio = transicion_ficha(
+        inv.args_canonicos["campaña_id"], ficha, (evento,), nombre="personaje.crear"
+    )
+    return plan_dominio(
+        tool=inv.tool_name,
+        args_canonicos=inv.args_canonicos,
+        ctx=ctx,
+        ok=True,
+        datos=resultado.datos,
+        errores=resultado.errores,
+        dominios=(dominio,),
+    )
+
+
+def crear_planificador_personaje_crear(gestor: GestorEstado) -> PlanificadorTool:
+    return lambda ctx, inv: planificar_personaje_crear(gestor, ctx, inv)
+
+
 def crear_herramientas_personaje_lectura(gestor: GestorEstado) -> list[Any]:
     """Crea las cuatro tools read-only de personaje (W5).
 
     Es una factory **sin** `registro_eventos` ni `transiciones`: no muta estado y no debe
-    confundirse con la familia mutante `crear_tools_personaje` de W6. W6 reutilizará estas
-    cuatro tools y añadirá la creación efectiva.
+    confundirse con la familia mutante `crear_tools_personaje` de W6. W6 reutiliza estas
+    cuatro tools y añade la creación efectiva.
     """
     return [
         _ToolPersonajeCatalogo(),
         _ToolPersonajeProponer(),
         _ToolPersonajeValidar(),
         _ToolPersonajeObtenerActivo(gestor),
+    ]
+
+
+def crear_tools_personaje(
+    gestor: GestorEstado,
+    registro_eventos: RegistroEventosEstado,
+    transiciones: GestorTransiciones | None = None,
+) -> list[Any]:
+    """Crea la familia `personaje.*`: las cuatro read-only de W5 más `personaje.crear`.
+
+    `personaje.crear` es la única tool mutante: persiste por `MutadorFicha` (cadena
+    `GestorTransiciones.guardar_ficha`) y emite `personaje_creado`. `registro_eventos` es
+    obligatorio (una mutación sin log es I-2): la firma cumple la convención de familias
+    mutantes descubierta por `tests/test_auditoria_rutas_mutacion.py`.
+    """
+    return [
+        *crear_herramientas_personaje_lectura(gestor),
+        _ToolPersonajeCrear(gestor, registro_eventos, transiciones),
     ]

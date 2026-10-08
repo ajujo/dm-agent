@@ -56,6 +56,7 @@ from dm_agent.herramientas.inventario import (
     crear_planificador_usar_consumible_curacion,
 )
 from dm_agent.herramientas.narrativa import crear_planificador_narrativa_registrar
+from dm_agent.herramientas.personaje import crear_planificador_personaje_crear
 from dm_agent.herramientas.resumen import (
     crear_planificador_resumen_entradas,
     crear_planificador_resumen_texto,
@@ -115,6 +116,8 @@ def crear_registro_planificadores(
     # -- W9: ficha ---------------------------------------------------------------
     registro.registrar("ficha.guardar", crear_planificador_ficha_guardar())
     registro.registrar("ficha.actualizar", crear_planificador_ficha_actualizar(gestor_estado))
+    # -- W6: creación de personaje ------------------------------------------------
+    registro.registrar("personaje.crear", crear_planificador_personaje_crear(gestor_estado))
     # -- W9: hp_xp ---------------------------------------------------------------
     registro.registrar("hp_xp.aplicar_daño", crear_planificador_aplicar_dano(gestor_estado))
     registro.registrar("hp_xp.aplicar_curacion", crear_planificador_aplicar_curacion(gestor_estado))

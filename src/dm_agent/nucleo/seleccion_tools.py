@@ -44,6 +44,18 @@ TOOLS_FICHA = frozenset(
     }
 )
 
+# R3-02 (W6): creación contextual de personaje. Nombres API de las cinco tools
+# `personaje.*` (W5 + W6). No incluye `personaje.seleccionar`: es W7.
+TOOLS_PERSONAJE = frozenset(
+    {
+        "personaje_catalogo",
+        "personaje_proponer",
+        "personaje_validar",
+        "personaje_crear",
+        "personaje_obtener_activo",
+    }
+)
+
 TOOLS_INVENTARIO = frozenset(
     {
         "inventario_listar",
@@ -595,6 +607,17 @@ _PATRON_EXPLORACION_TIRADA = _compilar_patron(_PALABRAS_EXPLORACION_TIRADA)
 _PATRON_TRANSICION = _compilar_patron(_PALABRAS_TRANSICION)
 _PATRON_AVENTURA = _compilar_patron(_PALABRAS_AVENTURA)
 
+# R3-02 (W6): intención explícita de **crear** un personaje. Exige un verbo de
+# creación a distancia corta de "personaje" (o la forma nominal exacta
+# "creación de personaje"); nunca la palabra suelta. Así "mi personaje ataca",
+# "lee mi personaje" o "el personaje está en la taberna" no encienden la
+# categoría. El texto ya está normalizado (`_sin_acentos` + `lower`).
+_PATRON_PERSONAJE = re.compile(
+    r"\b(?:crear|crea|creo|creamos|creare|generar|genera|genero|generamos)\b"
+    r".{0,40}\bpersonaje\b"
+    r"|\bcreacion de personaje\b"
+)
+
 # F3-04: intención mecánica explícita sobre condiciones de personaje.
 # Conservadora a propósito: verbo de acción + "condición/condiciones" en
 # proximidad (o consulta directa), nunca la palabra suelta. El texto ya está
@@ -705,6 +728,7 @@ def seleccionar_tools_para_turno(
     coincide_exploracion_tirada = bool(_PATRON_EXPLORACION_TIRADA.search(texto_norm))
     coincide_transicion = bool(_PATRON_TRANSICION.search(texto_norm))
     coincide_aventura = bool(_PATRON_AVENTURA.search(texto_norm))
+    coincide_personaje = bool(_PATRON_PERSONAJE.search(texto_norm))
     # F3-04: el veto contextual tiene prioridad sobre la intención positiva.
     # Los cuatro contextos negativos acordados son globales; el falso positivo
     # meteorológico (G3 round 2) es solo de consulta y no bloquea mutaciones
@@ -751,6 +775,7 @@ def seleccionar_tools_para_turno(
             coincide_exploracion_tirada,
             coincide_transicion,
             coincide_aventura,
+            coincide_personaje,
             coincide_condiciones,
         )
     ):
@@ -771,6 +796,10 @@ def seleccionar_tools_para_turno(
             pass  # ataque activo, sin petición explícita de ficha → se omite
         else:
             seleccion |= TOOLS_FICHA
+    # R3-02 (W6): la creación explícita expone la familia `personaje.*` aunque
+    # el genérico "personaje" también haya añadido `TOOLS_FICHA` (unión).
+    if coincide_personaje:
+        seleccion |= TOOLS_PERSONAJE
     if coincide_inventario:
         if coincide_ataque and not accion_inventario_explicita:
             pass  # ataque activo, sin petición explícita de inventario → se omite

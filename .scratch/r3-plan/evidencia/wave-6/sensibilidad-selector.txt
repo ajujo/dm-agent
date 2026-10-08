@@ -1,0 +1,10 @@
+== control base ==
+107 passed in 0.29s
+== A quitar personaje_crear de TOOLS_PERSONAJE ==
+4 failed, 103 passed in 0.33s
+== B desactivar intencion de creacion ==
+3 failed, 104 passed in 0.32s
+== C match por cualquier 'personaje' ==
+2 failed, 105 passed in 0.30s
+== control final ==
+107 passed in 0.28s

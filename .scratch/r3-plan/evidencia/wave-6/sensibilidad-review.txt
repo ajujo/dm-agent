@@ -1,0 +1,6 @@
+== control base ==
+48 passed in 0.25s
+== m_duplicate_persistence (nuevo evento) ==
+1 failed, 47 passed in 0.27s
+== control final ==
+48 passed in 0.25s

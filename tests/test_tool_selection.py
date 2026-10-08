@@ -12,7 +12,11 @@ from dm_agent.herramientas.base import ResultadoHerramienta
 from dm_agent.herramientas.registro import RegistroHerramientas
 from dm_agent.llm.cliente import RespuestaLLM
 from dm_agent.nucleo.agente import AgenteDM
-from dm_agent.nucleo.seleccion_tools import TOOLS_CONDICIONES, seleccionar_tools_para_turno
+from dm_agent.nucleo.seleccion_tools import (
+    TOOLS_CONDICIONES,
+    TOOLS_PERSONAJE,
+    seleccionar_tools_para_turno,
+)
 from dm_agent.persistencia.sesion import Sesion
 
 # --- Parte C.1-9: el detector de intención reconoce cada categoría ----------
@@ -1035,3 +1039,109 @@ def test_g3_selector_consultar_condiciones_del_personaje_expone_tools_condicione
     sel = seleccionar_tools_para_turno("Consulta las condiciones del personaje.")
     assert sel is not None
     assert TOOLS_CONDICIONES.issubset(sel)
+
+
+# --- R3-02 (W6): intención de creación expone la familia `personaje.*` -------
+
+_POSITIVOS_CREACION = (
+    "crea mi personaje",
+    "quiero crear mi personaje nuevo",
+    "confirma y crea este personaje",
+    "genera un personaje para la partida",
+)
+
+_NEGATIVOS_CREACION = (
+    "lee mi personaje",
+    "muéstrame la ficha de mi personaje",
+    "mi personaje ataca",
+    "el personaje está en la taberna",
+    "actualiza el nombre de mi personaje",
+)
+
+
+def _registro_personaje_y_ficha() -> RegistroHerramientas:
+    registro = RegistroHerramientas()
+    for nombre in [
+        "ficha.leer",
+        "ficha.guardar",
+        "combate.estado",
+        "combate.atacar_enemigo",
+        "combate.atacar_personaje",
+        "combate.turno_actual",
+        "combate.registrar_accion_turno",
+        "personaje.catalogo",
+        "personaje.proponer",
+        "personaje.validar",
+        "personaje.crear",
+        "personaje.obtener_activo",
+    ]:
+        registro.registrar(_ToolFake(nombre))
+    return registro
+
+
+def test_tools_personaje_no_incluye_seleccionar():
+    """W7 posee `personaje.seleccionar`; W6 no lo expone."""
+    assert "personaje_seleccionar" not in TOOLS_PERSONAJE
+    assert set(TOOLS_PERSONAJE) == {
+        "personaje_catalogo",
+        "personaje_proponer",
+        "personaje_validar",
+        "personaje_crear",
+        "personaje_obtener_activo",
+    }
+
+
+def test_selector_creacion_expone_personaje_crear_y_familia():
+    for frase in _POSITIVOS_CREACION:
+        sel = seleccionar_tools_para_turno(frase)
+        assert sel is not None, frase
+        assert "personaje_crear" in sel, frase
+        assert TOOLS_PERSONAJE.issubset(sel), frase
+
+
+def test_selector_no_creacion_no_expone_personaje_crear():
+    for frase in _NEGATIVOS_CREACION:
+        sel = seleccionar_tools_para_turno(frase)
+        assert sel is None or "personaje_crear" not in sel, frase
+
+
+def test_agente_creacion_expone_personaje_crear_al_modelo(tmp_path):
+    for i, frase in enumerate(_POSITIVOS_CREACION):
+        cliente = _ClienteCapturaTools(RespuestaLLM(content="ok"))
+        sesion = Sesion.crear(tmp_path / "sesiones", id=f"sesion-w6-pos-{i}")
+        agente = AgenteDM(
+            cliente, _registro_personaje_y_ficha(), sesion, system_prompt="SYSTEM-BASE-DM"
+        )
+        agente.responder(frase)
+        nombres = {t["function"]["name"] for t in cliente.tools_recibidas[0]}
+        assert "personaje_crear" in nombres, frase
+        assert TOOLS_PERSONAJE.issubset(nombres), frase
+
+
+def test_agente_creacion_no_depende_del_fallback(tmp_path):
+    """La exposición viene del selector (conjunto no-None), no de exponer todas."""
+    frase = "crea mi personaje"
+    sel = seleccionar_tools_para_turno(frase)
+    assert sel is not None
+    assert "personaje_crear" in sel
+    cliente = _ClienteCapturaTools(RespuestaLLM(content="ok"))
+    sesion = Sesion.crear(tmp_path / "sesiones", id="sesion-w6-reg")
+    registro = _registro_personaje_y_ficha()
+    agente = AgenteDM(cliente, registro, sesion, system_prompt="SYSTEM-BASE-DM")
+    agente.responder(frase)
+    nombres = {t["function"]["name"] for t in cliente.tools_recibidas[0]}
+    assert "personaje_crear" in nombres
+    # El turno expone un subconjunto selectivo, no todas las tools registradas.
+    assert len(nombres) < len(registro)
+
+
+def test_agente_no_creacion_no_expone_personaje_crear_al_modelo(tmp_path):
+    for i, frase in enumerate(_NEGATIVOS_CREACION):
+        cliente = _ClienteCapturaTools(RespuestaLLM(content="ok"))
+        sesion = Sesion.crear(tmp_path / "sesiones", id=f"sesion-w6-neg-{i}")
+        agente = AgenteDM(
+            cliente, _registro_personaje_y_ficha(), sesion, system_prompt="SYSTEM-BASE-DM"
+        )
+        agente.responder(frase)
+        nombres = {t["function"]["name"] for t in cliente.tools_recibidas[0]}
+        assert "personaje_crear" not in nombres, frase

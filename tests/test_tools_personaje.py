@@ -13,20 +13,31 @@ import hashlib
 from pathlib import Path
 from typing import Any
 
+import pytest
+
+from dm_agent.esquemas.campana import Campaña
 from dm_agent.esquemas.combate import CombateNarrativo
 from dm_agent.esquemas.estado import EstadoPartida
 from dm_agent.esquemas.ficha import Ficha
 from dm_agent.esquemas.unidad import Invocacion
 from dm_agent.estado.combate import GestorCombateNarrativo
-from dm_agent.estado.gestor import GestorEstado
+from dm_agent.estado.eventos import RegistroEventosEstado
+from dm_agent.estado.gestor import GestorEstado, texto_meta_persistido
 from dm_agent.estado.planificacion import ContextoPlanificacion, PlanInvocacion
+from dm_agent.estado.transicion import GestorTransiciones, TransicionInterrumpida
 from dm_agent.herramientas.base import CAPACIDAD_PUBLIC, capacidad_de
-from dm_agent.herramientas.personaje import crear_herramientas_personaje_lectura
+from dm_agent.herramientas.personaje import (
+    crear_herramientas_personaje_lectura,
+    crear_tools_personaje,
+    planificar_personaje_crear,
+)
 from dm_agent.herramientas.planificadores_lectura import (
     TOOLS_LECTURA,
     crear_registro_planificadores_lectura,
 )
 from dm_agent.herramientas.registro import RegistroHerramientas
+from dm_agent.personaje.catalogo import cargar_catalogo
+from dm_agent.personaje.identidad import validar_identidad_canonica
 
 CAMP = "campana_demo"
 OTRA = "campana_otra"
@@ -447,7 +458,190 @@ def test_legacy_tyr_no_se_migra_al_leer_activo(tmp_path):
     assert "clase_id" not in res.datos["activo"] or res.datos["activo"]["clase_id"] is None
 
 
-def test_no_existe_tool_effectful_de_personaje(tmp_path):
+def test_la_factory_lectura_no_incluye_tools_effectful(tmp_path):
     reg = _registro(_gestor(tmp_path))
     for prohibido in ("personaje.crear", "personaje.seleccionar", "personaje.guardar"):
         assert prohibido not in reg
+
+
+# =============================================================================
+# R3 W6 — creación efectiva, persistencia durable, colisión y binding
+# =============================================================================
+
+
+def _setup_w6(tmp_path):
+    """Registro con la familia completa (`crear_tools_personaje`) y conmutador real."""
+    gestor = GestorEstado(tmp_path)
+    gestor.escribir_meta_por_texto(CAMP, texto_meta_persistido(Campaña(id=CAMP, nombre=CAMP)))
+    eventos = RegistroEventosEstado(tmp_path)
+    transiciones = GestorTransiciones(gestor, eventos)
+    gestor.transiciones = transiciones
+    reg = RegistroHerramientas()
+    reg.campaña_autoridad = CAMP
+    for tool in crear_tools_personaje(gestor, eventos, transiciones=transiciones):
+        reg.registrar(tool)
+    return reg, gestor, eventos, transiciones
+
+
+def _args_crear(**overrides):
+    args = {"campaña_id": CAMP, "elecciones": _elecciones()}
+    args.update(overrides)
+    return args
+
+
+def _ruta_ficha(tmp_path, pid="thalindra"):
+    return tmp_path / "campañas" / CAMP / "fichas" / f"{pid}.json"
+
+
+def test_factory_w6_incluye_crear_y_excluye_seleccionar(tmp_path):
+    gestor = _gestor(tmp_path)
+    tools = crear_tools_personaje(gestor, RegistroEventosEstado(tmp_path))
+    nombres = {t.nombre for t in tools}
+    assert "personaje.crear" in nombres
+    assert "personaje.seleccionar" not in nombres
+    crear = next(t for t in tools if t.nombre == "personaje.crear")
+    assert crear.modifica == ["ficha"]
+    assert capacidad_de(crear) == CAPACIDAD_PUBLIC
+
+
+def test_crear_quick_persiste_exactamente_una_ficha(tmp_path):
+    reg, gestor, _, _ = _setup_w6(tmp_path)
+    res = reg.dispatch("personaje.crear", ctx=None, **_args_crear())
+    assert res.ok, res.errores
+    assert res.datos["personaje_id"] == "thalindra"
+    assert gestor.listar_fichas(CAMP) == ["thalindra"]
+    persistida = gestor.cargar_ficha(CAMP, "thalindra")
+    assert persistida.clase_id == "fighter" and persistida.clase == "Guerrero"
+
+
+def test_crear_full_atributos_explicitos(tmp_path):
+    reg, gestor, _, _ = _setup_w6(tmp_path)
+    atributos = {
+        "fuerza": 12,
+        "destreza": 14,
+        "constitucion": 13,
+        "inteligencia": 10,
+        "sabiduria": 10,
+        "carisma": 10,
+    }
+    res = reg.dispatch(
+        "personaje.crear", ctx=None, **_args_crear(elecciones=_elecciones(atributos=atributos))
+    )
+    assert res.ok, res.errores
+    assert gestor.cargar_ficha(CAMP, "thalindra").atributos.fuerza == 12
+
+
+def test_crear_persiste_identidad_canonica_coherente(tmp_path):
+    reg, gestor, _, _ = _setup_w6(tmp_path)
+    assert reg.dispatch("personaje.crear", ctx=None, **_args_crear()).ok
+    ficha = gestor.cargar_ficha(CAMP, "thalindra")
+    assert validar_identidad_canonica(ficha, cargar_catalogo()) == []
+    assert (ficha.clase_id, ficha.especie_id, ficha.trasfondo_id) == ("fighter", "human", "soldier")
+
+
+def test_crear_rechaza_clase_desconocida_sin_escribir(tmp_path):
+    reg, gestor, _, _ = _setup_w6(tmp_path)
+    res = reg.dispatch(
+        "personaje.crear", ctx=None, **_args_crear(elecciones=_elecciones(clase_id="paladin"))
+    )
+    assert res.ok is False
+    assert gestor.listar_fichas(CAMP) == []
+
+
+def test_crear_campaña_incoherente_falla_sin_escribir(tmp_path):
+    reg, gestor, _, _ = _setup_w6(tmp_path)
+    res = reg.dispatch(
+        "personaje.crear", ctx=None, **_args_crear(elecciones=_elecciones(campaña_id=OTRA))
+    )
+    assert res.ok is False
+    assert gestor.listar_fichas(CAMP) == []
+
+
+def test_crear_id_ocupado_no_sobrescribe(tmp_path):
+    reg, gestor, _, _ = _setup_w6(tmp_path)
+    assert reg.dispatch("personaje.crear", ctx=None, **_args_crear()).ok
+    antes = _ruta_ficha(tmp_path).read_bytes()
+    res = reg.dispatch("personaje.crear", ctx=None, **_args_crear())
+    assert res.ok is False
+    assert any("personaje_id_ocupado" in e for e in res.errores)
+    assert _ruta_ficha(tmp_path).read_bytes() == antes
+    assert gestor.listar_fichas(CAMP) == ["thalindra"]
+
+
+def test_crear_no_auto_sufijo_ni_segunda_ficha(tmp_path):
+    reg, gestor, _, _ = _setup_w6(tmp_path)
+    reg.dispatch("personaje.crear", ctx=None, **_args_crear())
+    res = reg.dispatch("personaje.crear", ctx=None, **_args_crear())
+    assert res.ok is False
+    assert gestor.listar_fichas(CAMP) == ["thalindra"]
+
+
+def test_crear_emite_evento_personaje_creado(tmp_path):
+    reg, _, eventos, _ = _setup_w6(tmp_path)
+    assert reg.dispatch("personaje.crear", ctx=None, **_args_crear()).ok
+    tipos = [e.tipo for e in eventos.listar(CAMP)]
+    assert tipos.count("personaje_creado") == 1
+
+
+def test_crear_binding_campaña_no_autorizada_falla_sin_escribir(tmp_path):
+    reg, gestor, _, _ = _setup_w6(tmp_path)
+    reg.campaña_autoridad = OTRA
+    res = reg.dispatch_api("personaje_crear", ctx=None, **_args_crear())
+    assert res.ok is False
+    assert any("RECHAZO_IDENTIDAD" in e for e in res.errores)
+    assert gestor.listar_fichas(CAMP) == []
+
+
+def test_crear_no_selecciona_y_obtener_activo_sigue_none(tmp_path):
+    reg, gestor, _, _ = _setup_w6(tmp_path)
+    assert reg.dispatch("personaje.crear", ctx=None, **_args_crear()).ok
+    activo = reg.dispatch("personaje.obtener_activo", ctx=None, campaña_id=CAMP)
+    assert activo.ok
+    assert activo.datos["activo"] is None
+    assert activo.datos["fuente"] is None
+
+
+def test_crear_rechaza_equipo_subconjunto_sin_escribir(tmp_path):
+    reg, gestor, _, _ = _setup_w6(tmp_path)
+    equipo = [{"objeto_id": "espadon", "nombre": "Espadón", "cantidad": 1, "equipado": False}]
+    res = reg.dispatch(
+        "personaje.crear", ctx=None, **_args_crear(elecciones=_elecciones(equipo_inicial=equipo))
+    )
+    assert res.ok is False
+    assert gestor.listar_fichas(CAMP) == []
+
+
+def test_planificador_personaje_crear_sella_dominio_ficha(tmp_path):
+    _, gestor, _, _ = _setup_w6(tmp_path)
+    ctx = ContextoPlanificacion(CAMP, "tx", CAMP, timestamp=TS)
+    inv = Invocacion(
+        ordinal=0,
+        invocation_id="inv0",
+        tool_name="personaje.crear",
+        args_canonicos=_args_crear(),
+    )
+    plan = planificar_personaje_crear(gestor, ctx, inv)
+    assert plan.ok is True
+    assert plan.mutante is True
+    assert len(plan.dominios) == 1
+    assert plan.dominios[0].operacion == "ficha"
+
+
+def test_crear_retry_interrumpido_converge_a_una_sola_ficha(tmp_path, monkeypatch):
+    reg, gestor, eventos, transiciones = _setup_w6(tmp_path)
+
+    def revienta(self, campaña_id, ev):
+        raise TransicionInterrumpida("fallo simulado del append")
+
+    monkeypatch.setattr(type(transiciones), "_append_evento", revienta)
+    with pytest.raises(TransicionInterrumpida):
+        reg.dispatch("personaje.crear", ctx=None, **_args_crear())
+    # Estado escrito, pendiente vivo, evento ausente.
+    assert gestor.listar_fichas(CAMP) == ["thalindra"]
+    assert [e.tipo for e in eventos.listar(CAMP)] == []
+
+    monkeypatch.undo()
+    recobrado = transiciones.reparar(CAMP)
+    assert recobrado.estado == "recuperada"
+    assert gestor.listar_fichas(CAMP) == ["thalindra"]
+    assert [e.tipo for e in eventos.listar(CAMP)].count("personaje_creado") == 1

@@ -51,6 +51,7 @@ from dm_agent.herramientas.ficha import crear_tools_ficha
 from dm_agent.herramientas.hp_xp import crear_tools_hp_xp, estado_vital
 from dm_agent.herramientas.inventario import crear_tools_inventario
 from dm_agent.herramientas.narrativa import crear_tools_narrativa
+from dm_agent.herramientas.personaje import crear_tools_personaje
 from dm_agent.herramientas.registro import HerramientaNoRegistrada, RegistroHerramientas
 from dm_agent.herramientas.resumen import crear_tools_resumen
 from dm_agent.herramientas.sesion import crear_tools_sesion
@@ -160,6 +161,8 @@ def _crear_registro(
     registro = RegistroHerramientas()
     registro.registrar(crear_tool_dados())
     for tool in crear_tools_ficha(gestor, registro_eventos, transiciones=transiciones):
+        registro.registrar(tool)
+    for tool in crear_tools_personaje(gestor, registro_eventos, transiciones=transiciones):
         registro.registrar(tool)
     for tool in crear_tools_hp_xp(gestor, registro_eventos, transiciones=transiciones):
         registro.registrar(tool)
