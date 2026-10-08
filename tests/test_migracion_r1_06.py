@@ -246,7 +246,7 @@ def test_w7f1_l4_fresh_cli_transforma_m_v2(tmp_path: Path) -> None:
 
     assert codigo == 0
     m = _leer_m(tmp_path)
-    assert m["version_schema"] == 2
+    assert m["version_schema"] == 3
     assert all(m[campo] is None for campo in CAMPOS_FRONTERA_V2)  # FORMA_V2_NULL
     assert (tmp_path / "campañas" / _C / "meta.json").is_file()
     journal = mig.leer_journal(tmp_path, _C)
@@ -264,7 +264,7 @@ def test_w7f1_l4_meta_ya_adoptada_transforma_m_v2(tmp_path: Path) -> None:
     resultado = mig.migrar_campaña_legacy(tmp_path, _C)
 
     assert resultado.ya_registrada is True
-    assert _leer_m(tmp_path)["version_schema"] == 2
+    assert _leer_m(tmp_path)["version_schema"] == 3
 
 
 def test_w7f1_l4_resume_transforma_m_v2(tmp_path: Path) -> None:
@@ -282,7 +282,7 @@ def test_w7f1_l4_resume_transforma_m_v2(tmp_path: Path) -> None:
     resultado = mig.reanudar_migracion(tmp_path, _C)
 
     assert resultado.ya_registrada is False
-    assert _leer_m(tmp_path)["version_schema"] == 2
+    assert _leer_m(tmp_path)["version_schema"] == 3
     assert mig.leer_journal(tmp_path, _C).fase is mig.FaseMigracion.DONE
 
 
@@ -587,7 +587,7 @@ def test_w7f1_cli_todas_l3_l4_no_toca_registrada(tmp_path: Path) -> None:
 
     assert codigo == 0
     assert (tmp_path / "campañas" / "A" / "meta.json").is_file()
-    assert _leer_m(tmp_path, "B")["version_schema"] == 2
+    assert _leer_m(tmp_path, "B")["version_schema"] == 3
     assert _firma(tmp_path / "campañas" / "C") == firma_c
 
 

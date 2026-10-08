@@ -36,7 +36,8 @@ def _crear_campaña(tmp_path: Path) -> Path:
         "escena_actual": "",
         "turno": 0,
         "sesion_id": SID,
-        "version_schema": 2,
+        "version_schema": 3,
+        "capitulo_id": "",
     }
     (dir_campaña / "estado_partida.json").write_text(json.dumps(m), encoding="utf-8")
     # Un artefacto productivo por-id (ficha).

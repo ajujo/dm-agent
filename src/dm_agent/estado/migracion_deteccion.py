@@ -205,12 +205,24 @@ def _leer_m_cruda(dir_campana: Path) -> tuple[bool, int | None, bool, EstadoPart
     version = crudo.get("version_schema")
     if version == 1:
         return True, 1, False, None
-    if version != 2:
+    if version == 2:
+        # R2 W6: un `M` v2 es legado migrable; se representa como v3 con `capitulo_id=""`
+        # (UNKNOWN) para poder clasificarlo/admitirlo sin fabricar capítulo (M1.7/M1.12).
+        try:
+            return (
+                True,
+                2,
+                False,
+                EstadoPartida.model_validate({**crudo, "version_schema": 3, "capitulo_id": ""}),
+            )
+        except ValueError:
+            return True, 2, True, None
+    if version != 3:
         return True, version if isinstance(version, int) else None, True, None
     try:
-        return True, 2, False, EstadoPartida.model_validate(crudo)
+        return True, 3, False, EstadoPartida.model_validate(crudo)
     except ValueError:
-        return True, 2, True, None
+        return True, 3, True, None
 
 
 def _fronteras_todas_null(m: EstadoPartida) -> bool:
@@ -364,12 +376,25 @@ def diagnosticar_storage(
         clase, migrable = ClaseStorage.L4_M_V1, True
         motivos.append("M v1: forma legacy; migra por 001 (R1-06 W3)")
     elif version_m == 2 and m is not None:
+        # R2 W6: un `M` v2 es legado migrable por 002. La firma `001` (7 fronteras null)
+        # es L5; un v2 current con registro también migra (deriva capítulo). Sin registro
+        # sigue siendo mixto (fail-closed, R1-06).
         if _fronteras_todas_null(m):
             clase, migrable = ClaseStorage.L5_M_V2_LEGACY, True
             motivos.append("M v2 con fronteras null: firma del migrador 001 (L5)")
         elif not tiene_registro:
             mixed_schema = True
             motivos.append("M v2 current sin registro de campaña: estado mixto (fail-closed)")
+        else:
+            clase, migrable = ClaseStorage.L5_M_V2_LEGACY, True
+            motivos.append("M v2 current: migra por 002 (capítulo derivado si inequívoco)")
+    elif version_m == 3 and m is not None:
+        if _fronteras_todas_null(m):
+            clase, migrable = ClaseStorage.L5_M_V2_LEGACY, True
+            motivos.append("M v3 con fronteras null: no current (L5)")
+        elif not tiene_registro:
+            mixed_schema = True
+            motivos.append("M current sin registro de campaña: estado mixto (fail-closed)")
         else:
             admision = arranque.admitir_unidad(raiz, campana_id)
             if admision.estado is EstadoAdmision.ADMITIDO:
@@ -378,7 +403,11 @@ def diagnosticar_storage(
                 clase = ClaseStorage.L2_CURRENT_U
             else:
                 clase, corrupto = ClaseStorage.L8_HISTORIA_CORRUPTA, True
-                motivos.append(f"M v2 no admitido: {admision.motivo}")
+                motivos.append(f"M v{version_m} no admitido: {admision.motivo}")
+    elif version_m == 2:
+        # v2 sin modelo parseable: corrupción
+        clase, corrupto = ClaseStorage.L8_HISTORIA_CORRUPTA, True
+        motivos.append("M v2 presente pero inválido/ilegible")
     elif not tiene_m:
         if not tiene_u and clase_a:
             clase = ClaseStorage.L0_FRESH

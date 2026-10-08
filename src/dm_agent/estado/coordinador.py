@@ -585,6 +585,7 @@ class ContextoUnidad:
         after_state: Any | None = None,
         escena_origen: str | None = None,
         escena_destino_normalizada: str | None = None,
+        capitulo_destino_normalizada: str | None = None,
         writer_family: str | None = None,
     ) -> str:
         """Productor A (NK4.3): una `Operacion` dueña de UN efecto.
@@ -612,6 +613,7 @@ class ContextoUnidad:
             after_state=after_state,
             escena_origen=escena_origen,
             escena_destino_normalizada=escena_destino_normalizada,
+            capitulo_destino_normalizada=capitulo_destino_normalizada,
             writer_family=writer_family,
         )
         u.operaciones.append(
@@ -639,6 +641,7 @@ class ContextoUnidad:
         after_state: Any | None = None,
         escena_origen: str | None = None,
         escena_destino_normalizada: str | None = None,
+        capitulo_destino_normalizada: str | None = None,
         writer_family: str | None = None,
     ) -> str:
         """Productor B (NK4.2): una `Suboperacion` con efecto completo.
@@ -666,6 +669,7 @@ class ContextoUnidad:
             after_state=after_state,
             escena_origen=escena_origen,
             escena_destino_normalizada=escena_destino_normalizada,
+            capitulo_destino_normalizada=capitulo_destino_normalizada,
             writer_family=writer_family,
         )
         u.suboperaciones.append(
@@ -692,6 +696,7 @@ class ContextoUnidad:
         after_state: Any | None = None,
         escena_origen: str | None = None,
         escena_destino_normalizada: str | None = None,
+        capitulo_destino_normalizada: str | None = None,
     ) -> str:
         """Azúcar (NK4.2): `EVENT_BACKED`, converge en `preparar_suboperacion`."""
         return self.preparar_suboperacion(
@@ -704,6 +709,7 @@ class ContextoUnidad:
             after_state=after_state,
             escena_origen=escena_origen,
             escena_destino_normalizada=escena_destino_normalizada,
+            capitulo_destino_normalizada=capitulo_destino_normalizada,
         )
 
     def preparar_transicion_create(
@@ -907,6 +913,7 @@ class ContextoUnidad:
             after_state=after,
             escena_origen=None,
             escena_destino_normalizada=_clasificar_entrada_n(entrada)[1],
+            capitulo_destino_normalizada=_clasificar_entrada_n(entrada)[2],
             writer_family="GestorMemoriaNarrativa.registrar_entrada",
         )
 
@@ -1267,6 +1274,7 @@ class ContextoUnidad:
             after_state=None,
             escena_origen=None,
             escena_destino_normalizada=_clasificar_entrada_n(entrada)[1],
+            capitulo_destino_normalizada=_clasificar_entrada_n(entrada)[2],
             writer_family="GestorMemoriaNarrativa.registrar_entrada",
         )
 
@@ -1452,6 +1460,7 @@ class ContextoUnidad:
         after_state: Any | None,
         escena_origen: str | None,
         escena_destino_normalizada: str | None,
+        capitulo_destino_normalizada: str | None = None,
         writer_family: str | None = None,
     ) -> EfectoPersistido:
         prueba_final = _prueba_de_clase(clase, prueba=prueba, eventos=eventos)
@@ -1486,6 +1495,7 @@ class ContextoUnidad:
             artefactos=list(artefactos),
             escena_origen=escena_origen,
             escena_destino_normalizada=escena_destino_normalizada,
+            capitulo_destino_normalizada=capitulo_destino_normalizada,
         )
 
 
@@ -1983,6 +1993,7 @@ class CoordinadorUnidad:
             turno=m.turno,
             sesion_id=m.sesion_id,
             escena_actual=m.escena_actual,
+            capitulo_id=m.capitulo_id,
             fase_actual=str(m.fase_actual),
             personaje_activo_id=m.personaje_activo_id,
             sesion_bytes_confirmados=m.sesion_bytes_confirmados,
@@ -3358,22 +3369,21 @@ def _transition_kind(clase: str) -> str:
     return {"EVENT_BACKED": "dominio", "APPEND_BACKED": "sesion", "CREATE_BACKED": "create"}[clase]
 
 
-def _clasificar_entrada_n(entrada: Any) -> tuple[str, str | None]:
-    """Nombre de la subop y destino estructurado de un append a `N` (NK7.2/NK9.5).
+def _clasificar_entrada_n(entrada: Any) -> tuple[str, str | None, str | None]:
+    """Nombre de la subop, destino estructurado y capítulo de un append a `N` (NK7.2/NK9.5).
 
     El **único** productor de entradas `transicion_escena` es `escena.transicionar`
-    (R1-05 G-23); su `tags[1]` es el destino normalizado (R1-05-K1.10). Por eso una
-    entrada de ese tipo se inscribe como subop `escena.transicionar` con
-    `escena_destino_normalizada` no nulo, y el resto de appends a `N` conservan el
-    nombre genérico `n.registrar`. La escritura física (familia
-    `GestorMemoriaNarrativa.registrar_entrada`) no cambia: lo que se preserva es la
-    identidad semántica del dueño del efecto (NK9.5).
+    (R1-05 G-23); su `tags[1]` es el destino normalizado (R1-05-K1.10) y su `tags[4]` el
+    capítulo destino (R2 W6/M1.2). Por eso una entrada de ese tipo se inscribe como subop
+    `escena.transicionar` con `escena_destino_normalizada` y `capitulo_destino_normalizada`
+    no nulos, y el resto de appends a `N` conservan el nombre genérico `n.registrar`.
     """
     if getattr(entrada, "tipo", None) != "transicion_escena":
-        return "n.registrar", None
+        return "n.registrar", None, None
     tags = list(getattr(entrada, "tags", None) or [])
     destino = tags[1] if len(tags) >= 2 and isinstance(tags[1], str) and tags[1].strip() else None
-    return "escena.transicionar", destino
+    capitulo = tags[4] if len(tags) >= 5 and isinstance(tags[4], str) and tags[4].strip() else None
+    return "escena.transicionar", destino, capitulo
 
 
 def _target_fisico(prueba: Any, datos: Mapping[str, Any]) -> str | None:

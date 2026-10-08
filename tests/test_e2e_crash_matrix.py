@@ -538,7 +538,7 @@ def test_w13_b_bootstrap_crash_recovery(tmp_path: Path, punto: str, target_ausen
 
     _recuperar_bootstrap(tmp_path)
     m = _leer_m(tmp_path)
-    assert m["version_schema"] == 2
+    assert m["version_schema"] == 3
     assert not _ruta_pending(tmp_path).exists()
     sesiones = sorted((tmp_path / "sesiones").glob("*.jsonl"))
     assert len(sesiones) == 1
@@ -727,7 +727,7 @@ def test_w13_f3_cross_campaign_no_contamination(tmp_path: Path) -> None:
     assert _ruta_m(tmp_path).read_bytes() == m_a
     # B tiene su propio `M` v2 y su propia sesión.
     m_b = _leer_m(tmp_path, OTRA)
-    assert m_b["version_schema"] == 2
+    assert m_b["version_schema"] == 3
     assert m_b["sesion_id"] != ruta_s_a.stem
 
 
@@ -837,7 +837,7 @@ def test_w13_b4_bootstrap_otra_campana_existente(tmp_path: Path) -> None:
     _registrar_campaña(tmp_path, CAMPAÑA)
     si = _abrir_producto(tmp_path, CAMPAÑA, "hola desde B")
     m_b = _leer_m(tmp_path, CAMPAÑA)
-    assert m_b["version_schema"] == 2
+    assert m_b["version_schema"] == 3
     assert m_b["sesion_id"] != sid_a
 
     # A intacta (bytes y frontera).

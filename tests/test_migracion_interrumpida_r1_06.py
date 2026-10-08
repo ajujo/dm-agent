@@ -895,7 +895,7 @@ def test_w7f1_hardkill_publicacion_m_legacy_resume(tmp_path: Path) -> None:
     resultado = mig.migrar_campaña_legacy(tmp_path, _C)
 
     assert resultado.ya_registrada is False
-    assert json.loads(_m_path(tmp_path).read_text())["version_schema"] == 2
+    assert json.loads(_m_path(tmp_path).read_text())["version_schema"] == 3
     assert mig.leer_journal(tmp_path, _C).fase is FaseMigracion.DONE
     firma = _firma(tmp_path)
     mig.migrar_campaña_legacy(tmp_path, _C)

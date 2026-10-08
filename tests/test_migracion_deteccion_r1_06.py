@@ -81,7 +81,7 @@ def test_l1_current_clean(tmp_path: Path) -> None:
     _bootstrap(tmp_path)
     d = md.diagnosticar_storage(tmp_path, _C)
     assert d.clase is md.ClaseStorage.L1_CURRENT_CLEAN
-    assert d.tiene_registro and d.tiene_m and d.version_m == 2
+    assert d.tiene_registro and d.tiene_m and d.version_m == 3
 
 
 def test_l2_current_con_u(tmp_path: Path) -> None:

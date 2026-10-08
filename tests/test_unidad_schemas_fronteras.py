@@ -50,7 +50,8 @@ def _representacion(**overrides: object) -> RepresentacionManifest:
         "evento_confirmado_id": None,
         "eventos_byte_offset": None,
         "eventos_prefix_sha256": None,
-        "version_schema": 2,
+        "version_schema": 3,
+        "capitulo_id": "",
     }
     base.update(overrides)
     return RepresentacionManifest(**base)

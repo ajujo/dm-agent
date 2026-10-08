@@ -226,7 +226,7 @@ class TurnoDurable:
         except (ErrorEstadoInvalido, ErrorEstadoNoEncontrado, ValidationError, OSError, ValueError):
             # M ausente/ilegible ⇒ no disponible: el arranque (bootstrap) es de W11.
             return False
-        return m.version_schema == 2 and bool(m.sesion_id)
+        return m.version_schema == 3 and bool(m.sesion_id)
 
     def _sesion_id(self) -> str:
         m = self.gestor.cargar_estado_partida(self.campaña_id)

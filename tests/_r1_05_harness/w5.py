@@ -72,7 +72,8 @@ def _m_v2(*, turno: int = 0) -> dict[str, object]:
         # (`null` ⇔ `null`; un 0 sin huella o una huella sin offset es INVALID, NK1.1).
         "narrativa_bytes_confirmados": 0,
         "narrativa_prefix_sha256": sha256(b""),
-        "version_schema": 2,
+        "version_schema": 3,
+        "capitulo_id": "",
     }
 
 

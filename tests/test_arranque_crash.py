@@ -114,7 +114,7 @@ def test_bootstrap_hardkill_converge_una_sesion(tmp_path: Path, punto: str) -> N
 
     # Convergencia exactamente-una-vez.
     m = json.loads(leer_disco(tmp_path, RUTA_M).decode("utf-8"))
-    assert m["version_schema"] == 2
+    assert m["version_schema"] == 3
     assert m["sesion_id"] is not None
     assert not existe_en_disco(tmp_path, RUTA_U)
     assert _sesiones(tmp_path) == [f"{m['sesion_id']}.jsonl"]
@@ -148,7 +148,7 @@ def test_bootstrap_hardkill_recupera_por_arranque_productivo(tmp_path: Path, pun
     _arranque_productivo(tmp_path)
 
     m = json.loads(leer_disco(tmp_path, RUTA_M).decode("utf-8"))
-    assert m["version_schema"] == 2
+    assert m["version_schema"] == 3
     assert m["sesion_id"] is not None
     assert not existe_en_disco(tmp_path, RUTA_U)
     assert _sesiones(tmp_path) == [f"{m['sesion_id']}.jsonl"]

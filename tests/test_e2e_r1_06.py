@@ -143,7 +143,7 @@ def test_e2e_mleg_admin_migration_then_startup_recovery_required(tmp_path: Path)
 
     assert codigo == 0
     m = _leer_m(tmp_path, "l4r")
-    assert m["version_schema"] == 2
+    assert m["version_schema"] == 3
     assert all(m[campo] is None for campo in _CAMPOS_FRONTERA)
     assert mig.leer_journal(tmp_path, "l4r").fase is mig.FaseMigracion.DONE
 
@@ -174,7 +174,7 @@ def test_e2e_migrate_a_keeps_current_b_and_l3_c(tmp_path: Path) -> None:
     resultado = mig.migrar_campaña_legacy(tmp_path, "a")
 
     assert resultado.ya_registrada is False
-    assert _leer_m(tmp_path, "a")["version_schema"] == 2
+    assert _leer_m(tmp_path, "a")["version_schema"] == 3
     assert _firma(tmp_path / SUBDIR_CAMPAÑAS / "b") == b_firma  # B intacta
     assert _firma(tmp_path / SUBDIR_CAMPAÑAS / "c") == c_firma  # C intacta
     assert not (tmp_path / SUBDIR_CAMPAÑAS / "c" / "meta.json").exists()
@@ -199,7 +199,7 @@ def test_e2e_todas_l3_l4_isolates_current_and_corrupt(tmp_path: Path) -> None:
 
     assert codigo == 0
     assert (tmp_path / SUBDIR_CAMPAÑAS / "a" / "meta.json").is_file()
-    assert _leer_m(tmp_path, "b")["version_schema"] == 2
+    assert _leer_m(tmp_path, "b")["version_schema"] == 3
     assert _firma(tmp_path / SUBDIR_CAMPAÑAS / "cur") == cur_firma  # CURRENT intacta
     assert (dir_d / "estado_partida.json").read_bytes() == d_antes  # CORRUPT intacta
     assert not (dir_d / "meta.json").exists()

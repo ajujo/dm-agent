@@ -87,7 +87,8 @@ def _montar_campaign(ctx: Any) -> None:
         "sesion_id": _SID,
         "sesion_bytes_confirmados": len(_CABECERA),
         "sesion_prefix_sha256": _sha256(_CABECERA),
-        "version_schema": 2,
+        "version_schema": 3,
+        "capitulo_id": "",
     }
     (dir_campaña / "estado_partida.json").write_text(json.dumps(m), encoding="utf-8")
 

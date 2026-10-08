@@ -78,6 +78,15 @@ def _escena_por_id(guion: GuionAventura, escena_id: str) -> Escena | None:
     return None
 
 
+def _capitulo_de(guion: GuionAventura, escena_id: str) -> str:
+    """Capítulo que contiene `escena_id`, o `""` si no se puede resolver (M1.7)."""
+    for capitulo in guion.capitulos:
+        for escena in capitulo.escenas:
+            if escena.id == escena_id:
+                return capitulo.id
+    return ""
+
+
 # -- Compatibilidad legacy (§4.7.1) --------------------------------------------
 
 
@@ -434,7 +443,13 @@ def _calcular_transicionar(
         tipo="transicion_escena",
         contenido=contenido,
         titulo=f"Transición: {nombre} — {origen_display} → {escena.titulo}",
-        tags=["transicion", destino_normalizado, enfoque, personaje_id],
+        tags=[
+            "transicion",
+            destino_normalizado,
+            enfoque,
+            personaje_id,
+            _capitulo_de(guion, escena.id),
+        ],
         importancia=3,
         origen="sistema",
     )

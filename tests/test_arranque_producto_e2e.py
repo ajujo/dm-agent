@@ -157,7 +157,7 @@ def test_f2_bootstrap_otra_campana_con_sesion_no_bloquea(tmp_path: Path) -> None
     si = _montar_si(tmp_path, CAMPAÑA, [RespuestaLLM(content="hola desde B")])
     # B quedó bootstrapeada: M v2 con su propia sesión.
     m_b = json.loads(_m(tmp_path, CAMPAÑA).read_text(encoding="utf-8"))
-    assert m_b["version_schema"] == 2
+    assert m_b["version_schema"] == 3
     assert m_b["sesion_id"] is not None
     assert _m(tmp_path, OTRA).read_bytes() == a_m_antes  # A intacta
     assert len(_sesiones(tmp_path)) == len(a_ses_antes) + 1
@@ -290,7 +290,7 @@ def test_f3_productivo_recupera_bootstrap_interrumpido(tmp_path: Path) -> None:
     # Constructor productivo real: el recovery del bootstrap corre DENTRO del arranque.
     si = _montar_si(tmp_path, CAMPAÑA, [RespuestaLLM(content="hola")])
     m = json.loads(ruta_m.read_text(encoding="utf-8"))
-    assert m["version_schema"] == 2
+    assert m["version_schema"] == 3
     assert m["sesion_id"] == sid
     assert not ruta_u.exists()
     assert _sesiones(tmp_path) == [f"{sid}.jsonl"]
@@ -368,7 +368,7 @@ def test_f3_bootstrap_pendiente_de_otra_campana_no_se_recupera_como_objetivo(
     assert ruta_s_a.read_bytes() == s_a_antes
     # B tiene su propio M v2 y su propia sesión.
     m_b = json.loads(_m(tmp_path, CAMPAÑA).read_text(encoding="utf-8"))
-    assert m_b["version_schema"] == 2 and m_b["sesion_id"] != sid_a
+    assert m_b["version_schema"] == 3 and m_b["sesion_id"] != sid_a
 
 
 # -- F3: E2E READY de arranque fresh + operación W9 ------------------------- #
@@ -379,7 +379,7 @@ def test_f3_fresh_bootstrap_then_w9_turn(tmp_path: Path) -> None:
     _registrar(tmp_path, CAMPAÑA)
     si = _montar_si(tmp_path, CAMPAÑA, [RespuestaLLM(content="listo")])
     m = json.loads(_m(tmp_path, CAMPAÑA).read_text(encoding="utf-8"))
-    assert m["version_schema"] == 2
+    assert m["version_schema"] == 3
     salida = si.procesar("primer turno")
     assert salida == "listo"
     m2 = json.loads(_m(tmp_path, CAMPAÑA).read_text(encoding="utf-8"))

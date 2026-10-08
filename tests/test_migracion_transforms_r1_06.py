@@ -95,6 +95,7 @@ _EXPECTED_15 = (
     "personaje_activo_id",
     "fase_actual",
     "escena_actual",
+    "capitulo_id",
     "turno",
     "sesion_id",
     "sesion_bytes_confirmados",
@@ -111,7 +112,7 @@ _EXPECTED_15 = (
 def test_schema_parity_15_15() -> None:
     assert set(mt.CAMPOS_ESTADO_PARTIDA) == set(_EXPECTED_15)
     assert set(mt.CAMPOS_ESTADO_PARTIDA) == set(EstadoPartida.model_fields)
-    assert len(mt.CAMPOS_ESTADO_PARTIDA) == 15
+    assert len(mt.CAMPOS_ESTADO_PARTIDA) == 16
 
 
 def test_fronteras_authority_is_schema() -> None:
@@ -126,7 +127,8 @@ def test_required_union_is_frontiers_plus_conserved() -> None:
     assert conservados < set(mt.CAMPOS_ESTADO_PARTIDA)
     assert set(mt.CAMPOS_FRONTERA).isdisjoint(conservados)
     assert conservados | set(mt.CAMPOS_FRONTERA) == set(mt.CAMPOS_ESTADO_PARTIDA) - {
-        "version_schema"
+        "version_schema",
+        "capitulo_id",
     }
 
 
@@ -149,7 +151,7 @@ def test_l3_all_fields_adjudicated(tmp_path: Path) -> None:
     _adoptar(tmp_path)
     ev = mt.extraer_evidencia(tmp_path, _C)
     campos = mt.adjudicar_campos(ev)
-    assert len(campos) == 15
+    assert len(campos) == 16
     assert {c.campo for c in campos} == set(EstadoPartida.model_fields)
     por_campo = {c.campo: c for c in campos}
     assert por_campo["campaña_id"].clase is mt.ClaseEvidencia.DIRECTLY_PRESENT
@@ -724,4 +726,4 @@ def test_m2_fsync_dir_failure_does_not_report_success(
 
     assert _eventos(tmp_path).read_bytes() == eventos_antes
     # Estado físico documentado: el replace ya se hizo (v2), pero sin éxito declarado.
-    assert json.loads(_m_path(tmp_path).read_text(encoding="utf-8"))["version_schema"] == 2
+    assert json.loads(_m_path(tmp_path).read_text(encoding="utf-8"))["version_schema"] == 3

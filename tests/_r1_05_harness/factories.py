@@ -255,6 +255,7 @@ def manifiesto(
         turno=turno,
         sesion_id=sesion,
         escena_actual="",
+        capitulo_id="",
         fase_actual="exploracion",
         personaje_activo_id=None,
         sesion_bytes_confirmados=len(prefijo) if sesion is not None else None,
@@ -264,7 +265,7 @@ def manifiesto(
         evento_confirmado_id=None,
         eventos_byte_offset=None,
         eventos_prefix_sha256=None,
-        version_schema=2,
+        version_schema=3,
     )
     return PruebaManifest(
         existia=True, sha256=sha256(rep.model_dump_json().encode()), representacion=rep
@@ -364,7 +365,8 @@ def estado_partida(**over: Any) -> EstadoPartida:
         "id": "m1",
         "campaña_id": CAMPAÑA,
         "turno": 0,
-        "version_schema": 2,
+        "version_schema": 3,
+        "capitulo_id": "",
     }
     base.update(over)
     return EstadoPartida(**base)

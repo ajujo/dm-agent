@@ -46,6 +46,7 @@ CAMPOS_ESTADO_PARTIDA: tuple[str, ...] = (
     "personaje_activo_id",
     "fase_actual",
     "escena_actual",
+    "capitulo_id",
     "turno",
     "sesion_id",
     "sesion_bytes_confirmados",

@@ -424,7 +424,16 @@ def escena_target(u: TurnoPendiente, *, escena_predecesora: str) -> str:
     cambia la escena; una `UNDECIDABLE` relevante bloquea el commit (la bloquea
     `PREPARE_LEGAL` antes de llegar aquí).
     """
-    aplicadas = [
+    aplicadas = _subops_escena_applied(u)
+    if not aplicadas:
+        return escena_predecesora
+    mayor = max(aplicadas, key=lambda s: s.efecto.effect_seq if s.efecto else 0)
+    return str(mayor.efecto.escena_destino_normalizada) if mayor.efecto else escena_predecesora
+
+
+def _subops_escena_applied(u: TurnoPendiente) -> list[Any]:
+    """Subops `escena.transicionar` APPLIED con destino normalizado (orden único)."""
+    return [
         s
         for s in u.suboperaciones
         if s.nombre == "escena.transicionar"
@@ -432,10 +441,22 @@ def escena_target(u: TurnoPendiente, *, escena_predecesora: str) -> str:
         and s.efecto.estado == Clasificacion.APPLIED.value
         and s.efecto.escena_destino_normalizada is not None
     ]
+
+
+def capitulo_target(u: TurnoPendiente, *, capitulo_predecesor: str) -> str:
+    """`capitulo_target` (M1.2): capítulo del **MISMO** efecto APPLIED elegido para escena.
+
+    Deriva de `_subops_escena_applied` (mismo orden que `escena_target`), nunca de una
+    resolución independiente. Sin subops APPLIED ⇒ capítulo del predecesor.
+    """
+    aplicadas = _subops_escena_applied(u)
     if not aplicadas:
-        return escena_predecesora
+        return capitulo_predecesor
     mayor = max(aplicadas, key=lambda s: s.efecto.effect_seq if s.efecto else 0)
-    return str(mayor.efecto.escena_destino_normalizada) if mayor.efecto else escena_predecesora
+    if mayor.efecto is None or mayor.efecto.capitulo_destino_normalizada is None:
+        # Efecto sin capítulo: no se fabrica; M1.6 lo tratará como UNKNOWN/no-current.
+        return ""
+    return str(mayor.efecto.capitulo_destino_normalizada)
 
 
 def recomponer_target(
@@ -478,10 +499,12 @@ def recomponer_target(
     if m_previo is None:
         m_id = manifest_bootstrap_id(u.campaña_id, u.turno_tx_id)
         escena_previa = ""
+        capitulo_previo = ""
         turno_previo = 0
     else:
         m_id = m_previo.id
         escena_previa = m_previo.escena_actual
+        capitulo_previo = m_previo.capitulo_id
         turno_previo = m_previo.turno
     del turno_previo  # el turno destino es función de (turno_base, tipo), no del M vivo
 
@@ -522,12 +545,21 @@ def recomponer_target(
         u, raiz, combate_activo_personaje=combate_activo_personaje, fichas=fichas
     )
     turno_destino = u.turno_base + (1 if str(u.tipo_unidad) == "NORMAL" else 0)
+    # M1.2: escena y capítulo del MISMO efecto APPLIED; M1.6: nunca escena≠"" con
+    # capítulo UNKNOWN.
+    escena_nueva = escena_target(u, escena_predecesora=escena_previa)
+    capitulo_nuevo = capitulo_target(u, capitulo_predecesor=capitulo_previo)
+    if escena_nueva != "" and capitulo_nuevo == "":
+        raise ErrorTargetIncoherente(
+            "el TARGET tendría escena destino y capítulo UNKNOWN: par incoherente (M1.6)"
+        )
     estado = EstadoPartida(
         id=m_id,
         campaña_id=u.campaña_id,
         personaje_activo_id=personaje,
         fase_actual=fase,
-        escena_actual=escena_target(u, escena_predecesora=escena_previa),
+        escena_actual=escena_nueva,
+        capitulo_id=capitulo_nuevo,
         turno=turno_destino,
         sesion_id=sesion_id,
         sesion_bytes_confirmados=sesion_bytes,
@@ -537,7 +569,7 @@ def recomponer_target(
         eventos_prefix_sha256=h_final,
         narrativa_bytes_confirmados=narrativa_bytes,
         narrativa_prefix_sha256=narrativa_sha,
-        version_schema=2,
+        version_schema=3,
     )
     sha = hashlib.sha256(_serializar_estado(estado).encode("utf-8")).hexdigest()
     return TargetRecompuesto(

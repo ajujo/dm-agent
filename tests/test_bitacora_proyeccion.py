@@ -61,7 +61,8 @@ def _escribir_m(raiz: Path, campaña_id: str, datos_n: bytes, **over) -> None:
         "campaña_id": campaña_id,
         "narrativa_bytes_confirmados": len(datos_n),
         "narrativa_prefix_sha256": hashlib.sha256(datos_n).hexdigest(),
-        "version_schema": 2,
+        "version_schema": 3,
+        "capitulo_id": "",
     }
     campos.update(over)
     m = EstadoPartida(**campos)

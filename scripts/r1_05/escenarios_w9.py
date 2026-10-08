@@ -47,7 +47,8 @@ def _montar(ctx: Any) -> None:
         "sesion_prefix_sha256": _sha256(_CABECERA),
         "narrativa_bytes_confirmados": 0,
         "narrativa_prefix_sha256": _sha256(b""),
-        "version_schema": 2,
+        "version_schema": 3,
+        "capitulo_id": "",
     }
     (dir_campaña / "estado_partida.json").write_text(json.dumps(m), encoding="utf-8")
 

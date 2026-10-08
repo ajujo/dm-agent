@@ -86,7 +86,8 @@ def _fixture() -> tuple[bytes, dict, bytes]:
         "campaña_id": CAMPAÑA,
         "narrativa_bytes_confirmados": len(n_bytes),
         "narrativa_prefix_sha256": hashlib.sha256(n_bytes).hexdigest(),
-        "version_schema": 2,
+        "version_schema": 3,
+        "capitulo_id": "",
     }
     return n_bytes, m, render_bitacora(entradas)
 

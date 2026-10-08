@@ -25,6 +25,7 @@ CAMPOS_V2 = (
     "personaje_activo_id",
     "fase_actual",
     "escena_actual",
+    "capitulo_id",
     "turno",
     "sesion_id",
     "sesion_bytes_confirmados",
@@ -39,7 +40,7 @@ CAMPOS_V2 = (
 
 
 def test_target_es_estado_partida_completo(tmp_path: Path) -> None:
-    """El `TARGET` es un `EstadoPartida` v2 con los 15 campos del esquema."""
+    """El `TARGET` es un `EstadoPartida` v3 con los 16 campos del esquema."""
     m = w5.unidad_lista_para_commit(tmp_path)
     u = m.coordinador.leer_unidad()
     cid = commit_event_id(w5.CAMPAÑA, u.turno_tx_id)

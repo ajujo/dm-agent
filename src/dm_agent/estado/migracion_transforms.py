@@ -49,6 +49,10 @@ from dm_agent.estado.migracion_deteccion import (
     _leer_registro,
     diagnosticar_storage,
 )
+from dm_agent.estado.migracion_v3 import (
+    derivar_capitulo,
+    migrar_payload_v2_a_v3,
+)
 from dm_agent.estado.resolucion_campana import (
     ErrorResolucionCampaña,
     validar_registrada,
@@ -414,6 +418,17 @@ def adjudicar_campos(ev: EvidenciaEstado) -> tuple[AdjudicacionCampo, ...]:
         ("schema actual",),
     )
 
+    # R2 W6: el transform legacy no consulta el guion; introduce el capítulo vacío
+    # (UNKNOWN). `002` lo deriva si es inequívoco o lo deja "" preservando el veredicto
+    # de recovery (M1.7/M1.12).
+    adjuntos["capitulo_id"] = _adj(
+        "capitulo_id",
+        ClaseEvidencia.FORMA_V2_NULL,
+        "",
+        ("form legacy → M v3",),
+        "capítulo introducido vacío (UNKNOWN); no se fabrica en el transform",
+    )
+
     # Orden estable = orden real del schema.
     return tuple(adjuntos[campo] for campo in CAMPOS_ESTADO_PARTIDA)
 
@@ -478,16 +493,76 @@ def _exigir_sin_u_pendiente(raiz: Path, campaign_id: str) -> None:
 
 
 def _leer_m_v2_valido(dir_campana: Path) -> EstadoPartida | None:
-    """Si existe un `M` v2 válido, lo devuelve; si corrupto/v1/ausente, `None`."""
+    """`M` ya "actual" (v3, o v2 con las 7 fronteras `null` = L5): no-op idempotente.
+
+    Un `M` v2 **current-shaped** (alguna frontera no nula) devuelve `None`: debe migrarse
+    a v3 derivando el capítulo (M1.7/M1.12), no quedarse como v2.
+    """
     payload, corrupto = _leer_json_crudo(dir_campana / FICHERO_ESTADO)
     if corrupto or payload is None:
         return None
-    if payload.get("version_schema") != VERSION_ESQUEMA_ESTADO:
-        return None
+    version = payload.get("version_schema")
+    if version == 3:
+        try:
+            return EstadoPartida.model_validate(payload)
+        except ValueError:
+            return None
+    if version == 2:
+        if not all(payload.get(campo) is None for campo in CAMPOS_FRONTERA_V2):
+            return None  # v2 current-shaped: migrar
+        payload = {**payload, "version_schema": 3, "capitulo_id": ""}
+        try:
+            return EstadoPartida.model_validate(payload)
+        except ValueError:
+            return None
+    return None
+
+
+def _publicar_v3_desde_v2(
+    raiz: Path,
+    campaign_id: str,
+    payload: dict[str, Any],
+    diagnostico: DiagnosticoStorage,
+    manifest: ManifestBackup | None,
+) -> ResultadoTransformacion:
+    """Migra un `M` v2 current-shaped a v3 derivando el capítulo autoritativo (M1.7)."""
+    escena = str(payload.get("escena_actual") or "")
+    capitulo = derivar_capitulo(GestorEstado(raiz), campaign_id, escena) if escena else ""
     try:
-        return EstadoPartida.model_validate(payload)
-    except ValueError:
-        return None
+        candidato = EstadoPartida.model_validate(
+            migrar_payload_v2_a_v3(payload, capitulo_id=capitulo)
+        )
+    except ValueError as exc:
+        raise ErrorCandidatoInvalido(f"v3 desde v2 no valida: {exc}") from exc
+
+    if manifest is None:
+        manifest = crear_backup(
+            raiz,
+            campaign_id,
+            migracion_id=uuid.uuid4().hex,
+            clase_origen=str(diagnostico.clase or ClaseStorage.L5_M_V2_LEGACY),
+        )
+    else:
+        manifest = _exigir_backup_verificado(raiz, campaign_id, manifest)
+
+    # Revalidación física final antes del punto de no retorno (autoridad = disco).
+    _exigir_sin_u_pendiente(raiz, campaign_id)
+    texto = _serializar(candidato)
+    ruta_m = GestorEstado(raiz).escribir_estado_partida_por_texto(campaign_id, texto)
+    if ruta_m.read_text(encoding="utf-8") != texto:
+        raise ErrorTransformacion(f"la verificación física de {ruta_m} no casa con el texto")
+    return ResultadoTransformacion(
+        campana_id=campaign_id,
+        outcome=OutcomeTransformacion.PUBLICADO,
+        campos=(),
+        campos_bloqueantes=(),
+        m_path=ruta_m,
+        publicado=True,
+        motivo=(
+            f"M v3 desde v2 (escena={escena!r}, capitulo_id={capitulo!r}) con backup "
+            f"VERIFIED {manifest.migracion_id}"
+        ),
+    )
 
 
 def transformar_estado_legacy(
@@ -526,6 +601,13 @@ def transformar_estado_legacy(
             publicado=False,
             motivo="M v2 ya existe y valida: no-op idempotente (no se reescribe)",
         )
+
+    # R2 W6/M1.7/M1.12: un `M` v2 **current-shaped** (no cubierto por `YA_ACTUAL`) se
+    # migra a v3 derivando el capítulo autoritativo. Si el capítulo no es inequívoco,
+    # publica `capitulo_id=""` (UNKNOWN) y la admisión posterior lo tratará como no-current.
+    payload_v2, corrupto_v2 = _leer_json_crudo(dir_campana / FICHERO_ESTADO)
+    if payload_v2 is not None and not corrupto_v2 and payload_v2.get("version_schema") == 2:
+        return _publicar_v3_desde_v2(raiz, campaign_id, payload_v2, diagnostico, manifest)
 
     ev = extraer_evidencia(raiz, campaign_id, diagnostico)
 

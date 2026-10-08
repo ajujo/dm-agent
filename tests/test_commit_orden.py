@@ -69,7 +69,7 @@ def test_commit_deja_m_legible_y_v2(tmp_path: Path) -> None:
     m = w5.unidad_lista_para_commit(tmp_path)
     m.coordinador.commit_unidad(m.coordinador.leer_unidad(), timestamp="t")
     m_leido = w5.leer_m(tmp_path)
-    assert m_leido.version_schema == 2
+    assert m_leido.version_schema == 3
 
 
 def test_despacho_usa_la_tool_interna_no_el_registro(tmp_path: Path) -> None:

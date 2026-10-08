@@ -21,7 +21,6 @@ from typing import Any
 import pytest
 
 from dm_agent import cli
-from dm_agent.esquemas.estado import EstadoPartida
 from dm_agent.estado import migracion as mig
 from dm_agent.estado.clasificacion_storage import SUBDIR_CAMPAÑAS, SUBDIR_SESIONES
 from dm_agent.estado.coordinador import (
@@ -81,10 +80,16 @@ def _escribir_m_v1(raiz: Path, cid: str) -> Path:
 
 
 def _escribir_m_v2_nulo(raiz: Path, cid: str) -> Path:
-    """`M` v2 válido con las 7 fronteras a `null` (firma del migrador `001` = L5)."""
-    m = EstadoPartida(id="m1", campaña_id=cid, fase_actual="exploracion", version_schema=2)
+    """`M` v2 en disco con las 7 fronteras a `null` (firma del migrador `001` = L5).
+
+    Se escribe v2 **crudo** (el modelo ya exige v3): sigue siendo una entrada legal de
+    `002`, que lo representa como v3 con `capitulo_id=""` sin fabricar capítulo (M1.7).
+    """
+    import json
+
+    payload = {"id": "m1", "campaña_id": cid, "fase_actual": "exploracion", "version_schema": 2}
     ruta = raiz / SUBDIR_CAMPAÑAS / cid / "estado_partida.json"
-    ruta.write_text(m.model_dump_json(indent=2), encoding="utf-8")
+    ruta.write_text(json.dumps(payload, ensure_ascii=False, indent=2), encoding="utf-8")
     return ruta
 
 

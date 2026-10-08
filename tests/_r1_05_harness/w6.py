@@ -81,7 +81,8 @@ def montar_campaña(
             "sesion_prefix_sha256": sha256(cabecera),
             "narrativa_bytes_confirmados": 0,
             "narrativa_prefix_sha256": sha256(b""),
-            "version_schema": 2,
+            "version_schema": 3,
+            "capitulo_id": "",
         }
         (raiz / SUBDIR_CAMPAÑAS / campaña_id / FICHERO_ESTADO).write_text(
             json.dumps(m), encoding="utf-8"

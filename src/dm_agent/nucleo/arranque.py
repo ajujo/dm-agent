@@ -51,6 +51,10 @@ from dm_agent.estado.clasificacion_storage import (
     campaña_de_apertura,
     es_storage_nuevo_bootstrapeable,
 )
+from dm_agent.estado.coherencia_capitulo import (
+    ErrorCapituloIncoherente,
+    verificar_coherencia_campaña,
+)
 from dm_agent.estado.fronteras import ResultadoPrefijo, verificar_prefijo_confirmado
 from dm_agent.estado.validacion_estricta import (
     validar_eventos_estricto,
@@ -355,7 +359,7 @@ def verificar_prefijos_si_aplica(raiz: Path | str, campaña_id: str) -> tuple[bo
     m, motivo_m = leer_m(raiz, campaña_id)
     if m is None:
         return (False, motivo_m) if motivo_m else (True, "")
-    if m.version_schema != 2:
+    if m.version_schema != 3:
         return False, f"M version_schema={m.version_schema} no soportada (NK11.2)"
     return verificar_prefijos_confirmados(raiz, campaña_id, m=m)
 
@@ -373,6 +377,17 @@ def admitir_unidad(raiz: Path | str, campaña_id: str) -> ResultadoAdmision:
 
     # Paso 0.b / 0.b-0: validación estructural y prefijos confirmados.
     m, motivo_m = leer_m(raiz, campaña_id)
+
+    # R2 W6 (I-M1): un `M` admitido debe ser coherente escena↔capítulo. Fail-closed.
+    if m is not None:
+        try:
+            from dm_agent.estado.gestor import GestorEstado
+
+            verificar_coherencia_campaña(GestorEstado(raiz), m)
+        except ErrorCapituloIncoherente as exc:
+            return ResultadoAdmision(
+                EstadoAdmision.RECOVERY_REQUIRED, f"capítulo incoherente: {exc}"
+            )
 
     # Paso 1: ¿hay una `U`? Su validación es el predicado de recuperación.
     ruta_pendiente = ruta_u(raiz, campaña_id)
@@ -396,7 +411,7 @@ def admitir_unidad(raiz: Path | str, campaña_id: str) -> ResultadoAdmision:
         # S/N/E (y el ancla de commit de E) deben casar; mismatch de igual tamaño ⇒
         # fail-closed. Sin `M` (bootstrap fresh/parcial) no hay historia que validar.
         if m is not None:
-            if m.version_schema != 2:
+            if m.version_schema != 3:
                 return ResultadoAdmision(
                     EstadoAdmision.RECOVERY_REQUIRED,
                     f"M version_schema={m.version_schema} no soportada (NK11.2)",
@@ -450,7 +465,7 @@ def admitir_unidad(raiz: Path | str, campaña_id: str) -> ResultadoAdmision:
             EstadoAdmision.RECOVERY_REQUIRED,
             "M version_schema=1: migración + reconciliación (NK14.1, R1-06)",
         )
-    if m.version_schema != 2:
+    if m.version_schema != 3:
         return ResultadoAdmision(
             EstadoAdmision.RECOVERY_REQUIRED, f"M version_schema={m.version_schema} no soportada"
         )

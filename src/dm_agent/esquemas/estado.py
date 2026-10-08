@@ -25,9 +25,11 @@ from dm_agent.esquemas.comun import CadenaNoVacia
 
 #: Versión del formato de `estado_partida.json`. R1-05 sube `1 -> 2` al añadir las
 #: fronteras confirmadas de `E`/`N`/`S` (NK1.1/NK1.3); su migración de forma vive en
-#: `scripts/migraciones/001_estado_partida_v1_a_v2.py` (NK14.1). El gate estricto de
+#: `scripts/migraciones/001_estado_partida_v1_a_v2.py` (NK14.1). R2 W6 sube `2 -> 3` al
+#: añadir `capitulo_id` (R1-05-K0.3); su migración vive en
+#: `scripts/migraciones/002_estado_partida_v2_a_v3.py`. El gate estricto de
 #: `version_schema` es espejo del de `Campaña` (NK1.9).
-VERSION_ESQUEMA_ESTADO = 2
+VERSION_ESQUEMA_ESTADO = 3
 
 #: Nombres de los campos de **frontera** de `M` v2 que el migrador v1→v2 introduce
 #: como `null` (UNKNOWN). Se exponen para que migrador/tests no dupliquen literales;
@@ -62,6 +64,10 @@ class EstadoPartida(BaseModel):
     personaje_activo_id: CadenaNoVacia | None = None
     fase_actual: FaseActual = FaseActual.EXPLORACION
     escena_actual: str = ""
+    #: R2 W6 (M1.1): capítulo que contiene `escena_actual` según el guion autoritativo.
+    #: `""` = UNKNOWN/no inicializado (nunca un escape). Un `M` current con
+    #: `escena_actual != ""` exige `capitulo_id != ""` coherente (M1.6).
+    capitulo_id: str = ""
     turno: int = Field(ge=0, default=0)
     sesion_id: str | None = None
 
@@ -86,12 +92,12 @@ class EstadoPartida(BaseModel):
 
     @model_validator(mode="after")
     def _validar_version(self) -> EstadoPartida:
-        """Puerta estricta de versión (NK1.9): rechaza cualquier `version_schema != 2`.
+        """Puerta estricta de versión (NK1.9): rechaza cualquier `version_schema != 3`.
 
-        Espejo del gate de `Campaña`: no se rechaza sólo `> 2`. Un `2` que este
+        Espejo del gate de `Campaña`: no se rechaza sólo `> 3`. Un `3` que este
         programa no sepa interpretar, un `0` o un negativo denuncian igualmente una
         anomalía y abortan (**fail-closed**). El mensaje **contiene** «migración»
-        (exigido por NK1.9): un payload v1 en disco es un `M` sin migrar.
+        (exigido por NK1.9): un payload v2 en disco es un `M` sin migrar.
         """
         if self.version_schema != VERSION_ESQUEMA_ESTADO:
             raise ValueError(

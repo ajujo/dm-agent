@@ -131,6 +131,8 @@ class RepresentacionManifest(BaseModel):
     turno: int = Field(ge=0)
     sesion_id: str | None
     escena_actual: str
+    #: R2 W6: capítulo materializado del predecesor (`""` = UNKNOWN).
+    capitulo_id: str = ""
     fase_actual: str
     personaje_activo_id: CadenaNoVacia | None
     sesion_bytes_confirmados: int | None = Field(ge=0)
@@ -632,6 +634,11 @@ class EfectoPersistido(BaseModel):
     escena_origen: str | None = None
     #: Sólo `escena.transicionar` (autoridad del destino, NK9.5).
     escena_destino_normalizada: str | None = None
+    #: Sólo `escena.transicionar` (R2 W6/M1.2): capítulo de la escena ORIGEN.
+    capitulo_origen: str | None = None
+    #: Sólo `escena.transicionar` (R2 W6/M1.2): capítulo de la escena DESTINO, del
+    #: MISMO efecto APPLIED que `escena_destino_normalizada`. `None` = no aplicable.
+    capitulo_destino_normalizada: str | None = None
 
     @model_validator(mode="after")
     def _validar_clase_prueba(self) -> EfectoPersistido:

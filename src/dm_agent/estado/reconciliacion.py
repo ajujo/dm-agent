@@ -161,7 +161,7 @@ def reconciliar_unidad_existente(
         return ResultadoReconciliacion(
             DesenlaceReconciliacion.RECHAZADO, "M ausente: caso legado (NK10.2 pre-B)"
         )
-    if m.version_schema != 2:
+    if m.version_schema != 3:
         return ResultadoReconciliacion(
             DesenlaceReconciliacion.RECHAZADO, f"M version_schema={m.version_schema} (pre-B)"
         )

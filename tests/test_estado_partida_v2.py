@@ -22,7 +22,8 @@ _MINIMO = {"id": "e1", "campaña_id": "c1"}
 def test_v2_valido_round_trip_json() -> None:
     """A/B: un `M` v2 válido hace round-trip por JSON y por `model_validate`."""
     e = EstadoPartida(**_MINIMO, turno=3, escena_actual="esc-2")
-    assert e.version_schema == VERSION_ESQUEMA_ESTADO == 2
+    assert e.version_schema == VERSION_ESQUEMA_ESTADO == 3
+    assert e.capitulo_id == ""
     assert e.fase_actual is FaseActual.EXPLORACION
 
     # round-trip por JSON.
@@ -41,9 +42,9 @@ def test_v2_expone_los_siete_campos_de_frontera() -> None:
         assert getattr(e, campo) is None, f"{campo} debería ser null por defecto"
 
 
-@pytest.mark.parametrize("version", [0, 1, 3, -1])
+@pytest.mark.parametrize("version", [0, 1, 2, -1])
 def test_version_incorrecta_se_rechaza_con_migracion(version: int) -> None:
-    """C: cualquier `version_schema != 2` se rechaza con mensaje de «migración» (NK1.9)."""
+    """C: cualquier `version_schema != 3` se rechaza con mensaje de «migración» (NK1.9)."""
     with pytest.raises(ValidationError) as exc:
         EstadoPartida(**_MINIMO, version_schema=version)
     assert "migración" in str(exc.value), "el gate de versión debe nombrar la migración"
