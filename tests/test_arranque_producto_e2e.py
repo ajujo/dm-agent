@@ -392,3 +392,120 @@ def test_f3_fresh_bootstrap_then_w9_turn(tmp_path: Path) -> None:
     assert si2.campaña_id == CAMPAÑA
     assert _sesiones(tmp_path) == sesiones
     assert _m(tmp_path, CAMPAÑA).read_bytes() == m_antes  # sin segundo bootstrap ni turno nuevo
+
+
+# -- R3 W8 F2: el arranque PRODUCTIVO refresca la proyección Markdown de ficha - #
+
+
+def _ficha_dict(pid: str = "pj_a", **overrides) -> dict:
+    base = {
+        "id": pid,
+        "nombre": "Tyr",
+        "clase": "Guerrero",
+        "nivel": 1,
+        "raza": "Humano",
+        "trasfondo": "Soldado",
+        "atributos": {
+            "fuerza": 15,
+            "destreza": 14,
+            "constitucion": 13,
+            "inteligencia": 8,
+            "sabiduria": 10,
+            "carisma": 12,
+        },
+        "hp_max": 11,
+        "hp_actual": 11,
+        "ca": 16,
+        "bonificador_competencia": 2,
+    }
+    base.update(overrides)
+    return base
+
+
+def _registro_ficha(tmp_path: Path, campaña_id: str):
+    """Registro mínimo con la tool `ficha.guardar` cableada al conmutador R0-03."""
+    from dm_agent.estado.eventos import RegistroEventosEstado
+    from dm_agent.estado.transicion import GestorTransiciones
+    from dm_agent.herramientas.ficha import crear_tools_ficha
+    from dm_agent.herramientas.registro import RegistroHerramientas
+
+    gestor = GestorEstado(tmp_path)
+    eventos = RegistroEventosEstado(tmp_path)
+    transiciones = GestorTransiciones(gestor, eventos)
+    gestor.transiciones = transiciones
+    reg = RegistroHerramientas()
+    reg.campaña_autoridad = campaña_id
+    for tool in crear_tools_ficha(gestor, eventos, transiciones=transiciones):
+        reg.registrar(tool)
+    return reg, gestor, transiciones
+
+
+def test_f2_productivo_recovery_refresca_ficha_md(tmp_path: Path) -> None:
+    """Crash entre estado y evento ⇒ el arranque REAL (`SesionInteractiva`) repara R0-03
+    y deja la proyección derivada igual al render de la `Ficha` autoritativa.
+
+    No se llama `regenerar_ficha_md`: la repara el borde productivo (`_arranque_normativo`
+    → `reparar_proyeccion`), probando empíricamente que el seam es alcanzable.
+    """
+    from dm_agent.estado.transicion import TransicionInterrumpida
+    from dm_agent.personaje.markdown import (
+        detectar_ficha_md_divergente,
+        render_ficha_markdown,
+        ruta_ficha_md,
+    )
+
+    _registrar(tmp_path, CAMPAÑA)
+    bootstrap_clase_a(_coordinador(tmp_path, CAMPAÑA), timestamp=TS)
+    reg, gestor, tr = _registro_ficha(tmp_path, CAMPAÑA)
+    assert reg.dispatch("ficha.guardar", ctx=None, campaña_id=CAMPAÑA, ficha=_ficha_dict()).ok
+    ruta = ruta_ficha_md(CAMPAÑA, "pj_a", raiz_storage=tmp_path)
+    assert ruta.is_file()
+
+    original = type(tr)._append_evento
+
+    def revienta(self, camp, evento):
+        raise TransicionInterrumpida("crash entre estado y evento")
+
+    type(tr)._append_evento = revienta
+    try:
+        with pytest.raises(TransicionInterrumpida):
+            reg.dispatch(
+                "ficha.guardar", ctx=None, campaña_id=CAMPAÑA, ficha=_ficha_dict(hp_actual=3)
+            )
+    finally:
+        type(tr)._append_evento = original
+
+    assert gestor.cargar_ficha(CAMPAÑA, "pj_a").hp_actual == 3
+    assert tr.ruta_pendiente(CAMPAÑA).is_file()
+
+    # Arranque productivo REAL: R0-03 primero, luego la proyección derivada.
+    _montar_si(tmp_path, CAMPAÑA, [RespuestaLLM(content="ok")])
+
+    assert not tr.ruta_pendiente(CAMPAÑA).exists()
+    assert ruta.read_text(encoding="utf-8") == render_ficha_markdown(
+        gestor.cargar_ficha(CAMPAÑA, "pj_a")
+    )
+    assert detectar_ficha_md_divergente(CAMPAÑA, "pj_a", raiz_storage=tmp_path) is False
+
+
+def test_f2_pendiente_no_resolvible_no_proyecta_md(tmp_path: Path) -> None:
+    """Sensibilidad K: con una transición pendiente ilegible, R0-03 falla ANTES del paso 8.
+
+    No se proyecta Markdown desde un estado sin reconciliar: si el arranque productivo
+    aborta en el escalón 1, el `.md` no debe existir.
+    """
+    from dm_agent.esquemas.ficha import Ficha
+    from dm_agent.estado.transicion import TransicionPendienteNoResolvible
+    from dm_agent.personaje.markdown import ruta_ficha_md
+
+    _registrar(tmp_path, CAMPAÑA)
+    bootstrap_clase_a(_coordinador(tmp_path, CAMPAÑA), timestamp=TS)
+    _reg, gestor, tr = _registro_ficha(tmp_path, CAMPAÑA)
+    gestor.guardar_ficha(CAMPAÑA, Ficha(**_ficha_dict()))
+    ruta = ruta_ficha_md(CAMPAÑA, "pj_a", raiz_storage=tmp_path)
+    assert not ruta.exists()
+    # Pendiente ilegible: R0-03 no puede resolverlo (fail-closed, sin escrituras).
+    tr.ruta_pendiente(CAMPAÑA).write_text("{no es un pendiente}", encoding="utf-8")
+    with pytest.raises(TransicionPendienteNoResolvible):
+        _montar_si(tmp_path, CAMPAÑA, [RespuestaLLM(content="ok")])
+    assert not ruta.exists()

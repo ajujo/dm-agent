@@ -1,0 +1,12 @@
+== control base ==
+30 passed in 0.23s
+== F bypass auto-refresh productivo ==
+8 failed, 22 passed in 0.32s
+== G duplica/corrompe artifacto ==
+5 failed, 25 passed in 0.27s
+== H proyecta candidato antes del commit ==
+8 failed, 22 passed in 0.41s
+== I colision regenera desde candidato rechazado ==
+1 failed, 29 passed in 0.25s
+== control final ==
+30 passed in 0.24s

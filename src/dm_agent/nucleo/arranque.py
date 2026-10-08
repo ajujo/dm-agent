@@ -11,7 +11,7 @@ literalmente la precedencia de NK11.2-bis:
 5. ATRIBUIR TAILS              -> recovery (atribuir_tail)
 6. ADJUDICAR EFFECTS           -> recovery (RECOVER_EFFECT)
 7. CONTINUAR fase / COMMIT     -> recovery
-8. REPARAR PROYECCIÓN          -> `reparar_proyeccion` (W10 `regenerar_bitacora`)
+8. REPARAR PROYECCIÓN          -> `reparar_proyeccion` (bitacora.md W10 + fichas_md/ R3 W8)
 9. FASE 0 de la petición nueva -> borde (NK11.1)
 10. BEGIN                       -> borde (NK8.2)
 ```
@@ -529,28 +529,48 @@ def admitir_unidad(raiz: Path | str, campaña_id: str) -> ResultadoAdmision:
 
 
 def reparar_proyeccion(raiz: Path | str, campaña_id: str) -> bool:
-    """Escalón 8 de NK11.2-bis: regenera `bitacora.md` si falta o diverge (W10).
+    """Escalón 8 de NK11.2-bis: regenera las proyecciones derivadas si faltan o divergen.
 
-    Debe llamarse **después** de que la recuperación (escalones 1-7) haya convergido: si
-    se mueve antes del recovery, la frontera narrativa confirmada puede ser obsoleta y la
+    Repara **dos** artefactos derivados de la campaña, cada uno de su propia autoridad:
+    `narrativa/bitacora.md` (fuente `N`, W10) y `fichas_md/<pid>.md` (fuente la `Ficha`
+    autoritativa, R3 W8). Debe llamarse **después** de que la recuperación (escalones 1-7)
+    haya convergido: si se mueve antes del recovery, las fuentes pueden ser obsoletas y la
     proyección quedaría derivada de un estado no reconciliado (sensibilidad S1).
 
-    `N` es la fuente; `N` inválida ⇒ `ErrorArranque` (startup fail-closed, NK8.4bis.4).
+    La rama `fichas_md/` cierra F2: una caída entre la escritura del estado autoritativo y
+    el commit de su evento deja la `Ficha` nueva con `transicion_pendiente.json`; R0-03 la
+    repara **sin** re-entrar por `AdaptadorTransicion.guardar_ficha`, así que sin este owner
+    la proyección quedaría ausente/obsoleta para siempre. Aquí se regenera desde la `Ficha`
+    recuperada (nunca desde `Markdown` ni desde un candidato).
+
+    `N` es la fuente de la bitácora; `N` inválida ⇒ `ErrorArranque` (startup fail-closed,
+    NK8.4bis.4). Un fallo al publicar `fichas_md/` ⇒ mismo `ErrorArranque`.
 
     Returns:
-        `True` si regeneró (faltaba o divergía), `False` si ya era `CURRENT` (0 write).
+        `True` si regeneró alguna proyección (faltaba o divergía), `False` si todas eran
+        `CURRENT` (0 write).
     """
     raiz = Path(raiz)
+    regenerado = False
     try:
         divergente = bitacora_divergente(campaña_id, raiz_storage=raiz)
-        if not divergente:
-            return False
-        regenerar_bitacora(campaña_id, raiz_storage=raiz)
+        if divergente:
+            regenerar_bitacora(campaña_id, raiz_storage=raiz)
+            regenerado = True
     except ErrorProyeccionBitacora as exc:
         raise ErrorArranque(
             f"proyección bitacora.md no regenerable: {exc} (startup fail-closed, NK8.4bis)"
         ) from exc
-    return True
+    # R3 W8 F2: proyección independiente `fichas_md/`, misma disciplina de escalón 8.
+    from dm_agent.personaje.markdown import reparar_proyecciones_ficha
+
+    try:
+        reparadas = reparar_proyecciones_ficha(campaña_id, raiz_storage=raiz)
+    except OSError as exc:
+        raise ErrorArranque(
+            f"proyección fichas_md no regenerable: {exc} (startup fail-closed, NK8.4bis)"
+        ) from exc
+    return regenerado or reparadas > 0
 
 
 # -- reconciliación legacy clase B (R1-06 W4) ------------------------------- #

@@ -1,0 +1,9 @@
+$ PYTHONPATH=src:. pytest -q tests/test_personaje_markdown.py
+           ^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^
+tests/test_personaje_markdown.py:17: in <module>
+    from dm_agent.personaje.markdown import (
+E   ModuleNotFoundError: No module named 'dm_agent.personaje.markdown'
+=========================== short test summary info ============================
+ERROR tests/test_personaje_markdown.py
+!!!!!!!!!!!!!!!!!!!! Interrupted: 1 error during collection !!!!!!!!!!!!!!!!!!!!
+1 error in 0.17s

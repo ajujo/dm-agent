@@ -17,6 +17,7 @@ from pathlib import Path
 from typing import Any
 
 import httpx
+import pytest
 
 from dm_agent.esquemas import Campaña
 from dm_agent.esquemas.ficha import Atributos, Ficha
@@ -614,3 +615,129 @@ def test_e2e_recovery_domain_pending_then_next_unit(tmp_path: Path) -> None:
     assert e.count("daño_aplicado".encode()) == 1
     assert e.count(b'"turno_confirmado"') == 2
     assert GestorEstado(tmp_path).cargar_ficha(CAMPAÑA, PJ).hp_actual == 7
+
+
+# -- R3 W8 F3: recovery R0-03 EN VIVO en el COMMIT repara la proyección Markdown -- #
+
+
+def test_f3_live_commit_recovery_repara_proyeccion_md(tmp_path: Path) -> None:
+    """F3: una recuperación R0-03 **en vivo** (sin reinicio) deja el `.md` current.
+
+    `hp_xp.aplicar_daño` escribe el estado autoritativo y falla el append del evento;
+    `AgenteDM` lo captura (sesión viva) y el COMMIT siguiente —por `_commit` →
+    `reparar_r0_03`— recupera la transición y regenera la proyección derivada desde la
+    `Ficha` fresca antes de continuar. No se llama a ningún owner de proyección.
+    """
+    from dm_agent.personaje.markdown import (
+        detectar_ficha_md_divergente,
+        regenerar_ficha_md,
+        render_ficha_markdown,
+        ruta_ficha_md,
+    )
+
+    tc = _tool_call("hp_xp_aplicar_dano", campaña_id=CAMPAÑA, personaje_id=PJ, cantidad=5)
+    si, _cliente = _montar(
+        tmp_path,
+        [
+            RespuestaLLM(content=None, tool_calls=[tc]),
+            RespuestaLLM(content="Tyr recibe el golpe."),
+        ],
+    )
+    ruta = ruta_ficha_md(CAMPAÑA, PJ, raiz_storage=tmp_path)
+    regenerar_ficha_md(CAMPAÑA, PJ, raiz_storage=tmp_path)
+    assert "**HP**: 12 / 20" in ruta.read_text(encoding="utf-8")
+
+    # Fallo de append EN VIVO en la transición R0-03 de la tool (`daño_aplicado`).
+    transiciones = si.transiciones
+    original = transiciones._append_evento
+    fallo = {"si": True}
+
+    def revienta(campaña_id: str, evento: Any) -> None:
+        if fallo["si"] and getattr(evento, "tipo", None) == "daño_aplicado":
+            fallo["si"] = False
+            raise OSError("disco lleno")
+        return original(campaña_id, evento)
+
+    transiciones._append_evento = revienta  # type: ignore[method-assign]
+    try:
+        salida = si.procesar("golpea a Tyr")
+    finally:
+        transiciones._append_evento = original  # type: ignore[method-assign]
+
+    assert salida == "Tyr recibe el golpe."
+    # El COMMIT en vivo recuperó la transición y regeneró el `.md` desde la `Ficha`.
+    assert not w6.ruta_pending(tmp_path, CAMPAÑA).exists()
+    ficha = GestorEstado(tmp_path).cargar_ficha(CAMPAÑA, PJ)
+    assert ficha.hp_actual == 7
+    assert ruta.read_text(encoding="utf-8") == render_ficha_markdown(ficha)
+    assert detectar_ficha_md_divergente(CAMPAÑA, PJ, raiz_storage=tmp_path) is False
+    assert "**HP**: 7 / 20" in ruta.read_text(encoding="utf-8")
+
+
+def test_f3_live_commit_segunda_operacion_y_eventos(tmp_path: Path) -> None:
+    """Tras F3, una segunda operación normal sigue sin eventos duplicados ni pending."""
+    from dm_agent.personaje.markdown import (
+        detectar_ficha_md_divergente,
+        regenerar_ficha_md,
+        render_ficha_markdown,
+        ruta_ficha_md,
+    )
+
+    si, _cliente = _montar(
+        tmp_path, [_mutante_resp(5), RespuestaLLM(content="uno"), RespuestaLLM(content="dos")]
+    )
+    ruta = ruta_ficha_md(CAMPAÑA, PJ, raiz_storage=tmp_path)
+    regenerar_ficha_md(CAMPAÑA, PJ, raiz_storage=tmp_path)
+    transiciones = si.transiciones
+    original = transiciones._append_evento
+    fallo = {"si": True}
+
+    def revienta(campaña_id: str, evento: Any) -> None:
+        if fallo["si"] and getattr(evento, "tipo", None) == "daño_aplicado":
+            fallo["si"] = False
+            raise OSError("disco lleno")
+        return original(campaña_id, evento)
+
+    transiciones._append_evento = revienta  # type: ignore[method-assign]
+    try:
+        assert si.procesar("golpea") == "uno"
+    finally:
+        transiciones._append_evento = original  # type: ignore[method-assign]
+
+    assert w6.ruta_e(tmp_path, CAMPAÑA).read_bytes().count("daño_aplicado".encode()) == 1
+    assert si.procesar("sigo") == "dos"
+    e = w6.ruta_e(tmp_path, CAMPAÑA).read_bytes()
+    assert e.count("daño_aplicado".encode()) == 1  # 0 eventos extra por la proyección
+    assert e.count(b'"turno_confirmado"') == 2
+    assert not w6.ruta_pending(tmp_path, CAMPAÑA).exists()
+    ficha = GestorEstado(tmp_path).cargar_ficha(CAMPAÑA, PJ)
+    assert ficha.hp_actual == 7
+    assert ruta.read_text(encoding="utf-8") == render_ficha_markdown(ficha)
+    assert detectar_ficha_md_divergente(CAMPAÑA, PJ, raiz_storage=tmp_path) is False
+
+
+def test_f3_pending_ilegible_no_proyecta(tmp_path: Path) -> None:
+    """Sensibilidad O: con una transición pendiente ilegible, R0-03 falla ANTES del paso 8.
+
+    No se proyecta desde un estado sin reconciliar: el `.md` manipulado no se regenera
+    si `reparar_r0_03` no puede completar la autoridad.
+    """
+    from dm_agent.estado.eventos import RegistroEventosEstado
+    from dm_agent.estado.transicion import (
+        GestorTransiciones,
+        TransicionPendienteNoResolvible,
+    )
+    from dm_agent.personaje.markdown import regenerar_ficha_md, ruta_ficha_md
+
+    si, _cliente = _montar(tmp_path, [RespuestaLLM(content="ok")])
+    ruta = ruta_ficha_md(CAMPAÑA, PJ, raiz_storage=tmp_path)
+    regenerar_ficha_md(CAMPAÑA, PJ, raiz_storage=tmp_path)
+    ruta.write_text("manipulado\n", encoding="utf-8")
+    ruta_p = GestorTransiciones(
+        GestorEstado(tmp_path), RegistroEventosEstado(tmp_path)
+    ).ruta_pendiente(CAMPAÑA)
+    ruta_p.write_text("{no es un pendiente}", encoding="utf-8")
+
+    with pytest.raises(TransicionPendienteNoResolvible):
+        si.procesar("algo")
+    assert ruta.read_text(encoding="utf-8") == "manipulado\n"

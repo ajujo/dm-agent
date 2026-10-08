@@ -314,8 +314,29 @@ class AdaptadorTransicion:
             self._gate_log("la ficha", ficha.id, campaña_id)
         transicion = self.transiciones
         if transicion is not None:
-            return transicion.guardar_ficha(campaña_id, ficha, lista, tool=tool)
-        return self._directo_ficha(campaña_id, ficha, lista)
+            guardada = transicion.guardar_ficha(campaña_id, ficha, lista, tool=tool)
+        else:
+            guardada = self._directo_ficha(campaña_id, ficha, lista)
+        self._proyectar_ficha_md(campaña_id, guardada)
+        return guardada
+
+    def _proyectar_ficha_md(self, campaña_id: str, ficha: Ficha) -> None:
+        """Regenera la proyección Markdown derivada tras comitear la `Ficha` (R3 W8).
+
+        Dueño ÚNICO de la proyección: todas las tools que mutan una `Ficha`
+        (`ficha.*`, `hp_xp.*`, `inventario.*`, `condiciones.*`, `personaje.crear`,
+        combate) pasan por este adaptador. La `Ficha` sigue siendo la autoridad; la
+        proyección es derivada y regenerable (no forma parte de la huella/evento/COMMIT
+        de R0-03).
+
+        Un fallo al proyectar **no** revierte la `Ficha` ya comiteada (queda divergente y
+        se puede regenerar con `regenerar_ficha_md`), pero no se silencia: el flujo
+        productivo no debe devolver éxito con documentación ausente/desactualizada.
+        """
+        from dm_agent.personaje.markdown import regenerar_ficha_md
+
+        gestor = cast(GestorEstado, self.gestor)
+        regenerar_ficha_md(campaña_id, ficha.id, raiz_storage=gestor.raiz)
 
     def guardar_combate(
         self,

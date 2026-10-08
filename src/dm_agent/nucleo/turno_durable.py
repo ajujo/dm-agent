@@ -257,12 +257,46 @@ class TurnoDurable:
         representación recuperable de W9 conservando `__cause__`; el pending y el
         estado durable quedan intactos (cero escrituras). No se captura `ErrorUnidad`
         en bloque (no se ocultan bugs de programación, §28).
+
+        R3 W8 F3: antes de comitear se ejecuta la autoridad R0-03 en vivo
+        (`co.reparar_r0_03()`, idempotente y ya invocada por `commit_unidad` paso 1) y
+        DESPUÉS se repara la proyección derivada de `Ficha`
+        (`reparar_proyecciones_ficha`). Es necesario porque el APPLY durable de una
+        transición de dominio (`coordinador._ejecutar_transicion_dominio` →
+        `GestorTransiciones.guardar_ficha`) y una recuperación R0-03 en vivo **no** pasan
+        por `AdaptadorTransicion.guardar_ficha`, de modo que sin este owner la
+        documentación quedaría obsoleta. No se toca `R0-03` ni se escribe Markdown aquí.
         """
         try:
+            co.reparar_r0_03()
+            self._proyectar_ficha_live()
             co.commit_unidad(co.leer_unidad(), timestamp=timestamp)
         except (ErrorCommit, ErrorUnidadDesincronizada) as exc:
             raise ErrorTurnoDurable(
                 f"commit de la unidad no concluyó: {exc} (fail-closed, NK11.9)"
+            ) from exc
+
+    def _proyectar_ficha_live(self) -> None:
+        """R3 W8 F3: repara `fichas_md/` en el borde productivo del COMMIT en vivo.
+
+        El APPLY durable de una transición de dominio escribe la `Ficha` por
+        `coordinador._ejecutar_transicion_dominio` → `GestorTransiciones.guardar_ficha`,
+        que **no** pasa por `AdaptadorTransicion.guardar_ficha`; y una recuperación R0-03
+        en vivo (`reparar_r0_03`, p. ej. tras un `OSError` capturado por `AgenteDM`)
+        tampoco re-entra por el adaptador. Ambos dejan la proyección derivada obsoleta.
+        Este owner de composición (`nucleo/turno_durable`, que ya conoce `campaña_id`,
+        `raiz` y el orden R0-03 → proyección) la regenera desde la `Ficha` autoritativa
+        con la primitiva existente `reparar_proyecciones_ficha`. No limpia pendientes,
+        no emite eventos y no toca `R0-03`; la `Ficha` sigue siendo la única autoridad.
+        """
+        from dm_agent.personaje.markdown import reparar_proyecciones_ficha
+
+        try:
+            reparar_proyecciones_ficha(self.campaña_id, raiz_storage=self.raiz)
+        except OSError as exc:
+            raise ErrorTurnoDurable(
+                f"proyección fichas_md no regenerable tras el COMMIT en vivo: {exc} "
+                "(fail-closed, NK11.9)"
             ) from exc
 
     # -- entrada productiva: NORMAL ------------------------------------------ #
