@@ -257,12 +257,17 @@ filtro anti-spoiler cubierto al 100 %.
 
 | ID | Tarea | Aceptación | Dep. | Tipo | P |
 |---|---|---|---|---|---|
-| R3-01 | Catálogos SRD-lite | Datos validados, licencia documentada | H2,R1 | HUM+RIESGO | P0 |
-| R3-02 | Flujo rápido asistido | Propuesta→ajuste→ficha/equipo válidos en objetivo medido de 5–10 min | R3-01 | AUTO+HUM | P0 |
-| R3-03 | Flujo completo | Todas las elecciones válidas editables | R3-01 | AUTO | P1 |
-| R3-04 | Trasfondo y ficha Markdown | Persistidos y disponibles al DM | R3-02 | AUTO | P0 |
-| R3-05 | Integración campaña | Personaje asociado y seleccionable | R3-02,R1 | AUTO | P0 |
-| R3-06 | Casos integrados | Marcial, lanzador, rápido y completo | R3-03 | AUTO | P0 |
+| R3-01 ✅ | Catálogos SRD-lite | Datos validados, licencia documentada | H2,R1 | HUM+RIESGO | P0 |
+| R3-02 ✅ | Flujo rápido asistido | Propuesta→ajuste→ficha/equipo válidos en objetivo medido de 5–10 min | R3-01 | AUTO+HUM | P0 |
+| R3-03 ✅ | Flujo completo | Todas las elecciones válidas editables | R3-01 | AUTO | P1 |
+| R3-04 ✅ | Trasfondo y ficha Markdown | Persistidos y disponibles al DM | R3-02 | AUTO | P0 |
+| R3-05 ✅ | Integración campaña | Personaje asociado y seleccionable | R3-02,R1 | AUTO | P0 |
+| R3-06 ✅ | Casos integrados | Marcial, lanzador, rápido y completo | R3-03 | AUTO | P0 |
+
+**Estado:** CERRADA (R3 W0–W9, 2026-10-06). Conformance: `tests/test_conformance_r3.py`
+(G6/G9/G10/G11/G12) + `tests/test_catalogo_licencia.py`; H2 exacto 4+4+4, sin material
+no-SRD, `competencias`/conjuros fuera (R4). `Ficha` v1 sin bump; autoridad activa
+`M.personaje_activo_id` (COMMIT/coordinador R1-05).
 
 ---
 

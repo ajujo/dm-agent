@@ -225,13 +225,18 @@ falla determinísticamente; filtro anti-spoiler cubierto al 100 %.
 
 ### Subfases
 
-- **R3.1 [HUM][RIESGO]** Catálogos SRD-lite de razas, clases y trasfondos.
-- **R3.2 [AUTO]** Flujo rápido asistido: propuestas, explicación, confirmación y
+- **R3.1 [HUM][RIESGO] ✅** Catálogos SRD-lite de razas, clases y trasfondos.
+- **R3.2 [AUTO] ✅** Flujo rápido asistido: propuestas, explicación, confirmación y
   equipo inicial; objetivo medido de **5–10 minutos**.
-- **R3.3 [AUTO]** Flujo completo opcional; la guía sugiere, no limita.
-- **R3.4 [AUTO]** Ficha + trasfondo Markdown.
-- **R3.5 [AUTO]** Asociación del personaje a campaña.
-- **R3.6 [AUTO]** Casos integrados marcial, lanzador y creación completa.
+- **R3.3 [AUTO] ✅** Flujo completo opcional; la guía sugiere, no limita.
+- **R3.4 [AUTO] ✅** Ficha + trasfondo Markdown.
+- **R3.5 [AUTO] ✅** Asociación del personaje a campaña.
+- **R3.6 [AUTO] ✅** Casos integrados marcial, lanzador y creación completa.
+
+**Estado:** CERRADA (R3 W0–W9, 2026-10-06). El catálogo distribuido es el H2 congelado
+(4 clases + 4 especies + 4 trasfondos; solo SRD 5.2.1/CC-BY-4.0). Conformance final en
+`tests/test_conformance_r3.py`; invariantes R3-A1…A6, gaps G1–G14 y frontera R3/R4
+verificados. `Ficha` no introduce `competencias` (R4-01) ni conjuros (R4-07).
 
 **Definition of Done.** El flujo rápido produce una ficha válida y documentada
 en pocos pasos; el completo permanece disponible; no se incluye material no-SRD.

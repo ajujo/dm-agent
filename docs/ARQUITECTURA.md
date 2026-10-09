@@ -326,7 +326,7 @@ organiza por dominio:
 | `entidad` | Básico | Facciones/relaciones/frentes |
 | `narrativa`, `resumen`, `sesion` | Implementado | Memoria dual y cierre aventura |
 | `campaña`, `aventura` | Implementado (R1-01–R1-03: contenedor, ciclo, biblioteca tools) | Checkpoints |
-| `personaje` | Ausente | Creación/subida |
+| `personaje` | Implementado (R3 W4–W7) | Creación/subida |
 | `reglas`, `equipo`, `conjuros` | Ausente | Núcleo simplificado determinista |
 
 ## 10. Skills internas
@@ -352,7 +352,8 @@ storage/
     ├── meta.json                # Campaña (R1-01): identidad + version_schema
     ├── estado_partida.json      # M: manifiesto/checkpoint R1-05 (NK1.1)
     ├── turno_pendiente.json     # U: unidad de atomicidad abierta (NK1.4; máx. 1 por campaña)
-    ├── personajes/<personaje_id>.json
+    ├── fichas/<personaje_id>.json          # Ficha canónica (R3)
+    ├── fichas_md/<personaje_id>.md         # proyección Markdown derivada (R3 W8)
     ├── aventuras/
     │   └── <aventura_id>/
     │       ├── meta.json
@@ -491,6 +492,28 @@ antes del efecto físico → `APPLIED` **junto con** la frontera avanzada en **u
 La frontera con R1-06 (migración de `storage/` real, retirada de `Sesion.ultima`/`campaña_activa`
 legacy, repair histórico) se mantiene: R1-05 **detecta, preserva y falla cerrado**, nunca migra
 productivamente.
+
+### 11.4 Ficha y proyección Markdown (R3 W3–W8)
+
+La **autoridad** es `Ficha` v1 en `campañas/<c>/fichas/<personaje_id>.json` (IDs canónicos
+`clase_id`/`especie_id`/`trasfondo_id`, `historia`, `procedencia`; sin `competencias`).
+`campañas/<c>/fichas_md/<personaje_id>.md` es una **proyección derivada**, persistida,
+determinista y regenerable; **no** es fuente de verdad y nunca se lee para construir una
+`Ficha` ni para decidir el personaje activo.
+
+Propietarios de la proyección (tres seams complementarios, una sola autoridad):
+
+| Seam | Owner | Cuándo |
+|---|---|---|
+| A directo/no durable | `AdaptadorTransicion.guardar_ficha` → `_proyectar_ficha_md` | tools mutadoras directas |
+| B arranque/reinicio | `arranque.reparar_proyeccion` → `reparar_proyecciones_ficha` | escalón 8 tras R0-03/recuperación |
+| C turno durable | `TurnoDurable._commit` → `_proyectar_ficha_live` | APPLY de dominio durable + recovery R0-03 en vivo |
+
+`AdaptadorTransicion.guardar_ficha` **no** es universal: el APPLY durable de una transición de
+dominio (`coordinador._ejecutar_transicion_dominio` → `GestorTransiciones.guardar_ficha`) no pasa
+por él, y por eso existe el seam C. La autoridad activa sigue siendo
+`M.personaje_activo_id` (COMMIT/coordinador R1-05); la proyección no influye en la mecánica ni
+en la selección.
 
 ## 12. Memoria y continuidad
 
