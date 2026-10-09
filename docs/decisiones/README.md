@@ -20,6 +20,7 @@ Las decisiones aún abiertas viven en [`../DECISIONES_ABIERTAS.md`](../DECISIONE
 | [ADR-0017](./0017-dnd55-narrativo-solitario.md) | D&D 5.5 narrativo en solitario / teatro de la mente | Aceptada históricamente; supersedida parcialmente por D-VISION-01/02 | F3.2 → R4–R8 |
 | [ADR-0018](./0018-combate-dnd-narrativo.md) | Combate D&D narrativo: iniciativa, turnos, ataques, ventaja/desventaja y reacciones propuestas sin grid | Aceptada históricamente; supersedida parcialmente por D-VISION-01/04 | F5 → R7 |
 | [ADR-0019](./0019-personaje-srd-lite.md) | Catálogo de personaje SRD-lite y frontera R3/R4: H2 4+4+4, IDs canónicos, `Ficha` v1 sin bump, sin `competencias`, caster = identidad, selección por `M.personaje_activo_id`, Markdown derivado | Aceptada | R3 |
+| [ADR-0020](./0020-compendio-extensible.md) | Compendio extensible: identidad `(namespace,kind,local_id)`, capas, sin override implícito, loader FS determinista, refs tipadas, versionado por ejes, Markdown derivado, frontera R3/H3/H4/H5 | Propuesta corregida (H-COMPENDIO, post-Sol) | H-COMPENDIO |
 | [D-VISION-01](./D-VISION-01-producto-autonomia.md) | Producto y autonomía: el agente dirige, el jugador juega | Aceptada (visión) | Visión |
 | [D-VISION-02](./D-VISION-02-simplificacion-dnd.md) | Simplificación de D&D: núcleo "tipo Basic" y progresión | Aceptada (visión) | Visión |
 | [D-VISION-03](./D-VISION-03-aventura-guion.md) | Aventura como guión: autoría, consumo y descarrilamiento | Aceptada (visión) | Visión |
