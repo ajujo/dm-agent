@@ -1,6 +1,0 @@
-$ PYTHONPATH=src:. python /tmp/w8_roundtrip.py
-render determinista: True
-current tras regenerar: True
-idempotente (mismos bytes): True | misma ruta: True
-refresca tras update: True | bytes cambiados: True
-md no es autoridad (ficha sigue 5): True

@@ -48,3 +48,8 @@ embeddings/
 .DS_Store
 Thumbs.db
 .worktrees/
+
+# Artefactos temporales y configuración local de agentes
+.scratch/
+.claude/
+.qwen/

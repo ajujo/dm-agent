@@ -1,3 +1,0 @@
-$ ruff format src/dm_agent/nucleo/mutaciones.py tests/test_aventura_mutador.py && ruff check src/dm_agent/nucleo/mutaciones.py tests/test_aventura_mutador.py
-2 files left unchanged
-All checks passed!

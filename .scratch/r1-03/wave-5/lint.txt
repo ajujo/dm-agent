@@ -1,6 +1,0 @@
-$ ruff format --check src/dm_agent/nucleo/seleccion_tools.py tests/test_aventura_tools.py
-2 files already formatted
-rc=0
-$ ruff check src/dm_agent/nucleo/seleccion_tools.py tests/test_aventura_tools.py
-All checks passed!
-rc=0

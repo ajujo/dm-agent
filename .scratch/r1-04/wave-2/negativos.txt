@@ -1,8 +1,0 @@
-# W2 — negativos en /tmp (raíces aisladas)
-1) corrupta: listar= [] ilegibles= ['corrupta']
-2) legacy: existe= True listar= [] ilegibles= []
-3) entrada ajena: listar= [] ilegibles= []
-4) selector global fuera: listar= []
-5) read-only: OK (sin cambios en disco)
-6) registrada: listar= ['valida']
-TODOS LOS NEGATIVOS OK

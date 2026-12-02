@@ -1,4 +1,0 @@
-$ python -m pytest "tests/test_aventura_mutador.py::test_ta_4_no_hay_directo_aventura_en_adaptador" -q
-.                                                                        [100%]
-1 passed in 0.11s
-

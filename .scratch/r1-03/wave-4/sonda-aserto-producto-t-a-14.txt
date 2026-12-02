@@ -1,8 +1,0 @@
-# Sonda Step 2b (fuera del repo, regla 3): copia de src/ + tests/ bajo /tmp/sonda-w4fix-21027
-# con getattr en _capas_w4_w5_aun_ausentes() para llegar al aserto de producto.
-$ cd /tmp/sonda-w4fix-21027 && PYTHONPATH=/tmp/sonda-w4fix-21027/src python -m pytest tests/test_aventura_tools.py::test_t_a_14_cableado_real_en_el_bucle -q
-.                                                                        [100%]
-1 passed in 0.10s
-
-# Veredicto: con gestor.cablear(T) en el montaje, el aserto de producto
-# (assert gestor.transiciones is T y los cinco conmutadores is T) PASA.

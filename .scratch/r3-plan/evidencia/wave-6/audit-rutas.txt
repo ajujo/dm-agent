@@ -1,4 +1,0 @@
-$ PYTHONPATH=src pytest -q tests/test_tools_personaje.py tests/test_auditoria_rutas_mutacion.py
-........................................................................ [ 61%]
-..............................................                           [100%]
-118 passed in 22.52s

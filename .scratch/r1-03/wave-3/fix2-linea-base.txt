@@ -1,2 +1,0 @@
-✓ contrato de regresión válido en /home/ajujo/Lab/Workspace/dm-agent
-

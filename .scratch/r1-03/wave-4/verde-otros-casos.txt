@@ -1,3 +1,0 @@
-$ python -m pytest tests/test_aventura_tools.py -q -k "not t_a_8 and not t_a_9 and not t_a_10 and not t_a_14" -q
-...........                                                              [100%]
-11 passed, 4 deselected in 0.17s

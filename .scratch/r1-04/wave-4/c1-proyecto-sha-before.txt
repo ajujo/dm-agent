@@ -1,1 +1,0 @@
-9ec34d55124c2dd5d04164e0124a3319c6b559d7  config/proyecto.json

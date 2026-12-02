@@ -1,2 +1,0 @@
-$ mypy src/dm_agent/nucleo
-Success: no issues found in 7 source files

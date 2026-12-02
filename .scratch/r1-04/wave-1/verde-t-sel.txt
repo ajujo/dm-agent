@@ -1,4 +1,0 @@
-$ python -m pytest tests/test_seleccion_estado.py tests/test_auditoria_rutas_mutacion.py -q
-..                                                                       [100%]
-74 passed in 5.36s
-rc=0

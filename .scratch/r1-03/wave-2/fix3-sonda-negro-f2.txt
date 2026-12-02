@@ -1,9 +1,0 @@
-SONDA F2 (negro ronda anterior, misma copia /tmp/sonda-f5-w2)
-comando: PYTHONPATH=/tmp/sonda-f5-w2/src python -m pytest tests/test_aventura_mutador.py::test_ta_3_aventura_no_admite_modelo_del_llamador -q
---- negro F2 (aventura: Aventura como 3er param) ---
-E         Use -v to get more diff
-
-tests/test_aventura_mutador.py:241: AssertionError
-=========================== short test summary info ============================
-FAILED tests/test_aventura_mutador.py::test_ta_3_aventura_no_admite_modelo_del_llamador
-1 failed in 0.14s

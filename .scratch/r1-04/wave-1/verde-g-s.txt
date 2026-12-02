@@ -1,4 +1,0 @@
-$ python -m pytest tests/test_auditoria_rutas_mutacion.py -q
-...............................................................          [100%]
-63 passed in 5.88s
-rc=0

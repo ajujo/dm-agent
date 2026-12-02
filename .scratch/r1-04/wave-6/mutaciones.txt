@@ -1,6 +1,0 @@
-MUT1 omit campaña_id in nueva_sesion: rc=1 | 6 failed, 20 passed in 0.55s
-MUT2 campaign on second line: rc=1 | 14 failed, 12 passed in 0.65s
-MUT3 allow mismatch: rc=1 | 3 failed, 23 passed in 0.53s
-MUT4 overwrite session campaign on continue: rc=1 | 4 failed, 22 passed in 0.53s
-MUT5 second productive caller without campaña_id: rc=1 | 1 failed, 25 passed in 0.52s
-MUT6 hide mismatch and continue: rc=1 | 3 failed, 23 passed in 0.53s

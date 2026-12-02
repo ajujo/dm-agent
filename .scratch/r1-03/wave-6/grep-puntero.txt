@@ -1,2 +1,0 @@
-$ grep -rn "aventura_activa_id" src/ | wc -l
-0

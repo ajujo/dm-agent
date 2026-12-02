@@ -1,2 +1,0 @@
-$ mypy src/dm_agent
-Success: no issues found in 62 source files

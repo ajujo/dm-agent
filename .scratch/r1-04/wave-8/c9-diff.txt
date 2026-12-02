@@ -1,5 +1,0 @@
-=== C-9 (ba66634..HEAD) ===
-$ git diff --stat ba66634..HEAD -- src/dm_agent/estado/transicion.py src/dm_agent/esquemas/campana.py src/dm_agent/config/validacion.py
-→ (vacío = C-9 satisfecho: cero cambios en los tres ficheros congelados)
-=== C-1 (config/proyecto.json) ===
-→ (vacío = C-1 satisfecho)

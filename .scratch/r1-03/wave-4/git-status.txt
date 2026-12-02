@@ -1,5 +1,0 @@
-$ git status --porcelain --untracked-files=no
- M doc/plans/2026-09-15-r1-03-biblioteca-aventura-tools.md
- M src/dm_agent/herramientas/__init__.py
- M src/dm_agent/nucleo/bucle.py
- M tests/test_auditoria_rutas_mutacion.py

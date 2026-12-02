@@ -1,3 +1,0 @@
-$ PYTHONPATH=src pytest -q tests/test_tools_personaje.py -k "crear or factory_w6"
-..............                                                           [100%]
-14 passed, 34 deselected in 0.16s

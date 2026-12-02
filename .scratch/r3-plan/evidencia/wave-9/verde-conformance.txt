@@ -1,5 +1,0 @@
-# R3 W9 — verde de conformidad (Task 12)
-# comando: PYTHONPATH=src pytest -q tests/test_conformance_r3.py
-
-........                                                                 [100%]
-8 passed in 0.20s

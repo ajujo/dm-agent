@@ -1,4 +1,0 @@
-$ PYTHONPATH=src pytest -q tests/test_esquemas_f3.py tests/test_tools_ficha.py tests/test_personaje_identidad.py
-..............................................................           [100%]
-62 passed in 0.21s
-rc=0

@@ -1,3 +1,0 @@
-$ git check-ignore -v storage/
-.gitignore:35:storage/	storage/
-rc=0

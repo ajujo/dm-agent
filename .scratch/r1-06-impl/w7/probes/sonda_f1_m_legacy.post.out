@@ -1,7 +1,0 @@
-migrar-storage cx: registrada; backup=/tmp/tmpex4iukd7/_backups/cx/3732233b6efe49e9aff1b30873f0ecf5; selector=publicado
-caso1 L4-sin-meta: clase=L4 rc=0 M.version=2
-migrar-storage cx: ya registrada (no-op); backup=None
-caso2 L4-con-meta: clase=L4 rc=0 M.version=2
-migrar-storage cx: registrada; backup=_backups/cx/f64355a71b684d4ebfa62ec113ca3eee
-caso3 resume-L4: rc=0 M.version=2
-caso4 primitivo-W3: outcome=PUBLICADO M.version=2
