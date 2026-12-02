@@ -1,0 +1,11 @@
+{
+  "namespace": "srd",
+  "schema_version": {"clase": 1, "especie": 1, "trasfondo": 1},
+  "source": "srd_5.2.1",
+  "source_version": "5.2.1",
+  "license": "CC-BY-4.0",
+  "attribution": "SRD 5.1 (CC-BY-4.0)",
+  "content_class": "srd",
+  "redistribuible": true,
+  "namespaces_habilitados": ["srd"]
+}

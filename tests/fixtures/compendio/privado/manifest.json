@@ -1,0 +1,11 @@
+{
+  "namespace": "private",
+  "schema_version": {"clase": 1, "especie": 1, "trasfondo": 1},
+  "source": "private",
+  "source_version": "1",
+  "license": "private",
+  "attribution": "Material privado no redistribuible.",
+  "content_class": "private",
+  "redistribuible": true,
+  "namespaces_habilitados": ["private"]
+}

@@ -1,0 +1,11 @@
+{
+  "namespace": "campaign_origen",
+  "schema_version": {"clase": 1, "especie": 1, "trasfondo": 1},
+  "source": "homebrew",
+  "source_version": "1",
+  "license": "homebrew",
+  "attribution": "Campana origen",
+  "content_class": "homebrew",
+  "redistribuible": true,
+  "namespaces_habilitados": ["srd", "campaign_origen"]
+}

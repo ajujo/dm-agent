@@ -1,0 +1,15 @@
+{
+  "kind": "clase",
+  "id": "fighter",
+  "nombre": "Guerrero de la Aurora",
+  "descripcion": "Variante homebrew de campana.",
+  "dado_golpe": 10,
+  "es_lanzador": false,
+  "paquete_creacion": {
+    "equipo_inicial": [], "ca_base_equipo": 10, "tope_destreza": 2, "escudo": 0,
+    "sugerencia_atributos": {
+      "fuerza": 15, "destreza": 13, "constitucion": 14,
+      "inteligencia": 10, "sabiduria": 12, "carisma": 8
+    }
+  }
+}

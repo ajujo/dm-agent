@@ -1,0 +1,15 @@
+{
+  "kind": "clase",
+  "id": "rogue",
+  "nombre": "Picaro",
+  "descripcion": "Clase de precision y sigilo.",
+  "dado_golpe": 8,
+  "es_lanzador": false,
+  "paquete_creacion": {
+    "equipo_inicial": [], "ca_base_equipo": 11, "tope_destreza": 5, "escudo": 0,
+    "sugerencia_atributos": {
+      "fuerza": 10, "destreza": 15, "constitucion": 13,
+      "inteligencia": 12, "sabiduria": 10, "carisma": 14
+    }
+  }
+}
