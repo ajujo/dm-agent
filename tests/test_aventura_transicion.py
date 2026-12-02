@@ -437,7 +437,9 @@ def test_t4_nacer_en_un_estado_que_no_es_borrador_se_rechaza(
 # -- T-5 / T-6: la matriz completa --------------------------------------------
 
 
-@pytest.mark.parametrize("desde,hasta", ARISTAS_LEGALES)
+@pytest.mark.parametrize(
+    "desde,hasta", sorted(ARISTAS_LEGALES, key=lambda par: (par[0].value, par[1].value))
+)
 def test_t5_las_once_aristas_legales_se_conmutan_con_exactamente_un_evento(
     tmp_path: Path,
     transiciones: GestorTransiciones,
