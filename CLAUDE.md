@@ -1,28 +1,21 @@
 # CLAUDE.md
 
-This file provides guidance to Claude Code (claude.ai/code) when working with code in this repository.
+Guía de entrada para asistentes de código trabajando en `dm-agent`. La referencia operativa completa y autoritativa es [`AGENTS.md`](AGENTS.md).
 
-## Project
+## Producto y documentación clave
 
-Early-stage Python framework for solo tabletop RPG adventures with LLM narration and a deterministic rules engine. Intended as a system-agnostic generalization of the sibling project at `../dnd5e-framework/`, which implements the same architecture for D&D 5e specifically.
+- **Visión de producto:** [`docs/VISION.md`](docs/VISION.md) — Dungeon Master local-first, autónomo y persistente para campañas de D&D 5e simplificado en solitario (*"tú juegas, el agente dirige"*).
+- **Roadmap y backlog:** [`docs/PLAN_FASES.md`](docs/PLAN_FASES.md) y [`docs/BACKLOG.md`](docs/BACKLOG.md).
+- **Arquitectura y ADRs:** [`docs/ARQUITECTURA.md`](docs/ARQUITECTURA.md) y `docs/decisiones/`.
 
-The core invariant (inherited from `dnd5e-framework`): **the LLM narrates and guides; the rules engine decides mechanics.** The LLM never resolves dice, damage, or rule adjudications.
+## Invariantes esenciales
 
-## Reference implementation
+1. **El LLM narra y orquesta; las tools deciden la mecánica.** Ninguna mutación de estado crítico ocurre fuera de tools / `GestorTransiciones` + bus de eventos, y toda tirada pasa por `dados.tirar`.
+2. **Entorno y stack:** conda `rpg` (Python 3.11+), `httpx` (cliente OpenAI-compatible local en `config/modelos.json`), `pydantic` v2 y `rich`.
+3. **Licencia y privacidad:** solo SRD 5.1/5.2.1 (CC-BY-4.0) o contenido propio; nunca incluir secretos ni material de `compendio_privado/` o `storage/`.
+4. **Flujo pragmático:** rama aislada por ticket (`feat/`, `fix/`, `chore/`), sin artefactos efímeros en `.scratch/` ni raíz.
 
-`/home/ajujo/Lab/Workspace/dnd5e-framework/` is the canonical reference. Its `CLAUDE.md`, `docs/arquitectura/`, and `src/` are authoritative sources for architectural patterns, naming conventions, and the pipeline contract. When the intent of a new module is unclear, check the dnd5e equivalent first.
+## Verificación
 
-Key patterns to carry forward:
-
-- **Layered structure**: CLI → Orchestrator (`dm_cerebro`) → Motor (rules) + LLM client + Tools
-- **Dependency injection**: `CompendioMotor` (or equivalent data registry) is injected through constructors; only CLI entry points call the factory function directly
-- **Pipeline contract**: `PipelineTurno.procesar()` returns a discriminated result (`NECESITA_CLARIFICAR` / `ACCION_RECHAZADA` / `ACCION_APLICADA`); all three cases must be handled by callers
-- **LLM integration at exactly two points**: normalization fallback and narrator callback; no new LLM call sites inside the motor
-- **Event-driven narration**: events emitted by the motor are the only payload the narrator LLM sees — it cannot inspect raw state
-- **Spanish naming**: identifiers, log strings, and user-facing text in Spanish
-
-## Conventions
-
-- Commit prefixes: `feat:`, `fix:`, `docs:`, `refactor:`, `test:`
-- Single external dependency target: `requests` (avoid adding heavy dependencies)
-- LLM target: OpenAI-compatible endpoint at `http://localhost:8000/v1` (vLLM)
+- **Iteración rápida:** `make check-fast TESTS="tests/test_<modulo>.py"`
+- **Cierre de ticket (obligatorio):** `make check PYTEST_ARGS="-n auto -q" && make typecheck`
