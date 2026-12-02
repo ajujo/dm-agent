@@ -160,9 +160,9 @@ def test_propiedad_sin_perdida() -> None:
 
     mapa = (
         Path(__file__).resolve().parents[1]
-        / ".scratch"
-        / "r2-plan"
-        / "PROPERTY-EQUIVALENCE-MAP-R2.md"
+        / "doc"
+        / "specs"
+        / "2026-10-06-r2-property-equivalence-map.md"
     ).read_text(encoding="utf-8")
     filas_no = re.findall(r"^\| (P-\d+).*?\| \*\*NO\*\* \|", mapa, flags=re.MULTILINE)
     assert filas_no == ["P-18"]
