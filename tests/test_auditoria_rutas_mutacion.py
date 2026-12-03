@@ -298,6 +298,9 @@ FAMILIAS_MUTANTES = {
     # y emite `personaje_creado`; la auditoría la descubre por convención y R8 ya se
     # satisface (sin default en `registro_eventos`).
     "crear_tools_personaje",
+    # DM-08 (R4): la familia `equipo` nace con `crear_tools_equipo` (APPLY vía
+    # `AdaptadorTransicion` y sin default en `registro_eventos`).
+    "crear_tools_equipo",
 }
 
 #: El nombre del gate de I-2. Se busca el gate, no la excepcion: cuando el `raise`
