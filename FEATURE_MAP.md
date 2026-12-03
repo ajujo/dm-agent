@@ -16,7 +16,7 @@ Basado estrictamente en el código actual de `src/dm_agent/`, `compendio/`, `con
 - **Entorno Python real:** Conda `rpg` (`conda activate rpg`, Python `3.11+`, paquete `dm-agent` instalado en modo editable con `pip install -e ".[dev]"`).
 - **Servicio externo opcional (LLM):** Requerido solo en ejecución interactiva contra endpoint OpenAI-compatible (`/v1/chat/completions`, vía `httpx`).
   - Locales por defecto en `config/modelos.json` (`permitir_cloud: false`, `perfil_por_defecto: "rapido"`): `local_rtx5090` (`vllm`), `local_mac_studio` (`mlx-lm`), `local_lmstudio`, `local_llamacpp`, `local_openwebui`.
-  - Opcional de pruebas/desarrollo *(planificado en `DM-12B`, nunca gate v1)*: `opencode_go` (`https://opencode.ai/zen/go/v1`, `OPENCODE_API_KEY`, perfil `opencode_deepseek_flash` con `deepseek-v4.1-flash`).
+  - Opcional de pruebas/desarrollo *(implementado en `DM-12B`, nunca gate v1)*: `opencode_go` (`https://opencode.ai/zen/go/v1`, `OPENCODE_API_KEY`, perfil `opencode_deepseek_flash` con `deepseek-v4.1-flash`).
 
 ### Comandos exactos de arranque / invocación
 
@@ -29,7 +29,11 @@ python --version
 # CLI principal (entrypoint pyproject.toml: dm-agent -> dm_agent.cli:main)
 dm-agent --help
 dm-agent --version
-dm-agent --perfil rapido --campaña <campaña_id> [--nueva | --continuar] [--debug]
+dm-agent --perfil rapido --campaña <campaña_id> [--nueva | --continuar] [--debug] [--stream | --no-stream]
+
+# Vertical slice R4.5 / Playtest DM-18 (La Cripta del Vigía) en lenguaje natural + streaming
+dm-agent --aventura la_cripta_del_vigia --stream
+dm-agent --aventura la_cripta_del_vigia --perfil opencode_deepseek_flash --stream
 
 # Migración administrativa de campañas legacy (R1-06)
 dm-agent migrar-storage --dry-run [--storage storage] [--campaña <id> | --todas]
@@ -136,9 +140,9 @@ ruff format --check src tests scripts
 
 ---
 
-### Estado `TODO` — Sprint Jugable (Oleadas 1–3)
+### Estado `DONE` / `READY_FOR_MERGE` — Sprint Jugable (Oleadas 1–3 listas para playtest `DM-18`)
 
-#### F7. Motor de reglas R4, catálogos SRD `H3`/`H4` y tools (`Oleada 1`: `DM-01`–`DM-10`) — `TODO`
+#### F7. Motor de reglas R4, catálogos SRD `H3`/`H4` y tools (`Oleada 1`: `DM-01`–`DM-10`) — `DONE`
 - **Carpeta(s) permitida(s):** `src/dm_agent/reglas/{habilidades,equipo,conjuros,progresion}.py`, `compendio/srd/`, `src/dm_agent/esquemas/{ficha,catalogo}.py`, `src/dm_agent/compendio/{familias,loader}.py`, `src/dm_agent/herramientas/{reglas,equipo,conjuros,progresion,combate,exploracion,hp_xp,planificadores,planificadores_lectura}.py`, `src/dm_agent/personaje/markdown.py`, `src/dm_agent/nucleo/{bucle,seleccion_tools}.py`
 - **Punto de entrada:** 18 habilidades + salvaciones (`reglas.*`), armas/armaduras/oro/comercio + cierre `D-COMBATE-08` (`equipo.*`, `combate.atacar_enemigo`), 16 conjuros + cantrips + huecos diarios (`conjuros.*`), curva XP nv. 1–10 + 10 rasgos + subida entre aventuras (`progresion.*`).
 - **Dependencias internas permitidas:** `dm_agent.esquemas`, `dm_agent.compendio`, `dm_agent.herramientas.dados`, `dm_agent.estado`, `dm_agent.nucleo.mutaciones`
@@ -148,7 +152,7 @@ ruff format --check src tests scripts
   make check PYTEST_ARGS="-n auto -q" && make typecheck
   ```
 
-#### F8. Streaming SSE tool-safe, contexto cache-friendly y perfil pruebas OpenCode Go (`Oleada 2`: `DM-11`–`DM-14`, `DM-12B`) — `TODO`
+#### F8. Streaming SSE tool-safe, contexto cache-friendly y perfil pruebas OpenCode Go (`Oleada 2`: `DM-11`–`DM-14`, `DM-12B`) — `DONE`
 - **Carpeta(s) permitida(s):** `src/dm_agent/llm/{streaming,cliente}.py`, `src/dm_agent/nucleo/{contexto_prompt,agente,bucle}.py`, `src/dm_agent/config/`, `config/{modelos,perfiles}.json`, `src/dm_agent/cli.py`, `tests/fixtures/sse/`
 - **Punto de entrada:** `PlanContextoSystem` (`prefix_hash`), `AcumuladorStreamLLM`, `ClienteLLM.chat_stream()`, `AgenteDM.responder_stream()` con barrera mecánica, perfil opcional `opencode_deepseek_flash` (`OPENCODE_API_KEY`, `https://opencode.ai/zen/go/v1`, `deepseek-v4.1-flash`), `dm-agent --stream`
 - **Dependencias internas permitidas:** `dm_agent.config`, `dm_agent.llm`, `dm_agent.memoria`, `dm_agent.herramientas`, `dm_agent.persistencia`
@@ -158,14 +162,14 @@ ruff format --check src tests scripts
   make check PYTEST_ARGS="-n auto -q" && make typecheck
   ```
 
-#### F9. Vertical Slice jugable `R4.5`: aventura fixture + thin runtime autónomo (`Oleada 3`: `DM-15`–`DM-18`) — `TODO`
-- **Carpeta(s) permitida(s):** `compendio/aventuras/`, `tests/fixtures/aventura_r45/`, `src/dm_agent/reglas/ia_enemiga.py`, `src/dm_agent/nucleo/{runtime_escena,runtime_combate,bucle}.py`, `src/dm_agent/cli.py`, `docs/seguimiento/`
+#### F9. Vertical Slice jugable `R4.5`: aventura fixture + thin runtime autónomo (`Oleada 3`: `DM-15`–`DM-17` listos; pendiente playtest humano `DM-18`) — `READY_FOR_MERGE`
+- **Carpeta(s) permitida(s):** `compendio/aventuras/`, `tests/fixtures/aventura_r45/`, `src/dm_agent/reglas/ia_enemiga.py`, `src/dm_agent/estado/coordinador.py`, `src/dm_agent/nucleo/{turno_durable,runtime_escena,runtime_combate,bucle}.py`, `src/dm_agent/cli.py`, `docs/seguimiento/`
 - **Punto de entrada:** aventura `la_cripta_del_vigia.json` (3 escenas, 20–30 min), `elegir_accion_enemigo`, `RuntimeEscena`, `RuntimeCombate`, `dm-agent --aventura la_cripta_del_vigia --stream`
 - **Dependencias internas permitidas:** `dm_agent.esquemas`, `dm_agent.reglas`, `dm_agent.herramientas`, `dm_agent.nucleo`, `dm_agent.estado`
 - **Pasos exactos de verificación:**
   ```bash
-  make check-fast TESTS="tests/test_fixture_aventura_r45.py tests/test_ia_enemiga.py tests/test_runtime_r45*.py"
-  make check PYTEST_ARGS="-n auto -q" && make typecheck
+  make check-fast TESTS="tests/test_fixture_aventura_r45.py tests/test_ia_enemiga.py tests/test_runtime_r45*.py tests/test_turno_durable_aventura.py"
+  make check PYTEST_ARGS="-n auto -q" && make typecheck && ruff format --check src tests scripts
   ```
 
 ---

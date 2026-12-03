@@ -37,6 +37,8 @@ from typing import Any
 
 from pydantic import ValidationError
 
+from dm_agent.esquemas.aventura import AventuraEstado, evento_aventura_estado_cambiado
+from dm_agent.esquemas.guion_validacion import ErrorGuion
 from dm_agent.esquemas.unidad import FaseEjecucion, Invocacion
 from dm_agent.estado.commit import ErrorCommit
 from dm_agent.estado.coordinador import (
@@ -62,9 +64,18 @@ from dm_agent.estado.planificacion import (
 )
 from dm_agent.herramientas.base import CAPACIDAD_INTERNAL, capacidad_de
 from dm_agent.herramientas.planificadores import crear_registro_planificadores
+from dm_agent.herramientas.planificadores_dominio import (
+    plan_dominio,
+    transicion_aventura_actualizar_estado,
+)
 from dm_agent.herramientas.planificadores_lectura import crear_registro_planificadores_lectura
 from dm_agent.herramientas.registro import HerramientaNoRegistrada
-from dm_agent.nucleo.binding_campana import validar_binding_de_despacho
+from dm_agent.nucleo.binding_campana import (
+    MOTIVO_RECHAZO_IDENTIDAD,
+    _es_id_canonico,
+    aventura_ligada_a,
+    validar_binding_de_despacho,
+)
 
 __all__ = [
     "ErrorTurnoDurable",
@@ -459,6 +470,85 @@ class TurnoDurable:
         self._commit(co, timestamp=ts)
         return resultado
 
+    def marcar_aventura_generada(
+        self, aventura_id: str, *, timestamp: str | None = None
+    ) -> dict[str, Any]:
+        """Transiciona durablemente `BORRADOR -> GENERADA` tras validar el guion."""
+        binding = aventura_ligada_a(self.campaña_id, aventura_id, self.raiz)
+        if not binding.ok:
+            return {"error": binding.mensaje()}
+        previo = self.gestor.cargar_aventura(self.campaña_id, aventura_id)
+        if previo is None:
+            return {"error": f"aventura no registrada: {aventura_id!r}"}
+        if previo.estado is AventuraEstado.GENERADA:
+            return {"aventura_id": previo.id, "estado": previo.estado.value}
+        if previo.estado is not AventuraEstado.BORRADOR:
+            return {
+                "error": (
+                    f"la transición de {previo.estado.value!r} a 'generada' "
+                    f"no es válida para {aventura_id!r}"
+                )
+            }
+        try:
+            self.gestor.cargar_guion(self.campaña_id, aventura_id)
+        except (ErrorEstadoInvalido, ErrorEstadoNoEncontrado, ErrorGuion, OSError) as exc:
+            return {"error": f"guion inválido o ausente para {aventura_id!r}: {exc}"}
+
+        ts = timestamp or _ahora()
+        co = self._coordinador()
+        self._recuperar_pendiente(co)
+        sid = self._sesion_id()
+        co.begin_unidad(
+            "TOOL",
+            sesion_predecesora_id=sid,
+            sesion_objetivo_id=sid,
+            llamador=Llamador.EXTERNO,
+        )
+        turno_tx_id = co.leer_unidad().turno_tx_id
+        batch = construir_llm_tool_batch(
+            campaña_id=self.campaña_id,
+            turno_tx_id=turno_tx_id,
+            response_identity="aventura-generada",
+            llamadas=[
+                LlamadaLLM(
+                    tool_name="aventura_marcar_generada",
+                    args_canonicos={"campaña_id": self.campaña_id, "aventura_id": aventura_id},
+                    model_tool_call_id=None,
+                )
+            ],
+        )
+        co.publicar_tool_batch(batch)
+        inv = batch.invocaciones[0]
+        candidato = previo.model_copy(update={"estado": AventuraEstado.GENERADA})
+        evento = evento_aventura_estado_cambiado(
+            previo.estado.value,
+            AventuraEstado.GENERADA.value,
+            tool="aventura.marcar_generada",
+            aventura_id=aventura_id,
+        ).model_copy(update={"id": f"{inv.invocation_id}:ev0", "timestamp": ts})
+        dominio = transicion_aventura_actualizar_estado(
+            candidato,
+            (evento,),
+            nombre="aventura.marcar_generada",
+        )
+        ctx = co.contexto
+        assert ctx is not None
+        datos_res = {"aventura_id": candidato.id, "estado": candidato.estado.value}
+        plan = plan_dominio(
+            tool=inv.tool_name,
+            args_canonicos=inv.args_canonicos,
+            ctx=ContextoPlanificacion(self.campaña_id, turno_tx_id, sid, timestamp=ts),
+            ok=True,
+            datos=datos_res,
+            errores=[],
+            dominios=(dominio,),
+        )
+        ctx.publicar_invocacion_planificada(inv, plan)
+        co.ejecutar_invocacion(inv)
+        co.cerrar_ejecucion(co.leer_unidad())
+        self._commit(co, timestamp=ts)
+        return datos_res
+
     # -- entradas productivas: CONTROL_NUEVA / CONTROL_CIERRE ---------------- #
 
     def ejecutar_control_nueva(self, *, timestamp: str | None = None) -> str:
@@ -678,9 +768,21 @@ class TurnoDurable:
         validacion = registro.validar_argumentos(tool_name, args_canonicos)
         if not validacion.ok:
             return {"error": validacion.mensaje()}
+        args_binding = args_canonicos
+        if h.nombre == "aventura.crear":
+            aventura_id = args_canonicos.get("aventura_id")
+            if not _es_id_canonico("aventura_id", aventura_id):
+                return {
+                    "error": (
+                        f"{MOTIVO_RECHAZO_IDENTIDAD}: aventura_id {aventura_id!r} "
+                        "no es un nombre simple canónico"
+                    )
+                }
+            args_binding = {k: v for k, v in args_canonicos.items() if k != "aventura_id"}
         binding = validar_binding_de_despacho(
-            args_canonicos,
+            args_binding,
             co.contexto,
+            requiere_autoridad=(h.nombre == "aventura.crear"),
             autoridad_registro=getattr(registro, "campaña_autoridad", None),
         )
         if not binding.ok:

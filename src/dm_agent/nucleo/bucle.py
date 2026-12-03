@@ -26,8 +26,10 @@ import json
 import sys
 from collections.abc import Callable, Sequence
 from pathlib import Path
+from types import SimpleNamespace
 from typing import Any, cast
 
+from dm_agent.esquemas.aventura import AventuraEstado
 from dm_agent.esquemas.combate import CombateNarrativo
 from dm_agent.esquemas.seleccion_campana import CampañaSeleccionada
 from dm_agent.estado.combate import GestorCombateNarrativo
@@ -69,14 +71,31 @@ from dm_agent.memoria.entidades import GestorEntidadesNarrativas
 from dm_agent.memoria.narrativa import GestorMemoriaNarrativa
 from dm_agent.memoria.resumen import ResumidorNarrativo
 from dm_agent.nucleo.agente import AgenteDM, _contiene_tool_call_simulada
-from dm_agent.nucleo.binding_campana import validar_binding_de_despacho
+from dm_agent.nucleo.binding_campana import (
+    MOTIVO_RECHAZO_IDENTIDAD,
+    _es_id_canonico,
+    validar_binding_de_despacho,
+)
 from dm_agent.nucleo.mutaciones import transiciones_de_bucle
+from dm_agent.nucleo.runtime_combate import ErrorRuntimeCombate, RuntimeCombate
+from dm_agent.nucleo.runtime_escena import RuntimeEscena
 from dm_agent.nucleo.turno_durable import ErrorTurnoDurable, TurnoDurable
 from dm_agent.persistencia.sesion import ErrorSesionInvalida, Sesion
 from dm_agent.prompts import SYSTEM_DM_MINIMO, cargar_prompt
 
 _RAIZ = Path(__file__).resolve().parents[3]
 _CONFIG_POR_DEFECTO = _RAIZ / "config"
+
+_TOOLS_ACCION_COMBATE_JUGADOR = frozenset(
+    {
+        "combate_atacar_enemigo",
+        "combate_dano_enemigo",
+        "combate_registrar_accion_turno",
+        "conjuros_lanzar",
+        "equipo_usar_consumible",
+        "inventario_usar_consumible_curacion",
+    }
+)
 
 COMANDOS = {
     "/ayuda": "muestra esta ayuda",
@@ -467,6 +486,13 @@ class SesionInteractiva:
 
         self.sesion: Sesion | None = None
         self.agente: AgenteDM | None = None
+        self.runtime_escena = RuntimeEscena(self.gestor, self.campaña_id)
+        self.runtime_combate = RuntimeCombate(
+            campaña_id=self.campaña_id,
+            gestor_estado=self.gestor,
+            gestor_combate=self.combate,
+            despachar_tool=self.ejecutar_tool_runtime,
+        )
 
     # -- Reparación de arranque -------------------------------------------------
 
@@ -812,25 +838,190 @@ class SesionInteractiva:
             self.agente.debug = self.debug
         return f"debug = {'on' if self.debug else 'off'}"
 
-    def procesar(self, texto: str, *, on_chunk: Callable[[str], None] | None = None) -> str:
-        if getattr(self, "stream", False):
-            return self.procesar_stream(texto, on_chunk=on_chunk)
-        if self.agente is None:
-            self.nueva_sesion()
-        # W9: el turno productivo pasa por la unidad durable cuando hay `M` v2 confirmado
-        # (FASE 0 + gate INTERNAL ya en vigor). Sin `M`, el arranque es de W11.
+    def ejecutar_tool_runtime(self, nombre_api: str, argumentos: dict[str, Any]) -> dict[str, Any]:
+        """Ejecuta una tool interna del thin runtime respetando `TurnoDurable` si está activo."""
+        turno = self._turno_durable()
+        if turno is not None and turno.disponible():
+            error_fase0 = self._fase0_tool(nombre_api, argumentos)
+            if error_fase0 is not None:
+                return {"error": error_fase0}
+            try:
+                return turno.ejecutar_tool(nombre_api, argumentos)
+            except ErrorTurnoDurable as exc:
+                return {"error": str(exc)}
+            finally:
+                _invalidar_cache_sesion(self)
+        resultado = self.registro.dispatch_api(nombre_api, ctx=None, **argumentos)
+        if not resultado.ok:
+            return {"errores": resultado.errores, "error": "; ".join(resultado.errores)}
+        return dict(resultado.datos)
+
+    def marcar_aventura_generada(self, aventura_id: str) -> dict[str, Any]:
+        """Transiciona durablemente `BORRADOR -> GENERADA` tras validar el guion."""
         turno = self._turno_durable()
         if turno is not None and turno.disponible():
             try:
-                return turno.ejecutar_normal(texto)
+                return turno.marcar_aventura_generada(aventura_id)
+            except ErrorTurnoDurable as exc:
+                return {"error": str(exc)}
+            finally:
+                _invalidar_cache_sesion(self)
+        return {"error": "TurnoDurable no disponible para marcar aventura generada"}
+
+    def _validar_accion_pre_turno(self, texto: str) -> str | None:
+        runtime = getattr(self, "runtime_escena", None)
+        if runtime is None:
+            return None
+        validacion = runtime.validar_turno(texto, personaje_id=self._inferir_personaje_id())
+        if validacion.ok:
+            return None
+        return runtime.formatear_rechazo(validacion)
+
+    def _post_turno_combate_autonomo(self, n_hist_antes: int) -> str:
+        runtime = getattr(self, "runtime_combate", None)
+        if runtime is None:
+            return ""
+        combate = self._combate_activo()
+        if combate is None:
+            return ""
+        tools_ok: set[str] = set()
+        if self.sesion is not None:
+            for ev in self.sesion.historial()[n_hist_antes:]:
+                if ev.get("tipo") == "tool_result" and ev.get("ok") is True:
+                    nombre = ev.get("nombre_api")
+                    if isinstance(nombre, str):
+                        tools_ok.add(nombre)
+        try:
+            if not combate.orden_iniciativa:
+                return runtime.asegurar_iniciativa(combate.id).resumen_visible
+            enemigos_fuera = bool(combate.enemigos) and all(
+                e.hp_actual <= 0 or e.estado.strip().lower() in {"derrotado", "huido", "inactivo"}
+                for e in combate.enemigos
+            )
+            if enemigos_fuera:
+                return runtime.encadenar_turnos_enemigos(combate.id).resumen_visible
+            entrada = combate.orden_iniciativa[
+                combate.indice_turno_actual % len(combate.orden_iniciativa)
+            ]
+            if not entrada.es_personaje:
+                return runtime.encadenar_turnos_enemigos(
+                    combate.id, avanzar_desde_jugador=False
+                ).resumen_visible
+            if bool(tools_ok & _TOOLS_ACCION_COMBATE_JUGADOR):
+                return runtime.encadenar_turnos_enemigos(
+                    combate.id, avanzar_desde_jugador=True
+                ).resumen_visible
+        except ErrorRuntimeCombate as exc:
+            return f"[combate] {exc}"
+        return ""
+
+    def _post_turno_cierre_aventura(self, n_hist_antes: int) -> str:
+        runtime = getattr(self, "runtime_escena", None)
+        if runtime is None or self.sesion is None:
+            return ""
+        guion = runtime.guion_activo()
+        if guion is None or not guion.finales:
+            return ""
+        ids_final: set[str] = {f.id for f in guion.finales if f.id}
+        for hito in guion.timeline:
+            if getattr(hito, "tipo", "") == "final":
+                if hito.id:
+                    ids_final.add(hito.id)
+                if getattr(hito, "referencia_id", None):
+                    ids_final.add(str(hito.referencia_id))
+        if not ids_final:
+            return ""
+
+        nuevos = self.sesion.historial()[n_hist_antes:]
+        tools_ok: set[str] = {
+            str(ev["nombre_api"])
+            for ev in nuevos
+            if ev.get("tipo") == "tool_result"
+            and ev.get("ok") is True
+            and isinstance(ev.get("nombre_api"), str)
+        }
+        cierre_disparado = False
+        for ev in nuevos:
+            if ev.get("tipo") != "tool_call":
+                continue
+            nombre = ev.get("nombre_api")
+            if (
+                nombre
+                not in {
+                    "hp_xp_otorgar_xp",
+                    "narrativa_registrar_hito",
+                    "narrativa_registrar_entrada",
+                }
+                or nombre not in tools_ok
+            ):
+                continue
+            args = ev.get("argumentos")
+            if not isinstance(args, dict):
+                continue
+            for campo in ("motivo", "hito_id", "referencia_id", "contenido", "titulo"):
+                valor = args.get(campo)
+                if valor is not None and any(ref in str(valor) for ref in ids_final):
+                    cierre_disparado = True
+                    break
+            if cierre_disparado:
+                break
+
+        if not cierre_disparado:
+            return ""
+        av = self.gestor.cargar_aventura(self.campaña_id, guion.aventura_id)
+        if av is None or av.estado is not AventuraEstado.ACTIVA:
+            return ""
+        res = self.ejecutar_tool_runtime(
+            "aventura_archivar",
+            {"campaña_id": self.campaña_id, "aventura_id": guion.aventura_id},
+        )
+        if res.get("error") or res.get("errores"):
+            return ""
+        return f"Aventura '{guion.titulo}' completada y archivada."
+
+    def _extras_post_turno(self, n_hist_antes: int) -> str:
+        partes = [
+            bloque
+            for bloque in (
+                self._post_turno_combate_autonomo(n_hist_antes),
+                self._post_turno_cierre_aventura(n_hist_antes),
+            )
+            if bloque
+        ]
+        return "\n\n".join(partes)
+
+    def procesar(self, texto: str, *, on_chunk: Callable[[str], None] | None = None) -> str:
+        if getattr(self, "stream", False):
+            return self.procesar_stream(texto, on_chunk=on_chunk)
+        validar = getattr(self, "_validar_accion_pre_turno", None)
+        rechazo = validar(texto) if callable(validar) else None
+        if rechazo is not None:
+            return rechazo
+        if self.agente is None:
+            self.nueva_sesion()
+        sesion = getattr(self, "sesion", None)
+        n_hist_antes = len(sesion.historial()) if sesion is not None else 0
+        # W9: el turno productivo pasa por la unidad durable cuando hay `M` v2 confirmado
+        # (FASE 0 + gate INTERNAL ya en vigor). Sin `M`, el arranque es de W11.
+        turno = self._turno_durable()
+        respuesta: str
+        if turno is not None and turno.disponible():
+            try:
+                respuesta = turno.ejecutar_normal(texto)
             except ErrorTurnoDurable as e:
                 # NK11.9: un error RECUPERABLE de unidad no tumba la sesión; se informa y
                 # el estado durable queda intacto (sin escrituras atribuibles nuevas).
                 return f"[error de unidad recuperable] {e}"
             finally:
                 _invalidar_cache_sesion(self)
-        assert self.agente is not None
-        return self.agente.responder(texto)
+        else:
+            assert self.agente is not None
+            respuesta = self.agente.responder(texto)
+        extras_fn = getattr(self, "_extras_post_turno", None)
+        extra = extras_fn(n_hist_antes) if callable(extras_fn) else ""
+        if extra:
+            return f"{respuesta}\n\n{extra}"
+        return respuesta
 
     def procesar_stream(
         self,
@@ -839,26 +1030,59 @@ class SesionInteractiva:
         on_chunk: Callable[[str], None] | None = None,
     ) -> str:
         """Procesa un turno en streaming SSE respetando `TurnoDurable` y la barrera mecánica."""
+        validar = getattr(self, "_validar_accion_pre_turno", None)
+        rechazo = validar(texto) if callable(validar) else None
+        if rechazo is not None:
+            if on_chunk is not None:
+                on_chunk(rechazo)
+            return rechazo
         if self.agente is None:
             self.nueva_sesion()
+        sesion = getattr(self, "sesion", None)
+        n_hist_antes = len(sesion.historial()) if sesion is not None else 0
         turno = self._turno_durable()
+        se_emitio_stream = False
+        respuesta: str
         if turno is not None and turno.disponible():
             assert self.agente is not None
             cliente_real = self.agente.cliente
+            adaptador: _AdaptadorClienteStreamDurable | None = None
             if _soporta_streaming_cliente(cliente_real):
                 adaptador = _AdaptadorClienteStreamDurable(cliente_real, on_chunk=on_chunk)
                 self.agente.cliente = cast(ClienteLLM, adaptador)
             try:
-                return turno.ejecutar_normal(texto)
+                respuesta = turno.ejecutar_normal(texto)
             except ErrorTurnoDurable as e:
                 return f"[error de unidad recuperable] {e}"
             finally:
+                se_emitio_stream = adaptador.emitido if adaptador is not None else False
                 self.agente.cliente = cliente_real
                 _invalidar_cache_sesion(self)
-        assert self.agente is not None
-        if _soporta_streaming_agente(self.agente):
-            return self.agente.responder_stream(texto, on_chunk=on_chunk)
-        return self.agente.responder(texto)
+        else:
+            assert self.agente is not None
+            if _soporta_streaming_agente(self.agente):
+
+                def _on_chunk_track(delta: str) -> None:
+                    nonlocal se_emitio_stream
+                    if on_chunk is not None and delta:
+                        on_chunk(delta)
+                        se_emitio_stream = True
+
+                respuesta = self.agente.responder_stream(
+                    texto,
+                    on_chunk=_on_chunk_track if on_chunk is not None else None,
+                )
+            else:
+                respuesta = self.agente.responder(texto)
+
+        extras_fn = getattr(self, "_extras_post_turno", None)
+        extra = extras_fn(n_hist_antes) if callable(extras_fn) else ""
+        if extra:
+            bloque = f"\n\n{extra}"
+            if on_chunk is not None and se_emitio_stream:
+                on_chunk(bloque)
+            return f"{respuesta}{bloque}"
+        return respuesta
 
     def cerrar_sesion(self) -> str:
         """Cierra la sesión activa: genera resumen + preparación con el LLM.
@@ -1091,9 +1315,31 @@ class SesionInteractiva:
         validacion = self.registro.validar_argumentos(nombre_api, argumentos)
         if not validacion.ok:
             return validacion.mensaje()
+        gestor = getattr(self, "gestor", None)
+        dir_sesiones = getattr(self, "dir_sesiones", None)
+        campaña_id = getattr(self, "campaña_id", None)
+        ctx_binding = (
+            SimpleNamespace(
+                campaña_id=campaña_id,
+                raiz_storage=getattr(gestor, "raiz", None),
+                dir_sesiones=dir_sesiones,
+            )
+            if gestor is not None or dir_sesiones is not None or campaña_id is not None
+            else None
+        )
+        args_binding = argumentos
+        if h.nombre == "aventura.crear":
+            aventura_id = argumentos.get("aventura_id")
+            if not _es_id_canonico("aventura_id", aventura_id):
+                return (
+                    f"{MOTIVO_RECHAZO_IDENTIDAD}: aventura_id {aventura_id!r} "
+                    "no es un nombre simple canónico"
+                )
+            args_binding = {k: v for k, v in argumentos.items() if k != "aventura_id"}
         binding = validar_binding_de_despacho(
-            argumentos,
-            ctx=None,
+            args_binding,
+            ctx=ctx_binding,
+            requiere_autoridad=(h.nombre == "aventura.crear"),
             autoridad_registro=self.registro.campaña_autoridad,
         )
         if not binding.ok:

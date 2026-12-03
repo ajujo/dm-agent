@@ -538,6 +538,14 @@ class ContextoUnidad:
         return self._turno_tx_id
 
     @property
+    def raiz_storage(self) -> Path:
+        return self._co.raiz
+
+    @property
+    def dir_sesiones(self) -> Path:
+        return self._co.raiz / SUBDIR_SESIONES
+
+    @property
     def sesion_predecesora_id(self) -> str | None:
         return self._co.leer_unidad().sesion_predecesora_id
 

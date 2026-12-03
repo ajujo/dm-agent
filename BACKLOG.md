@@ -194,16 +194,16 @@ Tareas pequeñas y atómicas (aisladas a rutas disjuntas por ronda), ordenadas p
   - **Verificación:** `make check-fast TESTS="tests/test_cliente_llm*.py tests/test_agente*.py" && ruff format --check src tests scripts`
   - **Evidencia:** Rama `feat/dm-13-cliente-stream-barrera` (entorno conda `rpg`, Python `3.11.14`): `make check-fast TESTS="tests/test_cliente_llm*.py tests/test_llm_streaming.py tests/test_agente*.py tests/test_contexto_prompt.py tests/test_orden_mensajes_llm.py tests/test_config_opencode.py"` → `ruff check` ok, `mypy src/dm_agent` ok (127 archivos), `89 passed` (exit `0`); `pytest tests/test_agent_tool_robustness.py tests/test_tool_discipline.py -q --tb=short` → `91 passed` (exit `0`); `python scripts/check_linea_base.py && ruff format --check src tests scripts` → contrato de regresión válido y `395 files already formatted` (exit `0`).
 
-- [ ] **DM-14 — Integración de streaming en `SesionInteractiva`/`cli.py` y gate Oleada 2**
+- [x] **DM-14 — Integración de streaming en `SesionInteractiva`/`cli.py` y gate Oleada 2**
   - **Oleada:** Oleada 2 (Ronda 3 — Cierre)
-  - **Estado:** `READY_FOR_MERGE` (`feat/dm-14-streaming-cli-gate`)
+  - **Estado:** `DONE` (`feat/dm-14-streaming-cli-gate`, `2a955c4`)
   - **Agente/Modelo:** `Antigravity (Gemini 4 Neon High / poteto-mode)`
   - **Rama sugerida:** `feat/dm-14-streaming-cli-gate`
   - **ALLOWED_DIR:** `src/dm_agent/nucleo/bucle.py,src/dm_agent/cli.py`
   - **Dependencias:** `DM-10`, `DM-12B`, `DM-13`
   - **Alcance exacto:** Cablear streaming progresivo en `SesionInteractiva` y `cli.py` (`--stream` activo por defecto en sesión interactiva, `--no-stream` para desactivar), compatible con `TurnoDurable` y validado con mocks contra perfil local y `opencode_deepseek_flash`; cerrar Oleada 2 con gate completo.
   - **Verificación:** `make check PYTEST_ARGS="-n auto -q" && make typecheck && ruff format --check src tests scripts`
-  - **Evidencia:** Rama `feat/dm-14-streaming-cli-gate` (entorno conda `rpg`, Python `3.11.14`): `make check PYTEST_ARGS="-n auto -q" && make typecheck && ruff format --check src tests scripts` → `ruff check .` ok, `4694 passed` (`pytest -n auto -q`, 0 fallos, 0 skips), `check_perfil.py` válido, `check_linea_base.py` válido, `mypy src/dm_agent` ok (135 archivos), `416 files already formatted` (exit `0`).
+  - **Evidencia:** Merge en `main` (`2a955c4`, entorno conda `rpg`, Python `3.11.14`): `make check PYTEST_ARGS="-n auto -q" && make typecheck && ruff format --check src tests scripts` → `ruff check .` ok, `4694 passed` (`pytest -n auto -q`, 0 fallos, 0 skips), `check_perfil.py` válido, `check_linea_base.py` válido, `mypy src/dm_agent` ok (135 archivos), `416 files already formatted` (exit `0`).
 
 ---
 
@@ -236,13 +236,14 @@ Tareas pequeñas y atómicas (aisladas a rutas disjuntas por ronda), ordenadas p
 
 - [ ] **DM-17 — Thin runtime autónomo mínimo `R4.5`, CLI jugable y test E2E + gate Oleada 3**
   - **Oleada:** Oleada 3 (Ronda 2 — Cierre)
-  - **Estado:** `TODO`
+  - **Estado:** `READY_FOR_MERGE` (`feat/dm-17-thin-runtime-r45`)
   - **Agente/Modelo:** `Antigravity (Gemini 4 Neon High / poteto-mode)`
   - **Rama sugerida:** `feat/dm-17-thin-runtime-r45`
-  - **ALLOWED_DIR:** `src/dm_agent/nucleo/runtime_escena.py,src/dm_agent/nucleo/runtime_combate.py,src/dm_agent/nucleo/bucle.py,src/dm_agent/cli.py`
+  - **ALLOWED_DIR:** `src/dm_agent/nucleo/runtime_escena.py,src/dm_agent/nucleo/runtime_combate.py,src/dm_agent/nucleo/bucle.py,src/dm_agent/cli.py` *(ampliado con autorización explícita a `src/dm_agent/estado/coordinador.py,src/dm_agent/nucleo/turno_durable.py` para exponer `raiz_storage`/`dir_sesiones` en `ContextoUnidad`, validar `aventura_crear` en `_join_fase_0` y transicionar durablemente `BORRADOR -> GENERADA` vía `marcar_aventura_generada`)*
   - **Dependencias:** `DM-14`, `DM-15`, `DM-16`
   - **Alcance exacto:** Implementar `RuntimeEscena` (validación pre-turno contra `EscenaActual` y `Ficha`: acción mecánicamente imposible devuelve `ok=False` y **no consume turno**) y `RuntimeCombate` (iniciativa automática, encadenamiento de turnos enemigos vía `ia_enemiga`, pausa en turno del jugador, cierre automático con XP y tesoro); exponer carga directa de aventura en `cli.py` (`--aventura la_cripta_del_vigia --stream`); cubrir el slice completo E2E con mocks (exploración, acción imposible rechazada sin perder turno, combate autónomo, tesoro, descanso, cierre y reanudación desde checkpoint `M`, sin `/tool` ni confirmaciones administrativas) y cerrar Oleada 3 con gate completo.
   - **Verificación:** `make check PYTEST_ARGS="-n auto -q" && make typecheck && ruff format --check src tests scripts`
+  - **Evidencia:** Rama `feat/dm-17-thin-runtime-r45` (entorno conda `rpg`, Python `3.11.14`): `make check-fast TESTS="tests/test_conformance_r1_05.py tests/test_bucle_tool_unit.py tests/test_binding_campana.py tests/test_auditoria_rutas_mutacion.py tests/test_auditoria_guards_r1_05.py tests/test_auditoria_writers_directos.py tests/test_auditoria_supresion.py"` → `281 passed` (exit `0`); `make check-fast TESTS="tests/test_runtime_r45_escena.py tests/test_runtime_r45_combate.py tests/test_runtime_r45_e2e.py tests/test_turno_durable_aventura.py"` → `14 passed` (exit `0`); cierre de Oleada 3 `make check PYTEST_ARGS="-n auto -q" && make typecheck && ruff format --check src tests scripts` → `ruff check .` ok, `4708 passed` (`pytest -n auto -q`, 0 fallos, 0 skips), `check_perfil.py` válido, `check_linea_base.py` válido, `mypy src/dm_agent` ok (`137 source files`), `422 files already formatted` (exit `0`).
 
 - [ ] **DM-18 — Playtest humano real de 20–30 min con streaming y cierre de fricciones `R4.5-03`**
   - **Oleada:** Oleada 3 (Ronda 3 — Validación Humana)

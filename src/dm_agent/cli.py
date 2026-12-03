@@ -9,12 +9,19 @@ pasar por el resolver de arranque (no exige `meta.json`/selector/`campaña_activ
 from __future__ import annotations
 
 import argparse
+import json
 import sys
 from pathlib import Path
+from typing import Any
 
 from dm_agent import __version__
+from dm_agent.esquemas import Campaña
+from dm_agent.esquemas.aventura import AventuraEstado
+from dm_agent.esquemas.guion import GuionAventura
+from dm_agent.esquemas.guion_validacion import ErrorGuion, validar_guion
 from dm_agent.estado.adopcion_legacy import ErrorAdopcion
 from dm_agent.estado.backup import ErrorBackup
+from dm_agent.estado.gestor import ErrorEstado
 from dm_agent.estado.migracion import (
     ErrorMigracion,
     ResultadoMigracion,
@@ -25,6 +32,10 @@ from dm_agent.estado.migracion_deteccion import ErrorDeteccion
 from dm_agent.estado.seleccion import ErrorResolucionCampaña, ErrorSeleccionInvalida
 from dm_agent.llm.cliente import ErrorLLM
 from dm_agent.nucleo.bucle import SesionInteractiva, repl
+
+_RAIZ_PROYECTO = Path(__file__).resolve().parents[2]
+_DIR_AVENTURAS_DEFECTO = _RAIZ_PROYECTO / "compendio" / "aventuras"
+_CONFIG_DEFECTO = _RAIZ_PROYECTO / "config"
 
 
 def _crear_parser() -> argparse.ArgumentParser:
@@ -53,6 +64,13 @@ def _crear_parser() -> argparse.ArgumentParser:
         metavar="ID",
         default=None,
         help="Campaña a usar (id registrado). Queda seleccionada para los siguientes arranques.",
+    )
+    parser.add_argument(
+        "--aventura",
+        dest="aventura",
+        metavar="SLUG_O_RUTA",
+        default=None,
+        help="Aventura del compendio (ej. la_cripta_del_vigia) o ruta a guion JSON para arrancar/reanudar.",
     )
     parser.add_argument("--debug", action="store_true", help="Activa la traza de depuración.")
     grupo_stream = parser.add_mutually_exclusive_group()
@@ -159,6 +177,225 @@ def _main_migrar_storage(argv: list[str]) -> int:
         return 2
 
 
+def _raiz_storage_desde_config(config_dir: Path) -> Path:
+    proyecto_path = config_dir / "proyecto.json"
+    if not proyecto_path.is_file():
+        return (config_dir.resolve().parent / "storage").resolve()
+    try:
+        proyecto = json.loads(proyecto_path.read_text(encoding="utf-8"))
+    except (OSError, json.JSONDecodeError) as exc:
+        raise ErrorResolucionCampaña(f"no se pudo leer {proyecto_path}: {exc}") from exc
+    storage = proyecto.get("rutas", {}).get("storage", "./storage")
+    return (config_dir.resolve().parent / storage).resolve()
+
+
+def resolver_guion_aventura(
+    spec: str,
+    *,
+    dir_aventuras: Path | None = None,
+) -> GuionAventura:
+    """Resuelve y valida un guion de aventura por ruta o slug de ``compendio/aventuras``."""
+    candidato = Path(spec)
+    if not candidato.is_file():
+        base = dir_aventuras or _DIR_AVENTURAS_DEFECTO
+        nombre = spec if spec.endswith(".json") else f"{spec}.json"
+        candidato = base / nombre
+    if not candidato.is_file():
+        raise ErrorResolucionCampaña(f"aventura no encontrada: {spec!r} (buscada en {candidato})")
+    try:
+        guion = GuionAventura.model_validate_json(candidato.read_text(encoding="utf-8"))
+        errores = validar_guion(guion)
+    except (OSError, ValueError, ErrorGuion) as exc:
+        raise ErrorResolucionCampaña(f"guion de aventura inválido ({candidato}): {exc}") from exc
+    if errores:
+        raise ErrorResolucionCampaña(
+            f"guion de aventura inválido ({candidato}): {'; '.join(str(e) for e in errores)}"
+        )
+    return guion
+
+
+def asegurar_campana_registrada(
+    raiz_storage: Path,
+    campaña_id: str,
+    nombre: str,
+) -> None:
+    """Registra una campaña nueva vacía (`meta.json`) si aún no existe en disco."""
+    ruta_meta = raiz_storage / "campañas" / campaña_id / "meta.json"
+    if ruta_meta.is_file():
+        return
+    ruta_meta.parent.mkdir(parents=True, exist_ok=True)
+    campaña = Campaña(id=campaña_id, nombre=nombre)
+    ruta_meta.write_text(campaña.model_dump_json(indent=2), encoding="utf-8")
+
+
+def _exigir_tool_ok(res: dict[str, Any], nombre_api: str) -> None:
+    if res.get("error"):
+        raise ErrorResolucionCampaña(f"falló {nombre_api}: {res['error']}")
+    errores = res.get("errores")
+    if isinstance(errores, list) and errores:
+        raise ErrorResolucionCampaña(f"falló {nombre_api}: {'; '.join(str(e) for e in errores)}")
+
+
+def preparar_aventura_en_sesion(ctx: SesionInteractiva, guion: GuionAventura) -> str:
+    """Deja lista la aventura, guion y héroe inicial vía tools durables (idempotente)."""
+    guion_campana = guion.model_copy(update={"campaña_id": ctx.campaña_id})
+    aventura_meta = ctx.gestor.cargar_aventura(ctx.campaña_id, guion_campana.aventura_id)
+    if aventura_meta is None:
+        res_crear = ctx.ejecutar_tool_runtime(
+            "aventura_crear",
+            {
+                "campaña_id": ctx.campaña_id,
+                "aventura_id": guion_campana.aventura_id,
+                "nombre": guion_campana.titulo,
+            },
+        )
+        _exigir_tool_ok(res_crear, "aventura_crear")
+        aventura_meta = ctx.gestor.cargar_aventura(ctx.campaña_id, guion_campana.aventura_id)
+
+    ruta_guion = ctx.gestor.ruta_guion_estructurado(ctx.campaña_id, guion_campana.aventura_id)
+    if not ruta_guion.is_file():
+        ruta_guion.parent.mkdir(parents=True, exist_ok=True)
+        ruta_guion.write_text(guion_campana.model_dump_json(indent=2), encoding="utf-8")
+
+    if aventura_meta is not None and aventura_meta.estado is AventuraEstado.BORRADOR:
+        res_gen = ctx.marcar_aventura_generada(guion_campana.aventura_id)
+        _exigir_tool_ok(res_gen, "aventura_marcar_generada")
+        aventura_meta = ctx.gestor.cargar_aventura(ctx.campaña_id, guion_campana.aventura_id)
+
+    if aventura_meta is not None and aventura_meta.estado in (
+        AventuraEstado.GENERADA,
+        AventuraEstado.PAUSADA,
+    ):
+        activas = [
+            a
+            for a in ctx.gestor.listar_aventuras(ctx.campaña_id)
+            if a.estado is AventuraEstado.ACTIVA and a.id != guion_campana.aventura_id
+        ]
+        if activas:
+            raise ErrorResolucionCampaña(
+                f"no se puede activar {guion_campana.aventura_id!r}: ya está activa "
+                f"{activas[0].id!r}"
+            )
+        res_sel = ctx.ejecutar_tool_runtime(
+            "aventura_seleccionar",
+            {
+                "campaña_id": ctx.campaña_id,
+                "aventura_id": guion_campana.aventura_id,
+            },
+        )
+        _exigir_tool_ok(res_sel, "aventura_seleccionar")
+
+    fichas = ctx.gestor.listar_fichas(ctx.campaña_id)
+    if not fichas:
+        res_pj = ctx.ejecutar_tool_runtime(
+            "personaje_crear",
+            {
+                "campaña_id": ctx.campaña_id,
+                "elecciones": {
+                    "campaña_id": ctx.campaña_id,
+                    "personaje_id": "pj_heroe",
+                    "nombre": "Héroe",
+                    "clase_id": "fighter",
+                    "especie_id": "human",
+                    "trasfondo_id": "soldier",
+                    "nivel": 1,
+                    "atributos": {
+                        "fuerza": 15,
+                        "destreza": 14,
+                        "constitucion": 14,
+                        "inteligencia": 8,
+                        "sabiduria": 10,
+                        "carisma": 12,
+                    },
+                },
+            },
+        )
+        _exigir_tool_ok(res_pj, "personaje_crear")
+        _exigir_tool_ok(
+            ctx.ejecutar_tool_runtime(
+                "personaje_seleccionar",
+                {"campaña_id": ctx.campaña_id, "personaje_id": "pj_heroe"},
+            ),
+            "personaje_seleccionar",
+        )
+        _exigir_tool_ok(
+            ctx.ejecutar_tool_runtime(
+                "inventario_equipar",
+                {
+                    "campaña_id": ctx.campaña_id,
+                    "personaje_id": "pj_heroe",
+                    "objeto_id": "espadon",
+                    "motivo": "equipo inicial de aventura",
+                },
+            ),
+            "inventario_equipar",
+        )
+    else:
+        try:
+            estado_m = ctx.gestor.cargar_estado_partida(ctx.campaña_id)
+            if estado_m.personaje_activo_id is None and len(fichas) == 1:
+                _exigir_tool_ok(
+                    ctx.ejecutar_tool_runtime(
+                        "personaje_seleccionar",
+                        {"campaña_id": ctx.campaña_id, "personaje_id": fichas[0]},
+                    ),
+                    "personaje_seleccionar",
+                )
+        except ErrorEstado:
+            pass
+
+    lineas = [f"Aventura activa: {guion_campana.titulo}"]
+    try:
+        estado_m = ctx.gestor.cargar_estado_partida(ctx.campaña_id)
+        if estado_m.escena_actual:
+            lineas.append(
+                f"Checkpoint reanudado: escena '{estado_m.escena_actual}' (turno {estado_m.turno})."
+            )
+    except ErrorEstado:
+        pass
+    bloque_escena = ctx.runtime_escena.proyectar_escena_jugador()
+    if bloque_escena:
+        lineas.append("")
+        lineas.append(bloque_escena.rstrip())
+    return "\n".join(lineas)
+
+
+def iniciar_sesion_aventura(
+    aventura: str,
+    *,
+    perfil: str | None = None,
+    campaña: str | None = None,
+    nueva: bool = False,
+    debug: bool = False,
+    stream: bool = True,
+    config_dir: Path | None = None,
+    storage_dir: Path | None = None,
+    http_client: Any | None = None,
+    dir_aventuras: Path | None = None,
+) -> tuple[SesionInteractiva, str]:
+    """Arranca o reanuda una sesión lista para jugar una aventura en lenguaje natural."""
+    guion = resolver_guion_aventura(aventura, dir_aventuras=dir_aventuras)
+    campaña_id = campaña or guion.campaña_id
+    cfg_dir = (config_dir or _CONFIG_DEFECTO).resolve()
+    raiz = storage_dir.resolve() if storage_dir is not None else _raiz_storage_desde_config(cfg_dir)
+    asegurar_campana_registrada(raiz, campaña_id, guion.titulo)
+    ctx = SesionInteractiva(
+        perfil=perfil,
+        config_dir=cfg_dir,
+        debug=debug,
+        http_client=http_client,
+        storage_dir=raiz,
+        campaña=campaña_id,
+        stream=stream,
+    )
+    if nueva:
+        ctx.nueva_sesion()
+    else:
+        ctx.continuar_ultima()
+    banner = preparar_aventura_en_sesion(ctx, guion)
+    return ctx, banner
+
+
 def main(argv: list[str] | None = None) -> int:
     args_list = list(sys.argv[1:] if argv is None else argv)
     # R1-06 W2.b: entry point administrativo **antes** del resolver de arranque. No pasa por
@@ -175,16 +412,35 @@ def main(argv: list[str] | None = None) -> int:
     # ventana en vez de abrir un segundo `try` para no duplicar el manejo de error. `SesionInteractiva`
     # **no** imprime y `cli.py` **no** resuelve (I-6).
     try:
-        ctx = SesionInteractiva(
-            perfil=args.perfil,
-            debug=args.debug,
-            campaña=args.campaña,
-            stream=args.stream,
-        )
-        if args.continuar:
-            print(ctx.continuar_ultima())
+        if args.aventura is not None:
+            guion = resolver_guion_aventura(args.aventura)
+            campaña_id = args.campaña or guion.campaña_id
+            raiz = _raiz_storage_desde_config(_CONFIG_DEFECTO.resolve())
+            asegurar_campana_registrada(raiz, campaña_id, guion.titulo)
+            ctx = SesionInteractiva(
+                perfil=args.perfil,
+                debug=args.debug,
+                campaña=campaña_id,
+                stream=args.stream,
+            )
+            if args.nueva:
+                print(ctx.nueva_sesion())
+            else:
+                print(ctx.continuar_ultima())
+            banner = preparar_aventura_en_sesion(ctx, guion)
+            if banner:
+                print(banner)
         else:
-            print(ctx.nueva_sesion())
+            ctx = SesionInteractiva(
+                perfil=args.perfil,
+                debug=args.debug,
+                campaña=args.campaña,
+                stream=args.stream,
+            )
+            if args.continuar:
+                print(ctx.continuar_ultima())
+            else:
+                print(ctx.nueva_sesion())
     except (ErrorResolucionCampaña, ErrorSeleccionInvalida, ErrorLLM) as e:
         # Se nombran las clases concretas y **no** `Exception`: una excepción inesperada sigue
         # siendo un fallo real con traza, que es justo lo que un `except` laxo escondería.
