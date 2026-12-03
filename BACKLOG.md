@@ -168,9 +168,9 @@ Tareas pequeñas y atómicas (aisladas a rutas disjuntas por ronda), ordenadas p
   - **Alcance exacto:** Implementar `PlanContextoSystem` en `src/dm_agent/nucleo/contexto_prompt.py` separando prefijo estable (`system_prompt` + skills internas activas en orden determinista) de bloques dinámicos ordenados (`memoria` → `guion` → `operativo`), exponiendo `prefix_hash` (SHA-256 corto) y `render_system()` (único mensaje `system`, invariante F6.5.1) + tests de estabilidad de prefijo en `tests/test_contexto_prompt.py`.
   - **Verificación:** `make check-fast TESTS="tests/test_contexto_prompt.py" && ruff format --check src tests scripts`
 
-- [ ] **DM-12B — Soporte API OpenAI-compatible para OpenCode Go (`DeepSeek v4.1 Flash`) para pruebas**
+- [x] **DM-12B — Soporte API OpenAI-compatible para OpenCode Go (`DeepSeek v4.1 Flash`) para pruebas**
   - **Oleada:** Oleada 2 (Ronda 1 ∥)
-  - **Estado:** `TODO`
+  - **Estado:** `DONE` (`feat/dm-12b-endpoint-opencode-openai`)
   - **Agente/Modelo:** `Antigravity (Gemini 4 Hydrogen)`
   - **Rama sugerida:** `feat/dm-12b-endpoint-opencode-openai`
   - **ALLOWED_DIR:** `config/modelos.json,config/perfiles.json,src/dm_agent/config,src/dm_agent/llm/cliente.py`

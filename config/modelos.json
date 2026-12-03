@@ -35,6 +35,14 @@
       "backend": "open-webui",
       "api_key_env": "DM_AGENT_OPENWEBUI_KEY",
       "comentario": "Open WebUI como gateway"
+    },
+    "opencode_go": {
+      "base_url": "https://opencode.ai/zen/go/v1",
+      "tipo": "openai-compatible",
+      "backend": "opencode-go",
+      "api_key_env": "OPENCODE_API_KEY",
+      "desactivado": true,
+      "comentario": "Endpoint opcional de pruebas/desarrollo vía OpenCode Go (no gate v1; v1 es 100 % local-first)"
     }
   }
 }
