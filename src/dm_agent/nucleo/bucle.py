@@ -356,7 +356,6 @@ class SesionInteractiva:
         self.max_iter = int(self.proyecto.get("max_iter_turno", 8))
         self.debug = debug
         self.stream = bool(stream)
-        self.dir_sesiones = _dir_sesiones(self.proyecto, self.config_dir)
         self._http_client = http_client
 
         # Cliente y registro (desde_config NO hace red; solo valida config).
@@ -367,6 +366,11 @@ class SesionInteractiva:
             storage_dir
             if storage_dir is not None
             else _raiz_storage(self.proyecto, self.config_dir)
+        )
+        self.dir_sesiones = (
+            storage_dir / "sesiones"
+            if storage_dir is not None
+            else _dir_sesiones(self.proyecto, self.config_dir)
         )
         self.gestor = GestorEstado(raiz_storage)
         self.registro_eventos = RegistroEventosEstado(raiz_storage)

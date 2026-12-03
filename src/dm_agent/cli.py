@@ -21,6 +21,14 @@ from dm_agent.esquemas.guion import GuionAventura
 from dm_agent.esquemas.guion_validacion import ErrorGuion, validar_guion
 from dm_agent.estado.adopcion_legacy import ErrorAdopcion
 from dm_agent.estado.backup import ErrorBackup
+from dm_agent.estado.clasificacion_storage import (
+    FICHERO_ESTADO,
+    FICHERO_TURNO_PENDIENTE,
+    SUBDIR_CAMPAÑAS,
+    SUBDIR_SESIONES,
+    campaña_de_apertura,
+    clase_sesion,
+)
 from dm_agent.estado.gestor import ErrorEstado
 from dm_agent.estado.migracion import (
     ErrorMigracion,
@@ -214,18 +222,77 @@ def resolver_guion_aventura(
     return guion
 
 
+def _sesiones_bloqueantes_clase_a(raiz_storage: Path, campaña_id: str) -> list[tuple[str, str]]:
+    """Lista ficheros en `sesiones/` que impiden el bootstrap clase A bajo R1-05 P6'."""
+    dir_sesiones = raiz_storage / SUBDIR_SESIONES
+    if not dir_sesiones.is_dir():
+        return []
+    bloqueantes: list[tuple[str, str]] = []
+    for ruta in sorted(p for p in dir_sesiones.iterdir() if p.is_file()):
+        sid = ruta.name[: -len(".jsonl")] if ruta.name.endswith(".jsonl") else ruta.name
+        clase = clase_sesion(raiz_storage, sid)
+        if clase == "INDETERMINADA":
+            bloqueantes.append((ruta.name, "indeterminada"))
+        elif clase == "HISTORIA":
+            apertura = campaña_de_apertura(raiz_storage, sid)
+            if apertura is None:
+                bloqueantes.append((ruta.name, "sin_cabecera_campana"))
+            elif apertura == campaña_id:
+                bloqueantes.append((ruta.name, "misma_campana"))
+    return bloqueantes
+
+
 def asegurar_campana_registrada(
     raiz_storage: Path,
     campaña_id: str,
     nombre: str,
-) -> None:
-    """Registra una campaña nueva vacía (`meta.json`) si aún no existe en disco."""
-    ruta_meta = raiz_storage / "campañas" / campaña_id / "meta.json"
+) -> bool:
+    """Registra una campaña nueva vacía (`meta.json`) si aún no existe en disco.
+
+    Devuelve ``True`` si se creó un ``meta.json`` nuevo, ``False`` si la campaña ya
+    estaba registrada o su directorio ya existía en disco. Lanza
+    ``ErrorResolucionCampaña`` antes de crear nada si ``sesiones/`` contiene
+    ficheros bloqueantes bajo ``R1-05 P6'``.
+    """
+    dir_campaña = raiz_storage / SUBDIR_CAMPAÑAS / campaña_id
+    ruta_meta = dir_campaña / "meta.json"
     if ruta_meta.is_file():
-        return
-    ruta_meta.parent.mkdir(parents=True, exist_ok=True)
+        return False
+    if dir_campaña.exists() or dir_campaña.is_symlink():
+        return False
+    bloqueantes = _sesiones_bloqueantes_clase_a(raiz_storage, campaña_id)
+    if bloqueantes:
+        resumen = ", ".join(f"{archivo} ({motivo})" for archivo, motivo in bloqueantes[:3])
+        if len(bloqueantes) > 3:
+            resumen += f", ... (+{len(bloqueantes) - 3} más)"
+        dir_sesiones = raiz_storage / SUBDIR_SESIONES
+        dir_backups = raiz_storage / "_backups"
+        raise ErrorResolucionCampaña(
+            f"no se puede inicializar la campaña nueva {campaña_id!r} porque "
+            f"{dir_sesiones} contiene {len(bloqueantes)} sesión(es) bloqueante(s) bajo "
+            f"R1-05 P6' ({resumen}); archiva o mueve las sesiones legacy a "
+            f"{dir_backups} antes de arrancar una campaña nueva"
+        )
+    dir_campaña.mkdir(parents=True, exist_ok=True)
     campaña = Campaña(id=campaña_id, nombre=nombre)
     ruta_meta.write_text(campaña.model_dump_json(indent=2), encoding="utf-8")
+    return True
+
+
+def _revertir_registro_nuevo(raiz_storage: Path, campaña_id: str) -> None:
+    """Limpia un `meta.json` recién creado si el arranque abortó antes de bootstrapear."""
+    dir_campaña = raiz_storage / SUBDIR_CAMPAÑAS / campaña_id
+    if not dir_campaña.is_dir() or dir_campaña.is_symlink():
+        return
+    if (dir_campaña / FICHERO_ESTADO).exists() or (dir_campaña / FICHERO_TURNO_PENDIENTE).exists():
+        return
+    try:
+        entradas = [p.name for p in dir_campaña.iterdir()]
+        if entradas == ["meta.json"]:
+            (dir_campaña / "meta.json").unlink()
+            dir_campaña.rmdir()
+    except OSError:
+        pass
 
 
 def _exigir_tool_ok(res: dict[str, Any], nombre_api: str) -> None:
@@ -360,6 +427,51 @@ def preparar_aventura_en_sesion(ctx: SesionInteractiva, guion: GuionAventura) ->
     return "\n".join(lineas)
 
 
+def _arrancar_aventura(
+    aventura: str,
+    *,
+    perfil: str | None = None,
+    campaña: str | None = None,
+    nueva: bool = False,
+    debug: bool = False,
+    stream: bool = True,
+    config_dir: Path | None = None,
+    storage_dir: Path | None = None,
+    http_client: Any | None = None,
+    dir_aventuras: Path | None = None,
+    inyectar_dirs: bool = True,
+) -> tuple[SesionInteractiva, str, str]:
+    """Arranca o reanuda una aventura verificando bootstrap clase A y rollback limpio."""
+    guion = resolver_guion_aventura(aventura, dir_aventuras=dir_aventuras)
+    campaña_id = campaña or guion.campaña_id
+    cfg_dir = (config_dir or _CONFIG_DEFECTO).resolve()
+    raiz = storage_dir.resolve() if storage_dir is not None else _raiz_storage_desde_config(cfg_dir)
+    creada_nueva = asegurar_campana_registrada(raiz, campaña_id, guion.titulo)
+    kwargs_ctx: dict[str, Any] = {
+        "perfil": perfil,
+        "debug": debug,
+        "campaña": campaña_id,
+        "stream": stream,
+    }
+    if inyectar_dirs:
+        kwargs_ctx["config_dir"] = cfg_dir
+        kwargs_ctx["storage_dir"] = raiz
+        kwargs_ctx["http_client"] = http_client
+    try:
+        ctx = SesionInteractiva(**kwargs_ctx)
+        if nueva and not creada_nueva:
+            ctx.continuar_ultima()
+            mensaje_sesion = ctx.nueva_sesion()
+        else:
+            mensaje_sesion = ctx.continuar_ultima()
+        banner = preparar_aventura_en_sesion(ctx, guion)
+    except Exception:
+        if creada_nueva:
+            _revertir_registro_nuevo(raiz, campaña_id)
+        raise
+    return ctx, banner, mensaje_sesion
+
+
 def iniciar_sesion_aventura(
     aventura: str,
     *,
@@ -374,25 +486,19 @@ def iniciar_sesion_aventura(
     dir_aventuras: Path | None = None,
 ) -> tuple[SesionInteractiva, str]:
     """Arranca o reanuda una sesión lista para jugar una aventura en lenguaje natural."""
-    guion = resolver_guion_aventura(aventura, dir_aventuras=dir_aventuras)
-    campaña_id = campaña or guion.campaña_id
-    cfg_dir = (config_dir or _CONFIG_DEFECTO).resolve()
-    raiz = storage_dir.resolve() if storage_dir is not None else _raiz_storage_desde_config(cfg_dir)
-    asegurar_campana_registrada(raiz, campaña_id, guion.titulo)
-    ctx = SesionInteractiva(
+    ctx, banner, _mensaje = _arrancar_aventura(
+        aventura,
         perfil=perfil,
-        config_dir=cfg_dir,
+        campaña=campaña,
+        nueva=nueva,
         debug=debug,
-        http_client=http_client,
-        storage_dir=raiz,
-        campaña=campaña_id,
         stream=stream,
+        config_dir=config_dir,
+        storage_dir=storage_dir,
+        http_client=http_client,
+        dir_aventuras=dir_aventuras,
+        inyectar_dirs=True,
     )
-    if nueva:
-        ctx.nueva_sesion()
-    else:
-        ctx.continuar_ultima()
-    banner = preparar_aventura_en_sesion(ctx, guion)
     return ctx, banner
 
 
@@ -413,21 +519,16 @@ def main(argv: list[str] | None = None) -> int:
     # **no** imprime y `cli.py` **no** resuelve (I-6).
     try:
         if args.aventura is not None:
-            guion = resolver_guion_aventura(args.aventura)
-            campaña_id = args.campaña or guion.campaña_id
-            raiz = _raiz_storage_desde_config(_CONFIG_DEFECTO.resolve())
-            asegurar_campana_registrada(raiz, campaña_id, guion.titulo)
-            ctx = SesionInteractiva(
+            ctx, banner, mensaje_sesion = _arrancar_aventura(
+                args.aventura,
                 perfil=args.perfil,
+                campaña=args.campaña,
+                nueva=args.nueva,
                 debug=args.debug,
-                campaña=campaña_id,
                 stream=args.stream,
+                inyectar_dirs=False,
             )
-            if args.nueva:
-                print(ctx.nueva_sesion())
-            else:
-                print(ctx.continuar_ultima())
-            banner = preparar_aventura_en_sesion(ctx, guion)
+            print(mensaje_sesion)
             if banner:
                 print(banner)
         else:

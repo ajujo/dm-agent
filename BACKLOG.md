@@ -245,6 +245,17 @@ Tareas pequeñas y atómicas (aisladas a rutas disjuntas por ronda), ordenadas p
   - **Verificación:** `make check PYTEST_ARGS="-n auto -q" && make typecheck && ruff format --check src tests scripts`
   - **Evidencia:** Rama `feat/dm-17-thin-runtime-r45` (entorno conda `rpg`, Python `3.11.14`): `make check-fast TESTS="tests/test_conformance_r1_05.py tests/test_bucle_tool_unit.py tests/test_binding_campana.py tests/test_auditoria_rutas_mutacion.py tests/test_auditoria_guards_r1_05.py tests/test_auditoria_writers_directos.py tests/test_auditoria_supresion.py"` → `281 passed` (exit `0`); `make check-fast TESTS="tests/test_runtime_r45_escena.py tests/test_runtime_r45_combate.py tests/test_runtime_r45_e2e.py tests/test_turno_durable_aventura.py"` → `14 passed` (exit `0`); cierre de Oleada 3 `make check PYTEST_ARGS="-n auto -q" && make typecheck && ruff format --check src tests scripts` → `ruff check .` ok, `4708 passed` (`pytest -n auto -q`, 0 fallos, 0 skips), `check_perfil.py` válido, `check_linea_base.py` válido, `mypy src/dm_agent` ok (`137 source files`), `422 files already formatted` (exit `0`).
 
+- [ ] **DM-17b — Hotfix de arranque CLI `--aventura` en frío (`P6'`, rollback y `dir_sesiones`)**
+  - **Oleada:** Oleada 3 (Hotfix post-`DM-17`)
+  - **Estado:** `READY_FOR_MERGE` (`fix/dm-17b-arranque-cli-aventura`)
+  - **Agente/Modelo:** `Antigravity`
+  - **Rama sugerida:** `fix/dm-17b-arranque-cli-aventura`
+  - **ALLOWED_DIR:** `src/dm_agent/cli.py,src/dm_agent/nucleo/bucle.py`
+  - **Dependencias:** `DM-17`
+  - **Alcance exacto:** Validar `R1-05 P6'` antes de crear `meta.json` en `asegurar_campana_registrada`, revertir `meta.json` si el arranque aborta antes del bootstrap, unificar `cli.main` e `iniciar_sesion_aventura` sobre `_arrancar_aventura` (con arranque en frío vs reanudación / `--nueva` durable vía `CONTROL_NUEVA`) y respetar `storage_dir` en `SesionInteractiva.dir_sesiones`.
+  - **Verificación:** `make check-fast TESTS="tests/test_cli*.py tests/test_runtime_r45*.py tests/test_turno_durable_aventura.py tests/test_conformance_r1_05.py tests/test_auditoria_*.py" && python scripts/check_linea_base.py && ruff format --check src tests scripts`
+  - **Evidencia:** Rama `fix/dm-17b-arranque-cli-aventura` (entorno conda `rpg`, Python `3.11.14`): `make check-fast TESTS="tests/test_cli*.py tests/test_runtime_r45*.py tests/test_turno_durable_aventura.py tests/test_conformance_r1_05.py tests/test_auditoria_*.py"` → `ruff check` ok, `mypy src/dm_agent` ok (`137 source files`), `389 passed in 37.52s` (exit `0`); `python scripts/check_linea_base.py && ruff format --check src tests scripts` → `✓ contrato de regresión válido` y `422 files already formatted` (exit `0`).
+
 - [ ] **DM-18 — Playtest humano real de 20–30 min con streaming y cierre de fricciones `R4.5-03`**
   - **Oleada:** Oleada 3 (Ronda 3 — Validación Humana)
   - **Estado:** `TODO`

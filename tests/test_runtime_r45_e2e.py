@@ -2,6 +2,7 @@
 
 from __future__ import annotations
 
+import functools
 import json
 from collections.abc import Iterator
 from pathlib import Path
@@ -12,6 +13,7 @@ import httpx
 from dm_agent import cli
 from dm_agent.cli import _crear_parser, iniciar_sesion_aventura
 from dm_agent.esquemas.aventura import AventuraEstado
+from dm_agent.nucleo.bucle import SesionInteractiva
 from dm_agent.reglas.progresion import puede_subir_nivel
 
 
@@ -452,3 +454,195 @@ def test_vertical_slice_e2e_cripta_del_vigia_con_checkpoint_y_streaming(tmp_path
     assert av is not None
     assert av.estado is AventuraEstado.ARCHIVADA
     assert puede_subir_nivel(ficha_final, aventura_activa=False) == (True, "")
+
+
+def _invocar_cli_main_con_storage(
+    tmp_path: Path,
+    monkeypatch: Any,
+    argv: list[str],
+) -> tuple[int, list[SesionInteractiva]]:
+    cfg = _escribir_config(tmp_path)
+    storage = tmp_path / "storage"
+
+    def _sin_red(request: httpx.Request) -> httpx.Response:
+        raise AssertionError(f"el arranque CLI no debería llamar al LLM: {request.url}")
+
+    client = httpx.Client(transport=httpx.MockTransport(_sin_red))
+    parcial = functools.partial(
+        SesionInteractiva,
+        config_dir=cfg,
+        storage_dir=storage,
+        http_client=client,
+    )
+    capturados: list[SesionInteractiva] = []
+
+    def _repl_falso(ctx: SesionInteractiva) -> int:
+        capturados.append(ctx)
+        return 0
+
+    monkeypatch.setattr(cli, "_CONFIG_DEFECTO", cfg)
+    monkeypatch.setattr(cli, "SesionInteractiva", parcial)
+    monkeypatch.setattr(cli, "repl", _repl_falso)
+    code = cli.main(argv)
+    return code, capturados
+
+
+def test_cli_main_aventura_campana_arranque_en_frio_y_reanudacion(
+    tmp_path: Path, monkeypatch: Any, capsys: Any
+) -> None:
+    storage = tmp_path / "storage"
+    code1, ctxs1 = _invocar_cli_main_con_storage(
+        tmp_path,
+        monkeypatch,
+        [
+            "--perfil",
+            "rapido",
+            "--campaña",
+            "playtest_r45",
+            "--aventura",
+            "la_cripta_del_vigia",
+            "--stream",
+        ],
+    )
+    out1 = capsys.readouterr().out
+    assert code1 == 0
+    assert "MIGRATION_REQUIRED" not in out1
+    assert "La cripta del vigía" in out1
+    assert (storage / "campañas" / "playtest_r45" / "meta.json").is_file()
+    assert (storage / "campañas" / "playtest_r45" / "estado_partida.json").is_file()
+    assert len(ctxs1) == 1
+    ctx1 = ctxs1[0]
+    assert ctx1.campaña_id == "playtest_r45"
+    assert ctx1.sesion is not None
+
+    code2, ctxs2 = _invocar_cli_main_con_storage(
+        tmp_path,
+        monkeypatch,
+        [
+            "--perfil",
+            "rapido",
+            "--campaña",
+            "playtest_r45",
+            "--aventura",
+            "la_cripta_del_vigia",
+            "--continuar",
+            "--stream",
+        ],
+    )
+    out2 = capsys.readouterr().out
+    assert code2 == 0
+    assert "MIGRATION_REQUIRED" not in out2
+    assert "Continuando sesión:" in out2
+    assert "La cripta del vigía" in out2
+    assert len(ctxs2) == 1 and ctxs2[0].sesion is not None
+    assert ctxs2[0].sesion.id == ctx1.sesion.id
+
+    code3, ctxs3 = _invocar_cli_main_con_storage(
+        tmp_path,
+        monkeypatch,
+        [
+            "--perfil",
+            "rapido",
+            "--campaña",
+            "playtest_r45",
+            "--aventura",
+            "la_cripta_del_vigia",
+            "--stream",
+        ],
+    )
+    out3 = capsys.readouterr().out
+    assert code3 == 0
+    assert "MIGRATION_REQUIRED" not in out3
+    assert "Continuando sesión:" in out3
+    assert "La cripta del vigía" in out3
+    assert len(ctxs3) == 1 and ctxs3[0].sesion is not None
+    assert ctxs3[0].sesion.id == ctx1.sesion.id
+
+
+def test_cli_main_aventura_sin_campana_arranque_y_reanudacion(
+    tmp_path: Path, monkeypatch: Any, capsys: Any
+) -> None:
+    storage = tmp_path / "storage"
+    code1, ctxs1 = _invocar_cli_main_con_storage(
+        tmp_path,
+        monkeypatch,
+        ["--perfil", "rapido", "--aventura", "la_cripta_del_vigia", "--stream"],
+    )
+    out1 = capsys.readouterr().out
+    assert code1 == 0
+    assert "La cripta del vigía" in out1
+    assert (storage / "campañas" / "campana_r45" / "estado_partida.json").is_file()
+    assert len(ctxs1) == 1 and ctxs1[0].sesion is not None
+    assert ctxs1[0].campaña_id == "campana_r45"
+
+    code2, ctxs2 = _invocar_cli_main_con_storage(
+        tmp_path,
+        monkeypatch,
+        ["--perfil", "rapido", "--aventura", "la_cripta_del_vigia", "--stream"],
+    )
+    out2 = capsys.readouterr().out
+    assert code2 == 0
+    assert "Continuando sesión:" in out2
+    assert "La cripta del vigía" in out2
+    assert len(ctxs2) == 1 and ctxs2[0].sesion is not None
+    assert ctxs2[0].sesion.id == ctxs1[0].sesion.id
+
+
+def test_cli_main_aventura_sesiones_legacy_falla_cerrado_sin_ensuciar_disco(
+    tmp_path: Path, monkeypatch: Any, capsys: Any
+) -> None:
+    storage = tmp_path / "storage"
+    dir_sesiones = storage / "sesiones"
+    dir_sesiones.mkdir(parents=True, exist_ok=True)
+    (dir_sesiones / "sesion-legacy.jsonl").write_text(
+        '{"tipo":"user","content":"hola"}\n',
+        encoding="utf-8",
+    )
+
+    code, ctxs = _invocar_cli_main_con_storage(
+        tmp_path,
+        monkeypatch,
+        [
+            "--perfil",
+            "rapido",
+            "--campaña",
+            "playtest_r45",
+            "--aventura",
+            "la_cripta_del_vigia",
+            "--stream",
+        ],
+    )
+    out = capsys.readouterr().out
+    assert code == 2
+    assert ctxs == []
+    assert "No se pudo iniciar dm-agent" in out
+    assert "P6'" in out
+    assert "estado intermedio W2/W3" not in out
+    assert "Traceback" not in out
+    assert not (storage / "campañas" / "playtest_r45").exists()
+    assert not (storage / "seleccion_campana.json").exists()
+
+
+def test_cli_main_aventura_revierte_meta_si_falla_perfil(
+    tmp_path: Path, monkeypatch: Any, capsys: Any
+) -> None:
+    storage = tmp_path / "storage"
+    code, ctxs = _invocar_cli_main_con_storage(
+        tmp_path,
+        monkeypatch,
+        [
+            "--perfil",
+            "perfil_inexistente",
+            "--campaña",
+            "playtest_r45",
+            "--aventura",
+            "la_cripta_del_vigia",
+            "--stream",
+        ],
+    )
+    out = capsys.readouterr().out
+    assert code == 2
+    assert ctxs == []
+    assert "No se pudo iniciar dm-agent" in out
+    assert "Traceback" not in out
+    assert not (storage / "campañas" / "playtest_r45").exists()
