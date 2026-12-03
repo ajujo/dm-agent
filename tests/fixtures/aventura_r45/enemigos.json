@@ -1,0 +1,10 @@
+[
+  {
+    "id": "enemigo:esqueleto_guardian",
+    "nombre": "Esqueleto guardián",
+    "hp_max": 13,
+    "dano_turno": 4,
+    "es_jefe": false,
+    "nota": "SRD 5.2.1: esqueleto con armadura oxidada; daño medio conservador por turno."
+  }
+]
