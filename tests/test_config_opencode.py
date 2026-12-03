@@ -178,3 +178,41 @@ def test_opencode_no_filtra_api_key_en_errores_http_ni_red(
     with pytest.raises(ErrorConexionLLM) as exc_red:
         cliente_red_err.chat([{"role": "user", "content": "Hola"}])
     assert secreto not in str(exc_red.value)
+
+
+def test_opencode_envia_x_opencode_session_estable_y_detalle_http_saneado(
+    raiz_proyecto: Path, tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+):
+    secreto = "secreto-ultrasecreto-xyz"
+    monkeypatch.setenv("OPENCODE_API_KEY", secreto)
+    sesiones: list[str | None] = []
+
+    def handler(request: httpx.Request) -> httpx.Response:
+        sesiones.append(request.headers.get("x-opencode-session"))
+        return httpx.Response(400, text=f"MissingSessionID eco {secreto} " + "x" * 500)
+
+    cliente = ClienteLLM.desde_config(
+        "opencode_deepseek_flash",
+        config_dir=raiz_proyecto / "config",
+        ruta_env=tmp_path / ".env",
+        http_client=httpx.Client(transport=httpx.MockTransport(handler)),
+    )
+    for _ in range(2):
+        with pytest.raises(ErrorConexionLLM) as exc:
+            cliente.chat([{"role": "user", "content": "Hola"}])
+        assert "HTTP 400" in str(exc.value)
+        assert "MissingSessionID" in str(exc.value)
+        assert secreto not in str(exc.value)
+        assert len(str(exc.value).rsplit(": ", 1)[-1]) <= 240 + 5
+
+    assert sesiones[0] and sesiones[0] == sesiones[1]
+
+    fijo = ClienteLLM(
+        cliente.perfil,
+        cliente.endpoint,
+        session_id="sesion-fija",
+        http_client=httpx.Client(transport=httpx.MockTransport(handler)),
+    )
+    with pytest.raises(ErrorConexionLLM):
+        fijo.chat([{"role": "user", "content": "Hola"}])
+    assert sesiones[-1] == "sesion-fija"

@@ -7,10 +7,12 @@ from pathlib import Path
 from typing import Any
 
 import httpx
+import pytest
 
 from dm_agent.cli import iniciar_sesion_aventura
 from dm_agent.esquemas.ficha import Atributos, Ficha, ObjetoInventario
 from dm_agent.esquemas.guion import Escena, GuionAventura
+from dm_agent.llm.cliente import ErrorLLM
 from dm_agent.nucleo.runtime_escena import validar_accion_en_escena
 
 REPO = Path(__file__).resolve().parents[1]
@@ -177,6 +179,31 @@ def test_no_rechaza_rol_observacion_ni_desvios() -> None:
         assert res.consumir_turno is True, frase
 
 
+def test_preguntar_a_pnj_por_la_puerta_pasa_al_dm_y_fisico_sigue_bloqueado() -> None:
+    guion = _cargar_cripta()
+    atrio = _escena(guion, "atrio_en_ruinas")
+    ficha = _ficha_guerrero()
+
+    for frase in (
+        "Le pregunto a Bren si la puerta esta abierta y si podemos entrar?",
+        "Consulto a Bren si puedo abrir la puerta",
+        "¿Podemos entrar por la puerta?",
+    ):
+        res = validar_accion_en_escena(atrio, ficha, frase)
+        assert res.ok is True, frase
+        assert res.consumir_turno is True, frase
+
+    for frase in (
+        "Abro la puerta de bronce sin llave",
+        "Entro por la puerta",
+        "Salto por la ventana",
+        "Le pregunto a Bren y luego abro la puerta de bronce",
+    ):
+        res = validar_accion_en_escena(atrio, ficha, frase)
+        assert res.ok is False, frase
+        assert res.consumir_turno is False, frase
+
+
 def test_validacion_conjuros_sin_huecos_cantrips_y_clase_no_lanzadora() -> None:
     guion = _cargar_cripta()
     atrio = _escena(guion, "atrio_en_ruinas")
@@ -255,3 +282,33 @@ def test_runtime_escena_proyecta_anti_spoiler_y_bucle_no_consume_turno_en_imposi
     assert chunks == [salida]
     assert llamadas_llm == []
     assert ctx.gestor.cargar_estado_partida(ctx.campaña_id).turno == turno_antes
+
+
+def test_segundo_arranque_tras_turno_fallido_degrada_sin_bloquear_campana(
+    tmp_path: Path,
+) -> None:
+    def handler(request: httpx.Request) -> httpx.Response:
+        return httpx.Response(400, text="MissingSessionID")
+
+    cfg = _config_minima(tmp_path)
+    storage = tmp_path / "storage"
+    client = httpx.Client(transport=httpx.MockTransport(handler))
+    ctx, _ = iniciar_sesion_aventura(
+        "la_cripta_del_vigia",
+        config_dir=cfg,
+        storage_dir=storage,
+        http_client=client,
+        stream=False,
+    )
+    with pytest.raises(ErrorLLM):
+        ctx.procesar("Le pregunto a Bren si la puerta esta abierta y si podemos entrar?")
+
+    ctx2, banner = iniciar_sesion_aventura(
+        "la_cripta_del_vigia",
+        config_dir=cfg,
+        storage_dir=storage,
+        http_client=client,
+        stream=False,
+    )
+    assert "Atrio en ruinas" in banner
+    assert ctx2.campaña_id == ctx.campaña_id

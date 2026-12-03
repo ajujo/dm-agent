@@ -70,6 +70,7 @@ from dm_agent.herramientas.planificadores_dominio import (
 )
 from dm_agent.herramientas.planificadores_lectura import crear_registro_planificadores_lectura
 from dm_agent.herramientas.registro import HerramientaNoRegistrada
+from dm_agent.llm.cliente import ErrorLLM
 from dm_agent.nucleo.binding_campana import (
     MOTIVO_RECHAZO_IDENTIDAD,
     _es_id_canonico,
@@ -116,6 +117,11 @@ _AVISO_LIMITE = (
 _AVISO_VACIO = (
     "No he recibido una respuesta útil del modelo ni se ha ejecutado ninguna herramienta. "
     "Repite la instrucción de forma más directa o usa una sola herramienta."
+)
+#: Cierre degradado de un turno previo interrumpido cuyo endpoint sigue fallando al reanudar.
+_AVISO_TURNO_INTERRUMPIDO = (
+    "[El turno anterior quedó interrumpido por un fallo del modelo/endpoint y se ha cerrado "
+    "sin respuesta del Director. Repite tu acción.]"
 )
 
 
@@ -884,7 +890,10 @@ class TurnoDurable:
             return
         if self._normal_incompleto_por_assistant(u):
             sid = self._sesion_id()
-            final = self._bucle_llm(co, sid, self._ultimo_user(), _ahora())
+            try:
+                final = self._bucle_llm(co, sid, self._ultimo_user(), _ahora())
+            except ErrorLLM:
+                final = _AVISO_TURNO_INTERRUMPIDO
             co.producir_efecto(co.preparar_s_assistant(final, timestamp=_ahora(), session_id=sid))
             co.cerrar_ejecucion(co.leer_unidad())
             self._commit(co, timestamp=_ahora())

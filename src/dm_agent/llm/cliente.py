@@ -26,6 +26,7 @@ Decisiones técnicas (F2.1 / DM-13):
 from __future__ import annotations
 
 import json
+import uuid
 from collections.abc import Iterator, Sequence
 from pathlib import Path
 from typing import Any
@@ -118,6 +119,7 @@ class RespuestaLLM(BaseModel):
 
 _RAIZ = Path(__file__).resolve().parents[3]
 _CONFIG_POR_DEFECTO = _RAIZ / "config"
+_MAX_DETALLE_HTTP = 240
 
 
 def _cargar_json(path: Path) -> dict:
@@ -154,9 +156,11 @@ class ClienteLLM:
         api_key: str | None = None,
         timeout: float = 60.0,
         http_client: httpx.Client | None = None,
+        session_id: str | None = None,
     ) -> None:
         self.perfil = perfil
         self.endpoint = endpoint
+        self.session_id = session_id or str(uuid.uuid4())
         self._api_key = api_key
         self._timeout = timeout
         if http_client is not None:
@@ -243,14 +247,27 @@ class ClienteLLM:
         headers = {"Content-Type": "application/json"}
         if self._api_key:
             headers["Authorization"] = f"Bearer {self._api_key}"
+        if self.endpoint.backend == "opencode-go":
+            headers["x-opencode-session"] = self.session_id
         return headers
 
     def _sanear_detalle(self, exc: Exception) -> str:
         """Oculta `_api_key` de mensajes de error de red antes de exponerlos."""
-        texto = str(exc)
+        return self._sanear_texto(str(exc))
+
+    def _sanear_texto(self, texto: str) -> str:
         if self._api_key:
             return texto.replace(self._api_key, "***")
         return texto
+
+    def _error_http(self, status: int, cuerpo: bytes | str) -> ErrorConexionLLM:
+        if isinstance(cuerpo, bytes):
+            cuerpo = cuerpo.decode("utf-8", errors="replace")
+        extracto = self._sanear_texto(" ".join(cuerpo.split()))[:_MAX_DETALLE_HTTP]
+        mensaje = f"endpoint respondió HTTP {status} en {self.url_chat}"
+        if extracto:
+            mensaje += f": {extracto}"
+        return ErrorConexionLLM(mensaje)
 
     def _construir_payload(
         self,
@@ -315,7 +332,7 @@ class ClienteLLM:
             ) from e
 
         if resp.status_code >= 400:
-            raise ErrorConexionLLM(f"endpoint respondió HTTP {resp.status_code} en {self.url_chat}")
+            raise self._error_http(resp.status_code, resp.content)
 
         return self._parsear_respuesta(resp)
 
@@ -347,9 +364,8 @@ class ClienteLLM:
                 headers=self._headers(),
             ) as resp:
                 if resp.status_code >= 400:
-                    raise ErrorConexionLLM(
-                        f"endpoint respondió HTTP {resp.status_code} en {self.url_chat}"
-                    )
+                    resp.read()
+                    raise self._error_http(resp.status_code, resp.content)
 
                 for linea in resp.iter_lines():
                     texto = linea.strip()

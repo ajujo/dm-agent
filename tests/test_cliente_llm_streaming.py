@@ -316,3 +316,42 @@ def test_llm_init_no_importa_httpx_y_reexporta_perezoso() -> None:
     assert "import httpx" not in fuente
     assert llm_pkg.ChunkTexto is ChunkTexto
     assert llm_pkg.ClienteLLM is ClienteLLM
+
+
+def test_chat_stream_opencode_session_header_y_detalle_http_saneado() -> None:
+    secreto = "clave-stream-secreta"
+    vistos: list[str | None] = []
+
+    def handler(request: httpx.Request) -> httpx.Response:
+        vistos.append(request.headers.get("x-opencode-session"))
+        return httpx.Response(400, text=f"MissingSessionID {secreto}")
+
+    cliente = ClienteLLM(
+        PerfilLLM(nombre="p", endpoint="opencode_go", modelo="m"),
+        EndpointLLM(
+            nombre="opencode_go",
+            base_url="https://opencode.ai/zen/go/v1",
+            backend="opencode-go",
+        ),
+        api_key=secreto,
+        http_client=httpx.Client(transport=httpx.MockTransport(handler)),
+    )
+    for _ in range(2):
+        with pytest.raises(ErrorConexionLLM) as exc:
+            list(cliente.chat_stream([{"role": "user", "content": "Hola"}]))
+        assert "MissingSessionID" in str(exc.value)
+        assert secreto not in str(exc.value)
+    assert vistos[0] and vistos[0] == vistos[1]
+
+
+def test_local_no_envia_x_opencode_session() -> None:
+    vistos: list[bool] = []
+
+    def handler(request: httpx.Request) -> httpx.Response:
+        vistos.append("x-opencode-session" in request.headers)
+        return httpx.Response(500)
+
+    cliente = _cliente_local(handler)
+    with pytest.raises(ErrorConexionLLM):
+        cliente.chat([{"role": "user", "content": "Hola"}])
+    assert vistos == [False]

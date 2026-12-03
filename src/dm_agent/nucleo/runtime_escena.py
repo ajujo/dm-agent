@@ -161,6 +161,18 @@ _ETIQUETA_TIPO_ACCESO: dict[TipoAcceso, str] = {
 }
 
 
+_PATRON_DIALOGO_INICIAL = re.compile(
+    r"^(?:¿|(?:(?:le|les|me|se)\s+)?(?:pregunto|preguntamos|consulto|consultamos|hablo|hablamos"
+    r"|digo|decimos|comento|comentamos|cuestiono|interrogo|pido\s+(?:a|al)\b|charlo"
+    r"|intento\s+(?:hablar|preguntar|convencer|persuadir)|trato\s+de\s+(?:hablar|preguntar)"
+    r"|susurro|grito|respondo|contesto|saludo|negocio|convenzo|persuado)\b)"
+)
+_PATRON_ACCION_TRAS_DIALOGO = re.compile(
+    r"(?:[.;,]|\by\s+(?:luego|despues|acto\s+seguido)|\bluego|\bdespues|\bentonces)\s+"
+    r"(?:abro|entro|salgo|cruzo|atravieso|fuerzo|salto|trepo|subo|bajo|paso|huyo|escapo)\b"
+)
+
+
 def _normalizar(texto: str) -> str:
     nfkd = unicodedata.normalize("NFKD", texto)
     sin_tildes = "".join(c for c in nfkd if not unicodedata.combining(c))
@@ -385,6 +397,13 @@ def _elegir_accesos_objetivo(texto_norm: str, accesos_del_tipo: list[Acceso]) ->
     return coincidentes or accesos_del_tipo
 
 
+def _es_dialogo_social(texto_norm: str) -> bool:
+    """True si la intención es hablar/preguntar a alguien o una pregunta pura (sin acción física)."""
+    if _PATRON_ACCION_TRAS_DIALOGO.search(texto_norm):
+        return False
+    return _PATRON_DIALOGO_INICIAL.match(texto_norm) is not None
+
+
 def _validar_acceso_escena(
     texto_norm: str,
     escena_actual: EscenaActual,
@@ -392,6 +411,8 @@ def _validar_acceso_escena(
 ) -> ResultadoValidacionAccion | None:
     tiene_verbo_transito = any(_contiene_frase(texto_norm, v) for v in _VERBOS_TRANSITO)
     if not tiene_verbo_transito:
+        return None
+    if _es_dialogo_social(texto_norm):
         return None
 
     tipos_mencionados: list[TipoAcceso] = []
