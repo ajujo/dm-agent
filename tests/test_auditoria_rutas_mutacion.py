@@ -298,6 +298,10 @@ FAMILIAS_MUTANTES = {
     # y emite `personaje_creado`; la auditoría la descubre por convención y R8 ya se
     # satisface (sin default en `registro_eventos`).
     "crear_tools_personaje",
+    # DM-09 (R4): `conjuros` y `progresion` nacen con APPLY vía `AdaptadorTransicion`
+    # y sin default en `registro_eventos`.
+    "crear_tools_conjuros",
+    "crear_tools_progresion",
 }
 
 #: El nombre del gate de I-2. Se busca el gate, no la excepcion: cuando el `raise`
