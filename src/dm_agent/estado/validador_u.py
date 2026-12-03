@@ -535,7 +535,7 @@ def _validar_tool_plans(u: TurnoPendiente) -> list[str]:
             )
         # R3 W7: la selección exige un `personaje_id` de texto (la pertenencia a la
         # campaña la valida el planner y el COMMIT contra `fichas/`; fail-closed).
-        if plan.tool == "personaje.seleccionar":
+        if plan.tool in ("personaje.seleccionar", "personaje_seleccionar"):
             pid = plan.args_canonicos.get("personaje_id")
             if not isinstance(pid, str) or not pid:
                 motivos.append(

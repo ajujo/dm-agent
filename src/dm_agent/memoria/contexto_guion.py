@@ -70,7 +70,7 @@ def _lineas_escena(escena: EscenaContexto, *, dm: bool) -> list[str]:
         ]
     if escena.objetos:
         lineas.append("")
-        lineas.append("Objetos:")
+        lineas.append("Objetos de la escena:" if dm else "Objetos visibles en la escena:")
         for objeto in escena.objetos:
             etiqueta = f"`{objeto.id}` " if objeto.id else ""
             lineas.append(f"- {etiqueta}{objeto.nombre} (tipo: {objeto.tipo})")

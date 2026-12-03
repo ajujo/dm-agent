@@ -199,6 +199,27 @@ TOOLS_CONDICIONES = frozenset(
     }
 )
 
+# DM-18b: fallback compacto para mensajes narrativos ambiguos con una aventura activa.
+# Evita exponer ~70 tools cuando el router no reconoce intención mecánica.
+TOOLS_FALLBACK_NARRATIVO = frozenset(
+    {
+        "dados_tirar",
+        "exploracion_resolver_accion",
+        "exploracion_tirada_habilidad",
+        "escena_transicionar",
+        "reglas_prueba_habilidad",
+        "reglas_salvacion_atributo",
+        "reglas_prueba_generica",
+        "personaje_obtener_activo",
+        "ficha_leer",
+        "inventario_listar",
+        "hp_xp_consultar_estado_vital",
+        "combate_iniciar",
+        "combate_estado",
+        "narrativa_registrar",
+    }
+)
+
 # R1-03: la biblioteca de aventuras.
 TOOLS_AVENTURA = frozenset(
     {

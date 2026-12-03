@@ -312,3 +312,42 @@ def test_segundo_arranque_tras_turno_fallido_degrada_sin_bloquear_campana(
     )
     assert "Atrio en ruinas" in banner
     assert ctx2.campaña_id == ctx.campaña_id
+
+
+def test_bootstrap_aventura_selecciona_pj_heroe_oculta_llave_e_inyecta_ficha(
+    tmp_path: Path,
+) -> None:
+    def handler(request: httpx.Request) -> httpx.Response:
+        return httpx.Response(500, json={"error": "no debe llamar al LLM"})
+
+    cfg = _config_minima(tmp_path)
+    storage = tmp_path / "storage"
+    client = httpx.Client(transport=httpx.MockTransport(handler))
+    ctx, banner = iniciar_sesion_aventura(
+        "la_cripta_del_vigia",
+        config_dir=cfg,
+        storage_dir=storage,
+        http_client=client,
+        stream=True,
+    )
+
+    estado = ctx.gestor.cargar_estado_partida(ctx.campaña_id)
+    assert estado.personaje_activo_id == "pj_heroe"
+    activo = ctx.ejecutar_tool_runtime(
+        "personaje_obtener_activo",
+        {"campaña_id": ctx.campaña_id},
+    )
+    assert activo["activo"]["id"] == "pj_heroe"
+
+    # La tarjeta inicial de atrio_en_ruinas aclara el bajorrelieve, oculta la llave
+    # y nunca usa el encabezado ambiguo "Objetos:".
+    assert "bajorrelieve" in banner.lower()
+    assert "llave de bronce" not in banner.lower()
+    assert "llave_bronce" not in banner.lower()
+    assert "\nObjetos:\n" not in banner
+
+    assert ctx.agente is not None
+    bloque_op = ctx.agente.plan_contexto().bloque_operativo
+    assert "PERSONAJE ACTIVO" in bloque_op
+    assert "pj_heroe" in bloque_op
+    assert "espadon" in bloque_op

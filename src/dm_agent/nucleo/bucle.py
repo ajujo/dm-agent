@@ -22,6 +22,7 @@ operativo de F6.5-B), así que no hace falta escribir esos IDs cada vez.
 
 from __future__ import annotations
 
+import inspect
 import json
 import sys
 from collections.abc import Callable, Sequence
@@ -63,7 +64,7 @@ from dm_agent.herramientas.resumen import crear_tools_resumen
 from dm_agent.herramientas.sesion import crear_tools_sesion
 from dm_agent.herramientas.turno import TurnoConfirmar
 from dm_agent.llm.cliente import ClienteLLM, ErrorLLM, ErrorRespuestaLLM, RespuestaLLM
-from dm_agent.llm.streaming import ChunkTexto, FinRespuesta
+from dm_agent.llm.streaming import ChunkTexto, FinRespuesta, FragmentoToolCall
 from dm_agent.memoria.cierre_sesion import CierreSesionNarrativa, ErrorCierre
 from dm_agent.memoria.contexto import ConstructorContextoMemoria
 from dm_agent.memoria.contexto_guion import ConstructorContextoGuion
@@ -71,6 +72,7 @@ from dm_agent.memoria.entidades import GestorEntidadesNarrativas
 from dm_agent.memoria.narrativa import GestorMemoriaNarrativa
 from dm_agent.memoria.resumen import ResumidorNarrativo
 from dm_agent.nucleo.agente import AgenteDM, _contiene_tool_call_simulada
+from dm_agent.nucleo.barrera_stream import BarreraStream
 from dm_agent.nucleo.binding_campana import (
     MOTIVO_RECHAZO_IDENTIDAD,
     _es_id_canonico,
@@ -240,6 +242,19 @@ def _dir_sesiones(proyecto: dict[str, Any], config_dir: Path) -> Path:
     return _raiz_storage(proyecto, config_dir) / "sesiones"
 
 
+_TEXTO_ACTIVIDAD = "… resolviendo acción"
+
+
+def _acepta_on_actividad(fn: Any) -> bool:
+    try:
+        params = inspect.signature(fn).parameters
+    except (TypeError, ValueError):
+        return False
+    return "on_actividad" in params or any(
+        p.kind is inspect.Parameter.VAR_KEYWORD for p in params.values()
+    )
+
+
 def _soporta_streaming_cliente(cliente: Any) -> bool:
     return callable(getattr(cliente, "chat_stream", None))
 
@@ -254,9 +269,16 @@ def _soporta_streaming_agente(agente: Any) -> bool:
 class _AdaptadorClienteStreamDurable:
     """Adapta `ClienteLLM.chat_stream` al contrato `chat()` de `TurnoDurable` con barrera mecánica."""
 
-    def __init__(self, cliente: Any, *, on_chunk: Callable[[str], None] | None) -> None:
+    def __init__(
+        self,
+        cliente: Any,
+        *,
+        on_chunk: Callable[[str], None] | None,
+        on_actividad: Callable[[], None] | None = None,
+    ) -> None:
         self._cliente = cliente
         self._on_chunk = on_chunk
+        self._on_actividad = on_actividad
         self.emitido = False
 
     def __getattr__(self, nombre: str) -> Any:
@@ -278,9 +300,7 @@ class _AdaptadorClienteStreamDurable:
         stream: bool = False,
     ) -> RespuestaLLM:
         del stream  # El adaptador consume siempre SSE vía `chat_stream`.
-        emitir_en_vivo = tools is None
-        emitido_en_vivo = False
-        chunks_buffer: list[str] = []
+        barrera = BarreraStream(en_vivo=tools is None, es_pseudo_call=_contiene_tool_call_simulada)
         resp: RespuestaLLM | None = None
 
         for evento in self._cliente.chat_stream(
@@ -291,11 +311,9 @@ class _AdaptadorClienteStreamDurable:
             max_tokens=max_tokens,
         ):
             if isinstance(evento, ChunkTexto):
-                if emitir_en_vivo and self._on_chunk is not None and evento.delta:
-                    self._emitir(evento.delta)
-                    emitido_en_vivo = True
-                elif evento.delta:
-                    chunks_buffer.append(evento.delta)
+                self._emitir(barrera.texto(evento.delta))
+            elif isinstance(evento, FragmentoToolCall):
+                barrera.bloquear()
             elif isinstance(evento, FinRespuesta):
                 resp = evento.respuesta
 
@@ -303,15 +321,18 @@ class _AdaptadorClienteStreamDurable:
             raise ErrorRespuestaLLM("el flujo SSE terminó sin evento FinRespuesta")
 
         if resp.tiene_tool_calls or resp.finish_reason == "tool_calls":
+            if self._on_actividad is not None:
+                self._on_actividad()
             return resp
 
         contenido = resp.content or ""
         if not contenido.strip() or _contiene_tool_call_simulada(contenido):
             return resp
 
-        if not emitido_en_vivo:
-            if chunks_buffer:
-                for delta in chunks_buffer:
+        if not barrera.emitido:
+            retenidos = barrera.chunks_retenidos
+            if retenidos:
+                for delta in retenidos:
                     self._emitir(delta)
             elif contenido:
                 self._emitir(contenido)
@@ -685,6 +706,7 @@ class SesionInteractiva:
             constructor_guion=ConstructorContextoGuion(self.gestor),
             campaña_id=self.campaña_id,
             gestor_combate=self.combate,
+            gestor_estado=self.gestor,
         )
         # El turno durable (W9) está atado a la sesión/agente vigentes: se reconstruye.
         self._turno_durable_cache: TurnoDurable | None = None
@@ -1032,6 +1054,7 @@ class SesionInteractiva:
         texto: str,
         *,
         on_chunk: Callable[[str], None] | None = None,
+        on_actividad: Callable[[], None] | None = None,
     ) -> str:
         """Procesa un turno en streaming SSE respetando `TurnoDurable` y la barrera mecánica."""
         validar = getattr(self, "_validar_accion_pre_turno", None)
@@ -1052,7 +1075,9 @@ class SesionInteractiva:
             cliente_real = self.agente.cliente
             adaptador: _AdaptadorClienteStreamDurable | None = None
             if _soporta_streaming_cliente(cliente_real):
-                adaptador = _AdaptadorClienteStreamDurable(cliente_real, on_chunk=on_chunk)
+                adaptador = _AdaptadorClienteStreamDurable(
+                    cliente_real, on_chunk=on_chunk, on_actividad=on_actividad
+                )
                 self.agente.cliente = cast(ClienteLLM, adaptador)
             try:
                 respuesta = turno.ejecutar_normal(texto)
@@ -1075,6 +1100,7 @@ class SesionInteractiva:
                 respuesta = self.agente.responder_stream(
                     texto,
                     on_chunk=_on_chunk_track if on_chunk is not None else None,
+                    on_actividad=on_actividad,
                 )
             else:
                 respuesta = self.agente.responder(texto)
@@ -1621,6 +1647,23 @@ def repl(
             continue
 
         emitido = False
+        estado_indicador = "libre"
+
+        def _limpiar_indicador(*, cerrar: bool = False) -> None:
+            nonlocal estado_indicador
+            if estado_indicador == "visible":
+                sys.stderr.write("\r" + " " * len(_TEXTO_ACTIVIDAD) + "\r")
+                sys.stderr.flush()
+            if cerrar or estado_indicador == "visible":
+                estado_indicador = "cerrado" if cerrar else "libre"
+
+        def _on_actividad_stderr() -> None:
+            nonlocal estado_indicador
+            if estado_indicador != "libre":
+                return
+            sys.stderr.write(_TEXTO_ACTIVIDAD)
+            sys.stderr.flush()
+            estado_indicador = "visible"
 
         def _on_chunk_custom(delta: str) -> None:
             nonlocal emitido
@@ -1631,6 +1674,7 @@ def repl(
         def _on_chunk_stdout(delta: str) -> None:
             nonlocal emitido
             if delta:
+                _limpiar_indicador(cerrar=True)
                 sys.stdout.write(delta)
                 sys.stdout.flush()
                 emitido = True
@@ -1643,15 +1687,21 @@ def repl(
         else:
             on_chunk_cb = None
 
+        kwargs_stream: dict[str, Any] = {"on_chunk": on_chunk_cb}
+        if usar_stdout_stream and _acepta_on_actividad(ctx.procesar_stream):
+            kwargs_stream["on_actividad"] = _on_actividad_stderr
+
         try:
-            respuesta = ctx.procesar_stream(texto, on_chunk=on_chunk_cb)
+            respuesta = ctx.procesar_stream(texto, **kwargs_stream)
         except ErrorLLM as e:
+            _limpiar_indicador()
             if emitido and usar_stdout_stream:
                 sys.stdout.write("\n")
                 sys.stdout.flush()
             escribir_linea(f"[error del modelo/endpoint] {e}")
             continue
 
+        _limpiar_indicador()
         if emitido:
             if usar_stdout_stream:
                 sys.stdout.write("\n")

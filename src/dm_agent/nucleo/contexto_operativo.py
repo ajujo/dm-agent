@@ -16,7 +16,10 @@ en curso ahora mismo, recalculado en cada turno a partir de los gestores.
 
 from __future__ import annotations
 
+from typing import Any
+
 from dm_agent.estado.combate import GestorCombateNarrativo
+from dm_agent.estado.gestor import ErrorEstado
 
 _AVISO_PLACEHOLDERS = (
     "Usa estos IDs reales en las herramientas.\n"
@@ -58,4 +61,49 @@ def construir_bloque_contexto_operativo(
             lineas.append(f"- turno actual: {turno_actual.participante_id}")
 
     lineas += ["", _AVISO_PLACEHOLDERS]
+    return "\n".join(lineas)
+
+
+def construir_bloque_personaje_activo(gestor_estado: Any, campaña_id: str) -> str:
+    """Resumen real del personaje activo (id, clase, PG, CA, huecos, inventario propio).
+
+    Devuelve `""` si no hay personaje activo resoluble. Evita rondas de `personaje_obtener_activo`
+    / `ficha_listar` y deja claro que el inventario es lo que el PJ lleva encima, no los
+    objetos de la escena.
+    """
+    pid: str | None = None
+    try:
+        pid = gestor_estado.cargar_estado_partida(campaña_id).personaje_activo_id
+        if not pid:
+            fichas = gestor_estado.listar_fichas(campaña_id)
+            pid = fichas[0] if len(fichas) == 1 else None
+        if not pid:
+            return ""
+        ficha = gestor_estado.cargar_ficha(campaña_id, pid)
+    except (ErrorEstado, OSError, ValueError):
+        return ""
+    lineas = [
+        "PERSONAJE ACTIVO (estado real; no hace falta consultarlo con tools)",
+        "",
+        f"- personaje_id: {ficha.id}",
+        f"- nombre: {ficha.nombre}",
+        f"- clase: {ficha.clase} (nivel {ficha.nivel})",
+        f"- PG: {ficha.hp_actual}/{ficha.hp_max}",
+        f"- CA: {ficha.ca}",
+    ]
+    if ficha.huecos_conjuro_max:
+        lineas.append(
+            f"- huecos de conjuro: {ficha.huecos_conjuro_actual}/{ficha.huecos_conjuro_max}"
+        )
+    else:
+        lineas.append("- huecos de conjuro: ninguno")
+    if ficha.condiciones:
+        lineas.append(f"- condiciones: {', '.join(ficha.condiciones)}")
+    lineas.append("- inventario que lleva encima (los objetos de la escena NO están aquí):")
+    if ficha.inventario:
+        for obj in ficha.inventario:
+            marca = " [equipado]" if obj.equipado else ""
+            lineas.append(f"  - `{obj.id}` {obj.nombre} x{obj.cantidad}{marca}")
+    else:
+        lineas.append("  - (vacío)")
     return "\n".join(lineas)

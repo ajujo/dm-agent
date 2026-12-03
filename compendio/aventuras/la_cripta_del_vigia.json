@@ -17,7 +17,7 @@
           "id": "atrio_en_ruinas",
           "titulo": "Atrio en ruinas",
           "orden": 0,
-          "descripcion": "La lluvia ha erosionado las losas del atrio. Entre columnas partidas, una puerta de bronce con relieves de un vigía dormido cierra el paso a la cripta. Bren, un explorador local, espera junto a un pozo seco y observa las marcas del suelo.",
+          "descripcion": "La lluvia ha erosionado las losas del atrio. Entre columnas partidas, una puerta de bronce cierra el paso a la cripta; en ella hay tallado un bajorrelieve de un vigía dormido (es solo una talla en el metal, no hay ninguna persona dormida aquí). Bren, un explorador local, espera junto a un pozo seco y observa las marcas del suelo.",
           "iluminacion": {
             "nivel": "tenue",
             "descripcion": "La luz gris del atardecer entra por el techo derruido.",
@@ -63,7 +63,7 @@
               "nombre": "Llave de bronce",
               "descripcion": "Una llave corta con la cabeza en forma de ojo, oculta bajo una losa suelta.",
               "tipo": "llave",
-              "visibilidad": "jugador",
+              "visibilidad": "dm",
               "recogible": true
             }
           ],

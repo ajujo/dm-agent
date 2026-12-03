@@ -400,14 +400,20 @@ def preparar_aventura_en_sesion(ctx: SesionInteractiva, guion: GuionAventura) ->
     else:
         try:
             estado_m = ctx.gestor.cargar_estado_partida(ctx.campaña_id)
-            if estado_m.personaje_activo_id is None and len(fichas) == 1:
-                _exigir_tool_ok(
-                    ctx.ejecutar_tool_runtime(
-                        "personaje_seleccionar",
-                        {"campaña_id": ctx.campaña_id, "personaje_id": fichas[0]},
-                    ),
-                    "personaje_seleccionar",
+            if not estado_m.personaje_activo_id:
+                pid = (
+                    "pj_heroe"
+                    if "pj_heroe" in fichas
+                    else (fichas[0] if len(fichas) == 1 else None)
                 )
+                if pid is not None:
+                    _exigir_tool_ok(
+                        ctx.ejecutar_tool_runtime(
+                            "personaje_seleccionar",
+                            {"campaña_id": ctx.campaña_id, "personaje_id": pid},
+                        ),
+                        "personaje_seleccionar",
+                    )
         except ErrorEstado:
             pass
 

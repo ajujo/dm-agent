@@ -70,7 +70,12 @@ from dm_agent.herramientas.planificadores_dominio import (
 )
 from dm_agent.herramientas.planificadores_lectura import crear_registro_planificadores_lectura
 from dm_agent.herramientas.registro import HerramientaNoRegistrada
-from dm_agent.llm.cliente import ErrorLLM
+from dm_agent.llm.cliente import ErrorLLM, ErrorRespuestaLLM
+from dm_agent.nucleo.agente import (
+    _MAX_RONDAS_SIN_PROGRESO,
+    _MENSAJE_JSON_TOOL_INVALIDO,
+    _es_error_json_tool_call,
+)
 from dm_agent.nucleo.binding_campana import (
     MOTIVO_RECHAZO_IDENTIDAD,
     _es_id_canonico,
@@ -363,8 +368,20 @@ class TurnoDurable:
         agente.sesion.invalidar_cache()
         tools = agente._tools_para_turno(entrada_usuario)
         messages = agente._messages_base()
+        rondas_sin_progreso = 0
         for iteracion in range(agente.max_iter_turno):
-            resp = agente.cliente.chat(messages, tools=tools)
+            try:
+                resp = agente.cliente.chat(messages, tools=tools)
+            except ErrorRespuestaLLM as err:
+                if not _es_error_json_tool_call(err):
+                    raise
+                rondas_sin_progreso += 1
+                if rondas_sin_progreso >= _MAX_RONDAS_SIN_PROGRESO:
+                    tools = None
+                messages.append(
+                    {"role": "user", "content": _MENSAJE_JSON_TOOL_INVALIDO.format(err=err)}
+                )
+                continue
             if not resp.tiene_tool_calls:
                 content = (resp.content or "").strip()
                 if not content:

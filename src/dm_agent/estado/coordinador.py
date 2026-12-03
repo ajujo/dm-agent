@@ -3436,7 +3436,7 @@ def personaje_seleccionado_aplicado(u: TurnoPendiente) -> str | None:
     estados = {efecto.effect_seq: str(efecto.estado) for efecto in efectos_de(u)}
     elegibles: list[ToolInvocationPlan] = []
     for plan in u.tool_plans:
-        if plan.tool != "personaje.seleccionar":
+        if plan.tool not in ("personaje.seleccionar", "personaje_seleccionar"):
             continue
         seqs = {plan.effect_seq_base, plan.tool_result_effect_seq, *plan.efectos_previstos}
         if all(estados.get(seq) == Clasificacion.APPLIED.value for seq in seqs):

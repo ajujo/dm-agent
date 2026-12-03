@@ -65,18 +65,27 @@ from collections.abc import Callable, Mapping, Sequence
 from typing import Any
 
 from dm_agent.estado.combate import GestorCombateNarrativo
+from dm_agent.estado.gestor import ErrorEstado
 from dm_agent.herramientas.registro import HerramientaNoRegistrada, RegistroHerramientas
 from dm_agent.llm.cliente import ClienteLLM, ErrorRespuestaLLM, RespuestaLLM, ToolCall
-from dm_agent.llm.streaming import ChunkTexto, FinRespuesta
+from dm_agent.llm.streaming import ChunkTexto, FinRespuesta, FragmentoToolCall
 from dm_agent.memoria.contexto import ConstructorContextoMemoria
 from dm_agent.memoria.contexto_guion import ConstructorContextoGuion
-from dm_agent.nucleo.contexto_operativo import construir_bloque_contexto_operativo
+from dm_agent.nucleo.barrera_stream import BarreraStream
+from dm_agent.nucleo.contexto_operativo import (
+    construir_bloque_contexto_operativo,
+    construir_bloque_personaje_activo,
+)
 from dm_agent.nucleo.contexto_prompt import (
     PlanContextoSystem,
     SkillsInput,
     validar_invariante_system_unico,
 )
-from dm_agent.nucleo.seleccion_tools import TOOLS_CONDICIONES, seleccionar_tools_para_turno
+from dm_agent.nucleo.seleccion_tools import (
+    TOOLS_CONDICIONES,
+    TOOLS_FALLBACK_NARRATIVO,
+    seleccionar_tools_para_turno,
+)
 from dm_agent.persistencia.sesion import Sesion
 
 _PATRON_TOOL_CALL_SIMULADA = re.compile(
@@ -120,6 +129,22 @@ def _contiene_tool_call_simulada(texto: str) -> bool:
     """
     return bool(_PATRON_TOOL_CALL_SIMULADA.search(texto))
 
+
+def _es_error_json_tool_call(err: ErrorRespuestaLLM) -> bool:
+    msg = str(err).lower()
+    return "tool_call" in msg and ("json" in msg or "objeto" in msg or "argument" in msg)
+
+
+_MENSAJE_JSON_TOOL_INVALIDO = (
+    "La llamada a herramienta anterior tenía argumentos JSON mal formados ({err}). "
+    "Reenvía la llamada con un objeto JSON válido o narra la escena sin llamar a herramientas."
+)
+
+_MAX_RONDAS_SIN_PROGRESO = 2
+_MENSAJE_SIN_PROGRESO_TOOLS = (
+    "Las herramientas fallaron o se repitieron sin resultado. No vuelvas a llamarlas: "
+    "narra la escena con la información disponible y propón al jugador cómo continuar."
+)
 
 _MENSAJE_TOOL_EXPLICITA_NO_EJECUTADA = (
     "El usuario ha pedido explícitamente usar la herramienta {nombre}, pero no la has "
@@ -219,6 +244,7 @@ class AgenteDM:
         campaña_id: str | None = None,
         gestor_combate: GestorCombateNarrativo | None = None,
         skills_activas: SkillsInput = (),
+        gestor_estado: Any | None = None,
     ) -> None:
         self.cliente = cliente
         self.registro = registro
@@ -234,6 +260,7 @@ class AgenteDM:
         # Contexto operativo activo (F6.5-B): solo si hay gestor y campaña.
         self.gestor_combate = gestor_combate
         self.skills_activas = skills_activas
+        self.gestor_estado = gestor_estado
         self.ultimo_prefix_hash: str | None = None
 
     # -- Construcción de messages ---------------------------------------------
@@ -293,9 +320,16 @@ class AgenteDM:
 
     def _bloque_contexto_operativo(self) -> str:
         """Bloque de contexto operativo activo (F6.5-B), o "" si no procede."""
-        if self.gestor_combate is None or not self.campaña_id:
+        if not self.campaña_id:
             return ""
-        return construir_bloque_contexto_operativo(self.gestor_combate, self.campaña_id)
+        partes: list[str] = []
+        if self.gestor_combate is not None:
+            partes.append(construir_bloque_contexto_operativo(self.gestor_combate, self.campaña_id))
+        if self.gestor_estado is not None:
+            personaje = construir_bloque_personaje_activo(self.gestor_estado, self.campaña_id)
+            if personaje:
+                partes.append(personaje)
+        return "\n\n".join(partes)
 
     # -- Ejecución de una tool call -------------------------------------------
 
@@ -354,13 +388,35 @@ class AgenteDM:
         if nombres_relevantes is None:
             # G1: el fallback genérico nunca expone condiciones_*; se requiere
             # intención mecánica explícita reconocida por el router.
-            seleccionadas = [t for t in todas if t["function"]["name"] not in TOOLS_CONDICIONES]
+            if self._hay_guion_activo():
+                seleccionadas = [
+                    t for t in todas if t["function"]["name"] in TOOLS_FALLBACK_NARRATIVO
+                ]
+            else:
+                seleccionadas = [t for t in todas if t["function"]["name"] not in TOOLS_CONDICIONES]
         else:
             seleccionadas = [t for t in todas if t["function"]["name"] in nombres_relevantes]
         if self.debug:
             nombres = [t["function"]["name"] for t in seleccionadas]
             print(f"[debug] tools expuestas: {', '.join(nombres) if nombres else '(ninguna)'}")
         return seleccionadas or None
+
+    def _hay_guion_activo(self) -> bool:
+        if self.constructor_guion is None or not self.campaña_id:
+            return False
+        try:
+            return self.constructor_guion.contexto_dm(self.campaña_id) is not None
+        except (ErrorEstado, OSError, ValueError):
+            return False
+
+    def _registrar_usuario_idempotente(self, entrada_usuario: str) -> None:
+        """Evita duplicar la línea `user` al reintentar un turno interrumpido por error."""
+        historial = self.sesion.historial()
+        if historial:
+            ultimo = historial[-1]
+            if ultimo.get("tipo") == "user" and ultimo.get("content") == entrada_usuario:
+                return
+        self.sesion.registrar_usuario(entrada_usuario)
 
     def _mensaje_correctivo_tool_explicita(self, tool_pendiente: str) -> str:
         mensaje = _MENSAJE_TOOL_EXPLICITA_NO_EJECUTADA.format(nombre=tool_pendiente)
@@ -381,8 +437,12 @@ class AgenteDM:
         messages: list[dict[str, Any]],
         tool_calls_ejecutadas: set[tuple[str, str]],
         nombres_tools_ejecutadas: set[str],
-    ) -> None:
-        """Reinyecta `tool_calls`, ejecuta tools nuevas y añade mensajes `role='tool'`."""
+    ) -> bool:
+        """Reinyecta `tool_calls`, ejecuta tools nuevas y añade mensajes `role='tool'`.
+
+        Devuelve `True` si alguna tool se ejecutó con éxito en esta ronda.
+        """
+        progreso = False
         messages.append(
             {
                 "role": "assistant",
@@ -424,6 +484,7 @@ class AgenteDM:
             self.sesion.registrar_tool_call(tc.nombre_api, tc.argumentos)
             resultado, ok = self._ejecutar_tool_call(tc)
             nombres_tools_ejecutadas.add(tc.nombre_api)
+            progreso = progreso or ok
             self.sesion.registrar_tool_result(tc.nombre_api, resultado, ok=ok)
             if self.debug:
                 print(f"[debug] tool {tc.nombre_api}({tc.argumentos}) -> ok={ok} {resultado}")
@@ -435,11 +496,12 @@ class AgenteDM:
                     "content": json.dumps(resultado, ensure_ascii=False),
                 }
             )
+        return progreso
 
     # -- Turno completo --------------------------------------------------------
 
     def responder(self, entrada_usuario: str) -> str:
-        self.sesion.registrar_usuario(entrada_usuario)
+        self._registrar_usuario_idempotente(entrada_usuario)
         messages = self._messages_base()
         tools = self._tools_para_turno(entrada_usuario)
         nombres_expuestos = [t["function"]["name"] for t in (tools or [])]
@@ -448,9 +510,21 @@ class AgenteDM:
         # (nombre_api, argumentos_json_normalizados) ya ejecutados en este turno (F6.3-A).
         tool_calls_ejecutadas: set[tuple[str, str]] = set()
         nombres_tools_ejecutadas: set[str] = set()
+        rondas_sin_progreso = 0
 
         for _ in range(self.max_iter_turno):
-            resp = self.cliente.chat(messages, tools=tools)
+            try:
+                resp = self.cliente.chat(messages, tools=tools)
+            except ErrorRespuestaLLM as err:
+                if not _es_error_json_tool_call(err):
+                    raise
+                rondas_sin_progreso += 1
+                if rondas_sin_progreso >= _MAX_RONDAS_SIN_PROGRESO:
+                    tools = None
+                messages.append(
+                    {"role": "user", "content": _MENSAJE_JSON_TOOL_INVALIDO.format(err=err)}
+                )
+                continue
 
             if not resp.tiene_tool_calls:
                 content = resp.content or ""
@@ -505,9 +579,13 @@ class AgenteDM:
                 self.sesion.registrar_asistente(content)
                 return content
 
-            self._ejecutar_ronda_tools(
+            progreso = self._ejecutar_ronda_tools(
                 resp, messages, tool_calls_ejecutadas, nombres_tools_ejecutadas
             )
+            rondas_sin_progreso = 0 if progreso else rondas_sin_progreso + 1
+            if rondas_sin_progreso >= _MAX_RONDAS_SIN_PROGRESO and tools is not None:
+                tools = None
+                messages.append({"role": "user", "content": _MENSAJE_SIN_PROGRESO_TOOLS})
 
         # Se alcanzó el límite de iteraciones sin respuesta final.
         aviso = (
@@ -521,19 +599,21 @@ class AgenteDM:
         self,
         entrada_usuario: str,
         on_chunk: Callable[[str], None] | None = None,
+        on_actividad: Callable[[], None] | None = None,
     ) -> str:
-        """Ejecuta el turno en streaming SSE con barrera mecánica estricta (DM-13).
+        """Ejecuta el turno en streaming SSE con barrera mecánica (DM-13 / DM-18b).
 
-        Mientras haya tools activas para el turno (`tools is not None`), los
-        chunks de texto se retienen en buffer hasta confirmar ausencia de
-        `tool_calls` y de pseudo-calls; solo entonces se entregan a `on_chunk`.
+        Con tools activas el texto se retiene solo mientras haya ambigüedad de
+        `tool_calls`/pseudo-calls (`BarreraStream`); en cuanto la ronda es claramente
+        narrativa se vuelca el buffer y los deltas siguientes salen en vivo a `on_chunk`.
+        `on_actividad` se invoca al empezar cada ronda de herramientas.
         """
 
         def _emitir(texto: str) -> None:
             if on_chunk is not None and texto:
                 on_chunk(texto)
 
-        self.sesion.registrar_usuario(entrada_usuario)
+        self._registrar_usuario_idempotente(entrada_usuario)
         messages = self._messages_base()
         tools = self._tools_para_turno(entrada_usuario)
         nombres_expuestos = [t["function"]["name"] for t in (tools or [])]
@@ -542,29 +622,48 @@ class AgenteDM:
         tool_calls_ejecutadas: set[tuple[str, str]] = set()
         nombres_tools_ejecutadas: set[str] = set()
 
+        rondas_sin_progreso = 0
+
         for _ in range(self.max_iter_turno):
-            emitir_en_vivo = tools is None
-            emitido_en_vivo = False
-            chunks_buffer: list[str] = []
+            barrera = BarreraStream(
+                en_vivo=tools is None, es_pseudo_call=_contiene_tool_call_simulada
+            )
             resp: RespuestaLLM | None = None
 
-            for evento in self.cliente.chat_stream(messages, tools=tools):
-                if isinstance(evento, ChunkTexto):
-                    if emitir_en_vivo:
-                        _emitir(evento.delta)
-                        emitido_en_vivo = True
-                    else:
-                        chunks_buffer.append(evento.delta)
-                elif isinstance(evento, FinRespuesta):
-                    resp = evento.respuesta
+            try:
+                for evento in self.cliente.chat_stream(messages, tools=tools):
+                    if isinstance(evento, ChunkTexto):
+                        _emitir(barrera.texto(evento.delta))
+                    elif isinstance(evento, FragmentoToolCall):
+                        barrera.bloquear()
+                    elif isinstance(evento, FinRespuesta):
+                        resp = evento.respuesta
+            except ErrorRespuestaLLM as err:
+                if not _es_error_json_tool_call(err) or barrera.emitido:
+                    raise
+                rondas_sin_progreso += 1
+                if rondas_sin_progreso >= _MAX_RONDAS_SIN_PROGRESO:
+                    tools = None
+                messages.append(
+                    {"role": "user", "content": _MENSAJE_JSON_TOOL_INVALIDO.format(err=err)}
+                )
+                continue
+            emitido_en_vivo = barrera.emitido
+            chunks_buffer = barrera.chunks_retenidos
 
             if resp is None:
                 raise ErrorRespuestaLLM("el flujo SSE terminó sin evento FinRespuesta")
 
             if resp.tiene_tool_calls:
-                self._ejecutar_ronda_tools(
+                if on_actividad is not None:
+                    on_actividad()
+                progreso = self._ejecutar_ronda_tools(
                     resp, messages, tool_calls_ejecutadas, nombres_tools_ejecutadas
                 )
+                rondas_sin_progreso = 0 if progreso else rondas_sin_progreso + 1
+                if rondas_sin_progreso >= _MAX_RONDAS_SIN_PROGRESO and tools is not None:
+                    tools = None
+                    messages.append({"role": "user", "content": _MENSAJE_SIN_PROGRESO_TOOLS})
                 continue
 
             content = "" if resp.finish_reason == "tool_calls" else (resp.content or "")

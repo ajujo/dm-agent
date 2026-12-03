@@ -406,3 +406,61 @@ def test_agente_integra_plan_contexto_system_cache_friendly_y_f651(tmp_path: Pat
     assert sys_t1.startswith(plan.prefijo_estable)
     assert sys_t2.startswith(plan.prefijo_estable)
     assert "Verja" in sys_t2
+
+
+def test_streaming_emite_chunks_progresivos_durante_narracion_con_tools(tmp_path: Path) -> None:
+    registro = RegistroHerramientas()
+    registro.registrar(crear_tool_dados())
+
+    narracion = (
+        "La lluvia golpea las losas del atrio mientras Bren observa las sombras "
+        "junto a la puerta de bronce."
+    )
+    paquetes = _paquetes_sse_texto(narracion, tamano=15)
+    traza: list[str] = []
+    cliente, peticiones = _cliente_sse_secuencia([paquetes], traza=traza)
+    sesion = Sesion.crear(tmp_path / "sesiones", id="s-progresivo")
+    agente = AgenteDM(cliente, registro, sesion, system_prompt="SYSTEM-DM")
+
+    recibidos: list[str] = []
+
+    def on_chunk(delta: str) -> None:
+        recibidos.append(delta)
+        traza.append(f"chunk:{len(recibidos)}")
+
+    salida = agente.responder_stream("Observo el atrio.", on_chunk=on_chunk)
+
+    assert salida == narracion
+    assert "".join(recibidos) == narracion
+    assert len(recibidos) >= 3
+    assert len(peticiones) == 1
+    # El primer chunk (volcado del umbral) y los siguientes se emiten antes de terminar el stream.
+    ultimo_net = f"net:{len(paquetes) - 1}"
+    assert traza.index("chunk:1") < traza.index(ultimo_net)
+    assert traza.index(f"chunk:{len(recibidos)}") < traza.index(ultimo_net)
+
+
+def test_agente_recupera_json_mal_formado_en_tool_call_stream(tmp_path: Path) -> None:
+    registro = RegistroHerramientas()
+    registro.registrar(crear_tool_dados())
+
+    sse_args_rotos = [
+        (
+            b'data: {"choices":[{"delta":{"tool_calls":[{"index":0,"id":"c1",'
+            b'"function":{"name":"dados_tirar","arguments":"{rota"}}]},"finish_reason":"tool_calls"}]}\n'
+        ),
+        b"data: [DONE]\n",
+    ]
+    cliente, peticiones = _cliente_sse_secuencia(
+        [sse_args_rotos, _paquetes_por_linea("texto_simple.sse")]
+    )
+    sesion = Sesion.crear(tmp_path / "sesiones", id="s-json-roto")
+    agente = AgenteDM(cliente, registro, sesion, system_prompt="SYSTEM-DM")
+
+    recibidos: list[str] = []
+    salida = agente.responder_stream("Tira un dado", on_chunk=recibidos.append)
+
+    assert salida == "Hola mundo."
+    assert recibidos == ["Hola", " mundo", "."]
+    assert len(peticiones) == 2
+    assert [ev["tipo"] for ev in sesion.historial()] == ["user", "assistant"]
