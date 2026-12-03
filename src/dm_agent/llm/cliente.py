@@ -4,14 +4,15 @@ Diseñado para hablar con endpoints OpenAI-compatible locales (vLLM, MLX-LM,
 LM Studio, llama.cpp server, Open WebUI…). No usa el SDK `openai` ni `litellm`
 (ver ADR-0004).
 
-Alcance F2.1:
+Alcance F2.1 / DM-13:
 - Carga de configuración (`modelos.json`, `perfiles.json`, `proyecto.json`).
 - Resolución de perfil → endpoint.
 - `chat()` no-streaming, con o sin `tools`.
+- `chat_stream()` streaming SSE OpenAI-compatible sobre `httpx.stream` y `dm_agent.llm.streaming`.
 - Parseo de `tool_calls` SIN ejecutarlas (eso es trabajo del agent loop / registro).
-- `stream=True` queda diseñado pero lanza `NotImplementedError` (será F2.2+).
+- `chat(..., stream=True)` sigue lanzando `NotImplementedError` para preservar el contrato síncrono.
 
-Decisiones técnicas (F2.1):
+Decisiones técnicas (F2.1 / DM-13):
 - Los `arguments` de un tool_call llegan como string JSON en la API OpenAI.
   El cliente los parsea a `dict` (`ToolCall.argumentos`) y conserva el string
   original en `ToolCall.argumentos_json`. Si el JSON es inválido → `ErrorRespuestaLLM`.
@@ -19,13 +20,13 @@ Decisiones técnicas (F2.1):
   `dados_tirar`); el cliente NO lo traduce a nombre interno: eso lo hace
   `RegistroHerramientas.dispatch_api()` aguas abajo.
 - Cualquier respuesta HTTP no-2xx o fallo de conexión → `ErrorConexionLLM`.
-- Cualquier cuerpo 2xx que no encaje en el contrato esperado → `ErrorRespuestaLLM`.
+- Cualquier cuerpo 2xx o flujo SSE que no encaje en el contrato esperado → `ErrorRespuestaLLM`.
 """
 
 from __future__ import annotations
 
 import json
-from collections.abc import Sequence
+from collections.abc import Iterator, Sequence
 from pathlib import Path
 from typing import Any
 
@@ -34,6 +35,7 @@ from pydantic import BaseModel, ConfigDict, Field
 
 from dm_agent.config.entorno import resolver_api_key
 from dm_agent.config.validacion import _endpoint_parece_cloud
+from dm_agent.llm.streaming import AcumuladorStreamLLM, ErrorSSE, EventoStreamLLM
 
 # --- Errores tipados ----------------------------------------------------------
 
@@ -243,6 +245,13 @@ class ClienteLLM:
             headers["Authorization"] = f"Bearer {self._api_key}"
         return headers
 
+    def _sanear_detalle(self, exc: Exception) -> str:
+        """Oculta `_api_key` de mensajes de error de red antes de exponerlos."""
+        texto = str(exc)
+        if self._api_key:
+            return texto.replace(self._api_key, "***")
+        return texto
+
     def _construir_payload(
         self,
         messages: Sequence[MensajeChat | dict[str, Any]],
@@ -301,13 +310,66 @@ class ClienteLLM:
             resp = self._http_client.post(self.url_chat, json=payload, headers=self._headers())
         except httpx.RequestError as e:
             # No incluimos headers (podrían llevar la API key) en el mensaje.
-            detalle = str(e).replace(self._api_key, "***") if self._api_key else str(e)
-            raise ErrorConexionLLM(f"fallo de conexión con {self.url_chat}: {detalle}") from e
+            raise ErrorConexionLLM(
+                f"fallo de conexión con {self.url_chat}: {self._sanear_detalle(e)}"
+            ) from e
 
         if resp.status_code >= 400:
             raise ErrorConexionLLM(f"endpoint respondió HTTP {resp.status_code} en {self.url_chat}")
 
         return self._parsear_respuesta(resp)
+
+    def chat_stream(
+        self,
+        messages: Sequence[MensajeChat | dict[str, Any]],
+        *,
+        tools: list[dict[str, Any]] | None = None,
+        tool_choice: Any | None = None,
+        temperature: float | None = None,
+        max_tokens: int | None = None,
+    ) -> Iterator[EventoStreamLLM]:
+        """Ejecuta una petición streaming SSE (`/chat/completions` con `stream=True`)."""
+        payload = self._construir_payload(
+            messages,
+            tools=tools,
+            tool_choice=tool_choice,
+            temperature=temperature,
+            max_tokens=max_tokens,
+            stream=True,
+        )
+        acumulador = AcumuladorStreamLLM()
+
+        try:
+            with self._http_client.stream(
+                "POST",
+                self.url_chat,
+                json=payload,
+                headers=self._headers(),
+            ) as resp:
+                if resp.status_code >= 400:
+                    raise ErrorConexionLLM(
+                        f"endpoint respondió HTTP {resp.status_code} en {self.url_chat}"
+                    )
+
+                for linea in resp.iter_lines():
+                    texto = linea.strip()
+                    if texto.startswith("data:") and texto[len("data:") :].strip() == "[DONE]":
+                        break
+                    try:
+                        eventos = acumulador.alimentar_linea(linea)
+                    except ErrorSSE as e:
+                        raise ErrorRespuestaLLM(f"flujo SSE inválido: {e}") from e
+                    yield from eventos
+        except httpx.RequestError as e:
+            raise ErrorConexionLLM(
+                f"fallo de conexión con {self.url_chat}: {self._sanear_detalle(e)}"
+            ) from e
+
+        try:
+            fin = acumulador.finalizar()
+        except ErrorSSE as e:
+            raise ErrorRespuestaLLM(f"flujo SSE inválido: {e}") from e
+        yield fin
 
     # -- Parseo ---------------------------------------------------------------
 
