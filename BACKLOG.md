@@ -130,9 +130,9 @@ Tareas pequeñas y atómicas (aisladas a rutas disjuntas por ronda), ordenadas p
   - **Alcance exacto:** Crear `herramientas/conjuros.py` (`conjuros.listar`, `conjuros.lanzar` soportando cantrips, ataques, salvaciones, curación y buffs sobre `CombateNarrativo`/`Ficha`) y `herramientas/progresion.py` (`progresion.estado`, `progresion.subir_nivel` bloqueado si hay aventura activa), ambos con cálculo puro + planificadores R1-05; extender `hp_xp.aplicar_descanso` para restaurar huecos diarios en descanso largo (y parámetro opcional `usar_dado_golpe: bool = False` en descanso corto sin alterar el default); actualizar `personaje/markdown.py` para proyectar oro, huecos y rasgos.
   - **Verificación:** `make check-fast TESTS="tests/test_tools_conjuros.py tests/test_tools_progresion.py tests/test_hp_xp*.py tests/test_personaje*.py" && ruff format --check src tests scripts`
 
-- [ ] **DM-10 — Cableado central de tools R4 (`planificadores`, `bucle`, `seleccion_tools`) y gate Oleada 1**
+- [x] **DM-10 — Cableado central de tools R4 (`planificadores`, `bucle`, `seleccion_tools`) y gate Oleada 1**
   - **Oleada:** Oleada 1 (Ronda 4 — Cierre)
-  - **Estado:** `READY_FOR_MERGE` (`feat/dm-10-cableado-r4-gate`)
+  - **Estado:** `DONE` (`618b5da`, fusionado en `main`)
   - **Agente/Modelo:** `Antigravity (Gemini 4 Neon High / poteto-mode)`
   - **Rama sugerida:** `feat/dm-10-cableado-r4-gate`
   - **ALLOWED_DIR:** `src/dm_agent/herramientas/planificadores.py,src/dm_agent/herramientas/planificadores_lectura.py,src/dm_agent/herramientas/equipo.py,src/dm_agent/nucleo/bucle.py,src/dm_agent/nucleo/seleccion_tools.py`
@@ -196,13 +196,14 @@ Tareas pequeñas y atómicas (aisladas a rutas disjuntas por ronda), ordenadas p
 
 - [ ] **DM-14 — Integración de streaming en `SesionInteractiva`/`cli.py` y gate Oleada 2**
   - **Oleada:** Oleada 2 (Ronda 3 — Cierre)
-  - **Estado:** `TODO`
+  - **Estado:** `READY_FOR_MERGE` (`feat/dm-14-streaming-cli-gate`)
   - **Agente/Modelo:** `Antigravity (Gemini 4 Neon High / poteto-mode)`
   - **Rama sugerida:** `feat/dm-14-streaming-cli-gate`
   - **ALLOWED_DIR:** `src/dm_agent/nucleo/bucle.py,src/dm_agent/cli.py`
   - **Dependencias:** `DM-10`, `DM-12B`, `DM-13`
   - **Alcance exacto:** Cablear streaming progresivo en `SesionInteractiva` y `cli.py` (`--stream` activo por defecto en sesión interactiva, `--no-stream` para desactivar), compatible con `TurnoDurable` y validado con mocks contra perfil local y `opencode_deepseek_flash`; cerrar Oleada 2 con gate completo.
   - **Verificación:** `make check PYTEST_ARGS="-n auto -q" && make typecheck && ruff format --check src tests scripts`
+  - **Evidencia:** Rama `feat/dm-14-streaming-cli-gate` (entorno conda `rpg`, Python `3.11.14`): `make check PYTEST_ARGS="-n auto -q" && make typecheck && ruff format --check src tests scripts` → `ruff check .` ok, `4694 passed` (`pytest -n auto -q`, 0 fallos, 0 skips), `check_perfil.py` válido, `check_linea_base.py` válido, `mypy src/dm_agent` ok (135 archivos), `416 files already formatted` (exit `0`).
 
 ---
 

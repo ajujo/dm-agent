@@ -55,6 +55,20 @@ def _crear_parser() -> argparse.ArgumentParser:
         help="Campaña a usar (id registrado). Queda seleccionada para los siguientes arranques.",
     )
     parser.add_argument("--debug", action="store_true", help="Activa la traza de depuración.")
+    grupo_stream = parser.add_mutually_exclusive_group()
+    grupo_stream.add_argument(
+        "--stream",
+        dest="stream",
+        action="store_true",
+        help="Activa el streaming progresivo en consola (por defecto).",
+    )
+    grupo_stream.add_argument(
+        "--no-stream",
+        dest="stream",
+        action="store_false",
+        help="Desactiva el streaming y espera la respuesta completa antes de imprimir.",
+    )
+    parser.set_defaults(stream=True)
     return parser
 
 
@@ -161,7 +175,12 @@ def main(argv: list[str] | None = None) -> int:
     # ventana en vez de abrir un segundo `try` para no duplicar el manejo de error. `SesionInteractiva`
     # **no** imprime y `cli.py` **no** resuelve (I-6).
     try:
-        ctx = SesionInteractiva(perfil=args.perfil, debug=args.debug, campaña=args.campaña)
+        ctx = SesionInteractiva(
+            perfil=args.perfil,
+            debug=args.debug,
+            campaña=args.campaña,
+            stream=args.stream,
+        )
         if args.continuar:
             print(ctx.continuar_ultima())
         else:

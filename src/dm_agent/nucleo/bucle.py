@@ -24,9 +24,9 @@ from __future__ import annotations
 
 import json
 import sys
-from collections.abc import Callable
+from collections.abc import Callable, Sequence
 from pathlib import Path
-from typing import Any
+from typing import Any, cast
 
 from dm_agent.esquemas.combate import CombateNarrativo
 from dm_agent.esquemas.seleccion_campana import CampañaSeleccionada
@@ -60,14 +60,15 @@ from dm_agent.herramientas.reglas import crear_tools_reglas
 from dm_agent.herramientas.resumen import crear_tools_resumen
 from dm_agent.herramientas.sesion import crear_tools_sesion
 from dm_agent.herramientas.turno import TurnoConfirmar
-from dm_agent.llm.cliente import ClienteLLM, ErrorLLM
+from dm_agent.llm.cliente import ClienteLLM, ErrorLLM, ErrorRespuestaLLM, RespuestaLLM
+from dm_agent.llm.streaming import ChunkTexto, FinRespuesta
 from dm_agent.memoria.cierre_sesion import CierreSesionNarrativa, ErrorCierre
 from dm_agent.memoria.contexto import ConstructorContextoMemoria
 from dm_agent.memoria.contexto_guion import ConstructorContextoGuion
 from dm_agent.memoria.entidades import GestorEntidadesNarrativas
 from dm_agent.memoria.narrativa import GestorMemoriaNarrativa
 from dm_agent.memoria.resumen import ResumidorNarrativo
-from dm_agent.nucleo.agente import AgenteDM
+from dm_agent.nucleo.agente import AgenteDM, _contiene_tool_call_simulada
 from dm_agent.nucleo.binding_campana import validar_binding_de_despacho
 from dm_agent.nucleo.mutaciones import transiciones_de_bucle
 from dm_agent.nucleo.turno_durable import ErrorTurnoDurable, TurnoDurable
@@ -220,6 +221,85 @@ def _dir_sesiones(proyecto: dict[str, Any], config_dir: Path) -> Path:
     return _raiz_storage(proyecto, config_dir) / "sesiones"
 
 
+def _soporta_streaming_cliente(cliente: Any) -> bool:
+    return callable(getattr(cliente, "chat_stream", None))
+
+
+def _soporta_streaming_agente(agente: Any) -> bool:
+    if not callable(getattr(agente, "responder_stream", None)):
+        return False
+    cliente = getattr(agente, "cliente", None)
+    return not (cliente is not None and not _soporta_streaming_cliente(cliente))
+
+
+class _AdaptadorClienteStreamDurable:
+    """Adapta `ClienteLLM.chat_stream` al contrato `chat()` de `TurnoDurable` con barrera mecánica."""
+
+    def __init__(self, cliente: Any, *, on_chunk: Callable[[str], None] | None) -> None:
+        self._cliente = cliente
+        self._on_chunk = on_chunk
+        self.emitido = False
+
+    def __getattr__(self, nombre: str) -> Any:
+        return getattr(self._cliente, nombre)
+
+    def _emitir(self, texto: str) -> None:
+        if self._on_chunk is not None and texto:
+            self._on_chunk(texto)
+            self.emitido = True
+
+    def chat(
+        self,
+        messages: Sequence[Any],
+        *,
+        tools: list[dict[str, Any]] | None = None,
+        tool_choice: Any | None = None,
+        temperature: float | None = None,
+        max_tokens: int | None = None,
+        stream: bool = False,
+    ) -> RespuestaLLM:
+        del stream  # El adaptador consume siempre SSE vía `chat_stream`.
+        emitir_en_vivo = tools is None
+        emitido_en_vivo = False
+        chunks_buffer: list[str] = []
+        resp: RespuestaLLM | None = None
+
+        for evento in self._cliente.chat_stream(
+            messages,
+            tools=tools,
+            tool_choice=tool_choice,
+            temperature=temperature,
+            max_tokens=max_tokens,
+        ):
+            if isinstance(evento, ChunkTexto):
+                if emitir_en_vivo and self._on_chunk is not None and evento.delta:
+                    self._emitir(evento.delta)
+                    emitido_en_vivo = True
+                elif evento.delta:
+                    chunks_buffer.append(evento.delta)
+            elif isinstance(evento, FinRespuesta):
+                resp = evento.respuesta
+
+        if resp is None:
+            raise ErrorRespuestaLLM("el flujo SSE terminó sin evento FinRespuesta")
+
+        if resp.tiene_tool_calls or resp.finish_reason == "tool_calls":
+            return resp
+
+        contenido = resp.content or ""
+        if not contenido.strip() or _contiene_tool_call_simulada(contenido):
+            return resp
+
+        if not emitido_en_vivo:
+            if chunks_buffer:
+                for delta in chunks_buffer:
+                    self._emitir(delta)
+            elif contenido:
+                self._emitir(contenido)
+
+        return resp
+
+
 class SesionInteractiva:
     """Tiene todo lo necesario para procesar turnos y gestionar la sesión."""
 
@@ -232,6 +312,7 @@ class SesionInteractiva:
         http_client: Any | None = None,
         storage_dir: Path | None = None,
         campaña: str | None = None,
+        stream: bool = True,
     ) -> None:
         """`storage_dir` es para tests y campañas fuera del proyecto.
 
@@ -255,6 +336,7 @@ class SesionInteractiva:
         self.perfil = perfil or self.proyecto.get("perfil_por_defecto", "rapido")
         self.max_iter = int(self.proyecto.get("max_iter_turno", 8))
         self.debug = debug
+        self.stream = bool(stream)
         self.dir_sesiones = _dir_sesiones(self.proyecto, self.config_dir)
         self._http_client = http_client
 
@@ -730,7 +812,9 @@ class SesionInteractiva:
             self.agente.debug = self.debug
         return f"debug = {'on' if self.debug else 'off'}"
 
-    def procesar(self, texto: str) -> str:
+    def procesar(self, texto: str, *, on_chunk: Callable[[str], None] | None = None) -> str:
+        if getattr(self, "stream", False):
+            return self.procesar_stream(texto, on_chunk=on_chunk)
         if self.agente is None:
             self.nueva_sesion()
         # W9: el turno productivo pasa por la unidad durable cuando hay `M` v2 confirmado
@@ -746,6 +830,34 @@ class SesionInteractiva:
             finally:
                 _invalidar_cache_sesion(self)
         assert self.agente is not None
+        return self.agente.responder(texto)
+
+    def procesar_stream(
+        self,
+        texto: str,
+        *,
+        on_chunk: Callable[[str], None] | None = None,
+    ) -> str:
+        """Procesa un turno en streaming SSE respetando `TurnoDurable` y la barrera mecánica."""
+        if self.agente is None:
+            self.nueva_sesion()
+        turno = self._turno_durable()
+        if turno is not None and turno.disponible():
+            assert self.agente is not None
+            cliente_real = self.agente.cliente
+            if _soporta_streaming_cliente(cliente_real):
+                adaptador = _AdaptadorClienteStreamDurable(cliente_real, on_chunk=on_chunk)
+                self.agente.cliente = cast(ClienteLLM, adaptador)
+            try:
+                return turno.ejecutar_normal(texto)
+            except ErrorTurnoDurable as e:
+                return f"[error de unidad recuperable] {e}"
+            finally:
+                self.agente.cliente = cliente_real
+                _invalidar_cache_sesion(self)
+        assert self.agente is not None
+        if _soporta_streaming_agente(self.agente):
+            return self.agente.responder_stream(texto, on_chunk=on_chunk)
         return self.agente.responder(texto)
 
     def cerrar_sesion(self) -> str:
@@ -1178,22 +1290,24 @@ def repl(
     *,
     leer: Callable[[str], str] | None = None,
     escribir: Callable[[str], None] | None = None,
+    escribir_chunk: Callable[[str], None] | None = None,
 ) -> int:
     """Bucle REPL. `ctx` debe exponer procesar/info_sesion/guardar/
     nueva_sesion/alternar_debug/ejecutar_tool_manual/comando_combate/
     comando_turno/comando_reacciones/comando_ficha/comando_estado (ver
     `SesionInteractiva`).
 
-    `leer`/`escribir` se resuelven en tiempo de llamada (no como defaults
-    capturados) para que sean inyectables y monkeypatcheables en tests."""
+    `leer`/`escribir`/`escribir_chunk` se resuelven en tiempo de llamada (no como
+    defaults capturados) para que sean inyectables y monkeypatcheables en tests."""
+    usar_stdout_stream = escribir is None and escribir_chunk is None
     leer = leer or input
-    escribir = escribir or print
-    escribir("dm-agent — escribe /ayuda para ver los comandos. /salir para terminar.")
+    escribir_linea = escribir or print
+    escribir_linea("dm-agent — escribe /ayuda para ver los comandos. /salir para terminar.")
     while True:
         try:
             entrada = leer("> ")
         except (EOFError, KeyboardInterrupt):
-            escribir("\nHasta la próxima.")
+            escribir_linea("\nHasta la próxima.")
             return 0
 
         # F6.4.1: strip() (no solo lstrip()) antes de comparar contra comandos,
@@ -1204,49 +1318,95 @@ def repl(
             continue
 
         if texto in ("/salir", "/exit", "/quit"):
-            escribir("Hasta la próxima.")
+            escribir_linea("Hasta la próxima.")
             return 0
         if texto == "/ayuda":
-            escribir(_texto_ayuda())
+            escribir_linea(_texto_ayuda())
             continue
         if texto == "/guardar":
-            escribir(ctx.guardar())
+            escribir_linea(ctx.guardar())
             continue
         if texto == "/continuar":
-            escribir(ctx.info_sesion())
+            escribir_linea(ctx.info_sesion())
             continue
         if texto == "/nueva":
-            escribir(ctx.nueva_sesion())
+            escribir_linea(ctx.nueva_sesion())
             continue
         if texto == "/cerrar":
-            escribir(ctx.cerrar_sesion())
+            escribir_linea(ctx.cerrar_sesion())
             continue
         if texto == "/debug":
-            escribir(ctx.alternar_debug())
+            escribir_linea(ctx.alternar_debug())
             continue
         if texto == "/tool" or texto.startswith("/tool "):
-            escribir(ctx.ejecutar_tool_manual(texto[len("/tool") :]))
+            escribir_linea(ctx.ejecutar_tool_manual(texto[len("/tool") :]))
             continue
         if texto == "/combate":
-            escribir(ctx.comando_combate())
+            escribir_linea(ctx.comando_combate())
             continue
         if texto == "/turno":
-            escribir(ctx.comando_turno())
+            escribir_linea(ctx.comando_turno())
             continue
         if texto == "/reacciones":
-            escribir(ctx.comando_reacciones())
+            escribir_linea(ctx.comando_reacciones())
             continue
         if texto == "/ficha":
-            escribir(ctx.comando_ficha())
+            escribir_linea(ctx.comando_ficha())
             continue
         if texto == "/estado":
-            escribir(ctx.comando_estado())
+            escribir_linea(ctx.comando_estado())
             continue
         if texto.startswith("/"):
-            escribir(f"Comando desconocido: {texto}. Usa /ayuda.")
+            escribir_linea(f"Comando desconocido: {texto}. Usa /ayuda.")
             continue
 
+        stream_activo = bool(getattr(ctx, "stream", False)) and callable(
+            getattr(ctx, "procesar_stream", None)
+        )
+        if not stream_activo:
+            try:
+                escribir_linea(ctx.procesar(texto))
+            except ErrorLLM as e:
+                escribir_linea(f"[error del modelo/endpoint] {e}")
+            continue
+
+        emitido = False
+
+        def _on_chunk_custom(delta: str) -> None:
+            nonlocal emitido
+            if delta and escribir_chunk is not None:
+                escribir_chunk(delta)
+                emitido = True
+
+        def _on_chunk_stdout(delta: str) -> None:
+            nonlocal emitido
+            if delta:
+                sys.stdout.write(delta)
+                sys.stdout.flush()
+                emitido = True
+
+        on_chunk_cb: Callable[[str], None] | None
+        if escribir_chunk is not None:
+            on_chunk_cb = _on_chunk_custom
+        elif usar_stdout_stream:
+            on_chunk_cb = _on_chunk_stdout
+        else:
+            on_chunk_cb = None
+
         try:
-            escribir(ctx.procesar(texto))
+            respuesta = ctx.procesar_stream(texto, on_chunk=on_chunk_cb)
         except ErrorLLM as e:
-            escribir(f"[error del modelo/endpoint] {e}")
+            if emitido and usar_stdout_stream:
+                sys.stdout.write("\n")
+                sys.stdout.flush()
+            escribir_linea(f"[error del modelo/endpoint] {e}")
+            continue
+
+        if emitido:
+            if usar_stdout_stream:
+                sys.stdout.write("\n")
+                sys.stdout.flush()
+            if respuesta.startswith("[error de unidad recuperable]"):
+                escribir_linea(respuesta)
+        else:
+            escribir_linea(respuesta)
