@@ -124,14 +124,24 @@ def test_ast_bloques_anotados_con_contexto_guion() -> None:
 
 def test_ast_messages_base_no_pasa_guion_crudo() -> None:
     arbol = ast.parse(_AGENTE.read_text(encoding="utf-8"))
+    clase_agente = next(
+        n for n in ast.walk(arbol) if isinstance(n, ast.ClassDef) and n.name == "AgenteDM"
+    )
     llamadas = [
         n
-        for n in ast.walk(arbol)
+        for n in ast.walk(clase_agente)
         if isinstance(n, ast.Call)
-        and isinstance(n.func, ast.Name)
-        and n.func.id == "construir_mensajes_llm"
+        and (
+            (isinstance(n.func, ast.Name) and n.func.id == "construir_mensajes_llm")
+            or (
+                isinstance(n.func, ast.Attribute)
+                and n.func.attr == "desde_partes"
+                and isinstance(n.func.value, ast.Name)
+                and n.func.value.id == "PlanContextoSystem"
+            )
+        )
     ]
-    assert llamadas, "no se encontró la llamada a construir_mensajes_llm"
+    assert llamadas, "no se encontró la llamada a construir_mensajes_llm/PlanContextoSystem"
     for llamada in llamadas:
         claves = {kw.arg for kw in llamada.keywords}
         assert "bloque_guion" in claves

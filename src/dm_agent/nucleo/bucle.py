@@ -42,9 +42,11 @@ from dm_agent.herramientas.aventura import crear_tools_aventura
 from dm_agent.herramientas.base import CAPACIDAD_INTERNAL, capacidad_de
 from dm_agent.herramientas.combate import crear_tools_combate
 from dm_agent.herramientas.condiciones import crear_tools_condiciones
+from dm_agent.herramientas.conjuros import crear_tools_conjuros
 from dm_agent.herramientas.consecuencia import crear_tool_consecuencia
 from dm_agent.herramientas.dados import crear_tool_dados
 from dm_agent.herramientas.entidades import crear_tools_entidades
+from dm_agent.herramientas.equipo import crear_tools_equipo
 from dm_agent.herramientas.escena import crear_tool_transicionar
 from dm_agent.herramientas.exploracion import crear_tool_exploracion, crear_tool_tirada_habilidad
 from dm_agent.herramientas.ficha import crear_tools_ficha
@@ -52,7 +54,9 @@ from dm_agent.herramientas.hp_xp import crear_tools_hp_xp, estado_vital
 from dm_agent.herramientas.inventario import crear_tools_inventario
 from dm_agent.herramientas.narrativa import crear_tools_narrativa
 from dm_agent.herramientas.personaje import crear_tools_personaje
+from dm_agent.herramientas.progresion import crear_tools_progresion
 from dm_agent.herramientas.registro import HerramientaNoRegistrada, RegistroHerramientas
+from dm_agent.herramientas.reglas import crear_tools_reglas
 from dm_agent.herramientas.resumen import crear_tools_resumen
 from dm_agent.herramientas.sesion import crear_tools_sesion
 from dm_agent.herramientas.turno import TurnoConfirmar
@@ -188,6 +192,16 @@ def _crear_registro(
     registro.registrar(crear_tool_exploracion(memoria_narrativa, gestor))
     registro.registrar(crear_tool_tirada_habilidad(memoria_narrativa, gestor))
     registro.registrar(crear_tool_transicionar(memoria_narrativa, gestor))
+    for tool in crear_tools_reglas(gestor):
+        registro.registrar(tool)
+    for tool in crear_tools_equipo(gestor, registro_eventos, transiciones=transiciones):
+        registro.registrar(tool)
+    for tool in crear_tools_conjuros(
+        gestor, registro_eventos, gestor_combate=combate, transiciones=transiciones
+    ):
+        registro.registrar(tool)
+    for tool in crear_tools_progresion(gestor, registro_eventos, transiciones=transiciones):
+        registro.registrar(tool)
     if transiciones is not None:
         # NK11.8/I-W13: la ÚNICA tool INTERNAL de R1-05 se registra en W8b, ya con el gate
         # presente (`dispatch_api` EXTERNAL la rechaza y `esquemas_disponibles` la omite).

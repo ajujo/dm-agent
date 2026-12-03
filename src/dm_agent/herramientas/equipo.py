@@ -516,7 +516,7 @@ class _ToolEquipoVender(_ToolEquipoBase):
             "personaje_id": {"type": "string"},
             "objeto_id": {"type": "string", "description": "ID del objeto en inventario."},
             "cantidad": {"type": "integer", "minimum": 1, "default": 1},
-            "ratio": {"type": "number", "exclusiveMinimum": 0, "maximum": 1, "default": 0.5},
+            "ratio": {"type": "number", "minimum": 0, "maximum": 1, "default": 0.5},
             "motivo": {"type": "string"},
         },
         "required": ["campaña_id", "personaje_id", "objeto_id"],

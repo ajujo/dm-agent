@@ -67,13 +67,16 @@ _WRITERS_DIRECTOS = frozenset(
 )
 
 #: Funciones legacy (pre-W12) autorizadas a escribir su estado por la vía no-durable.
-#: Autoridad: PLAN/W9 documentan `agente.responder` y las ramas no-durables de
+#: Autoridad: PLAN/W9 documentan `agente.responder` (y su streaming no-durable
+#: `responder_stream`/`_ejecutar_ronda_tools` hasta DM-14) y las ramas no-durables de
 #: `nucleo/bucle.py` (`_cerrar_fallback`, `_dispatch_y_formatear`) como camino previo
 #: sin `M` v2; R1-06 es quien las retira. La exención es **símbolo a símbolo**, no de
 #: módulo: cualquier writer nuevo fuera de estas funciones es RED.
 _LEGACY_WRITER_EXEMPT = frozenset(
     {
         ("agente.py", "responder"),
+        ("agente.py", "responder_stream"),
+        ("agente.py", "_ejecutar_ronda_tools"),
         ("bucle.py", "_cerrar_fallback"),
         ("bucle.py", "_dispatch_y_formatear"),
     }

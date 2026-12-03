@@ -28,9 +28,11 @@ from dm_agent.herramientas.condiciones import (
     crear_planificador_aplicar_condicion,
     crear_planificador_retirar_condicion,
 )
+from dm_agent.herramientas.conjuros import crear_planificador_lanzar_conjuro
 from dm_agent.herramientas.consecuencia import crear_planificador_consecuencia
 from dm_agent.herramientas.dados import crear_planificador_dados
 from dm_agent.herramientas.entidades import crear_planificadores_entidades
+from dm_agent.herramientas.equipo import crear_planificadores_equipo
 from dm_agent.herramientas.escena import crear_planificador_escena
 from dm_agent.herramientas.exploracion import (
     crear_planificador_exploracion,
@@ -60,6 +62,7 @@ from dm_agent.herramientas.personaje import (
     crear_planificador_personaje_crear,
     crear_planificador_personaje_seleccionar,
 )
+from dm_agent.herramientas.progresion import crear_planificador_subir_nivel
 from dm_agent.herramientas.resumen import (
     crear_planificador_resumen_entradas,
     crear_planificador_resumen_texto,
@@ -164,6 +167,17 @@ def crear_registro_planificadores(
     combate_gestor = combate or GestorCombateNarrativo(gestor_estado.raiz)
     for nombre, planificador in crear_planificadores_combate(combate_gestor, gestor_estado).items():
         registro.registrar(nombre, planificador)
+    # -- R4: equipo, conjuros, progresión ----------------------------------------
+    for nombre, planificador in crear_planificadores_equipo(gestor_estado).items():
+        registro.registrar(nombre, planificador)
+    registro.registrar(
+        "conjuros.lanzar",
+        crear_planificador_lanzar_conjuro(gestor_estado, gestor_combate=combate_gestor),
+    )
+    registro.registrar(
+        "progresion.subir_nivel",
+        crear_planificador_subir_nivel(gestor_estado),
+    )
     # -- W9: entidades -----------------------------------------------------------
     ent = entidades or GestorEntidadesNarrativas(gestor_estado.raiz)
     for nombre, planificador in crear_planificadores_entidades(ent).items():

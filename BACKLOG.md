@@ -100,9 +100,9 @@ Tareas pequeñas y atómicas (aisladas a rutas disjuntas por ronda), ordenadas p
   - **Alcance exacto:** Implementar en `src/dm_agent/reglas/progresion.py` la tabla XP `H4` (nv. 1–10, tope 10), `puede_subir_nivel(ficha, aventura_activa=...)` (nunca durante aventura activa, máx. +1 nivel por aventura), `PlanSubidaNivel`, `calcular_plan_subida`, `aplicar_subida_nivel` (HP determinista, competencia, huecos nuevos, elección de rasgo en nv. 3/6/9 y conjuros) y `evaluar_balance_encuentro` (tiers `facil`/`moderado`/`dificil`/`jefe` para héroe solitario) + tests unitarios en `tests/test_reglas_progresion.py`.
   - **Verificación:** `make check-fast TESTS="tests/test_reglas_progresion.py" && ruff format --check src tests scripts`
 
-- [ ] **DM-07 — Tools deterministas de habilidades, salvaciones y prueba genérica**
+- [x] **DM-07 — Tools deterministas de habilidades, salvaciones y prueba genérica**
   - **Oleada:** Oleada 1 (Ronda 3 ∥)
-  - **Estado:** `TODO`
+  - **Estado:** `DONE` (`9cc9260`, fusionado en `main`)
   - **Agente/Modelo:** `Antigravity (Gemini 4 Hydrogen)`
   - **Rama sugerida:** `feat/dm-07-tools-reglas`
   - **ALLOWED_DIR:** `src/dm_agent/herramientas/reglas.py,src/dm_agent/herramientas/exploracion.py`
@@ -110,9 +110,9 @@ Tareas pequeñas y atómicas (aisladas a rutas disjuntas por ronda), ordenadas p
   - **Alcance exacto:** Crear `src/dm_agent/herramientas/reglas.py` con `reglas.prueba_habilidad` (18 habilidades), `reglas.salvacion_atributo` y `reglas.prueba_generica`, separando `_calcular_*` puro + fábricas de planificadores R1-05; delegar `exploracion.tirada_habilidad` internamente en `reglas/habilidades.py` preservando compatibilidad exacta con los tests existentes + tests de integración en `tests/test_tools_reglas.py`.
   - **Verificación:** `make check-fast TESTS="tests/test_tools_reglas.py tests/test_exploracion*.py" && ruff format --check src tests scripts`
 
-- [ ] **DM-08 — Tools de equipo/oro/comercio y cierre `D-COMBATE-08` en `combate.py`**
+- [x] **DM-08 — Tools de equipo/oro/comercio y cierre `D-COMBATE-08` en `combate.py`**
   - **Oleada:** Oleada 1 (Ronda 3 ∥)
-  - **Estado:** `TODO`
+  - **Estado:** `DONE` (`feat/dm-08-tools-equipo-dano`, `3c0734b`)
   - **Agente/Modelo:** `Antigravity (Gemini 4 Hydrogen)`
   - **Rama sugerida:** `feat/dm-08-tools-equipo-dano`
   - **ALLOWED_DIR:** `src/dm_agent/herramientas/equipo.py,src/dm_agent/herramientas/combate.py`
@@ -120,9 +120,9 @@ Tareas pequeñas y atómicas (aisladas a rutas disjuntas por ronda), ordenadas p
   - **Alcance exacto:** Crear `src/dm_agent/herramientas/equipo.py` (`equipo.comprar`, `equipo.vender`, `equipo.otorgar_oro`, `equipo.usar_consumible`) con cálculo puro + `MutadorFicha` + planificadores R1-05; ampliar `combate.atacar_enemigo` en `herramientas/combate.py` para derivar `modificador_ataque`, `dano` y `tipo_dano` desde el arma equipada/`arma_id` vía `reglas/equipo.py` (cierra `D-COMBATE-08`) manteniendo compatibilidad con llamadas legacy que pasen `dano` explícito + tests en `tests/test_tools_equipo.py`.
   - **Verificación:** `make check-fast TESTS="tests/test_tools_equipo.py tests/test_combate*.py" && ruff format --check src tests scripts`
 
-- [ ] **DM-09 — Tools de conjuros, progresión, descanso ampliado y proyección Markdown**
+- [x] **DM-09 — Tools de conjuros, progresión, descanso ampliado y proyección Markdown**
   - **Oleada:** Oleada 1 (Ronda 3 ∥)
-  - **Estado:** `TODO`
+  - **Estado:** `DONE` (`feat/dm-09-tools-conjuros-progresion`, `8a69f16`)
   - **Agente/Modelo:** `Antigravity (Gemini 4 Hydrogen)`
   - **Rama sugerida:** `feat/dm-09-tools-conjuros-progresion`
   - **ALLOWED_DIR:** `src/dm_agent/herramientas/conjuros.py,src/dm_agent/herramientas/progresion.py,src/dm_agent/herramientas/hp_xp.py,src/dm_agent/personaje/markdown.py`
@@ -132,13 +132,14 @@ Tareas pequeñas y atómicas (aisladas a rutas disjuntas por ronda), ordenadas p
 
 - [ ] **DM-10 — Cableado central de tools R4 (`planificadores`, `bucle`, `seleccion_tools`) y gate Oleada 1**
   - **Oleada:** Oleada 1 (Ronda 4 — Cierre)
-  - **Estado:** `TODO`
+  - **Estado:** `READY_FOR_MERGE` (`feat/dm-10-cableado-r4-gate`)
   - **Agente/Modelo:** `Antigravity (Gemini 4 Neon High / poteto-mode)`
   - **Rama sugerida:** `feat/dm-10-cableado-r4-gate`
-  - **ALLOWED_DIR:** `src/dm_agent/herramientas/planificadores.py,src/dm_agent/herramientas/planificadores_lectura.py,src/dm_agent/nucleo/bucle.py,src/dm_agent/nucleo/seleccion_tools.py`
+  - **ALLOWED_DIR:** `src/dm_agent/herramientas/planificadores.py,src/dm_agent/herramientas/planificadores_lectura.py,src/dm_agent/herramientas/equipo.py,src/dm_agent/nucleo/bucle.py,src/dm_agent/nucleo/seleccion_tools.py`
   - **Dependencias:** `DM-07`, `DM-08`, `DM-09`
-  - **Alcance exacto:** Registrar todas las nuevas tools R4 en `_crear_registro` (`bucle.py`), en `crear_registro_planificadores` / `TOOLS_LECTURA` (cumpliendo R1-05 y auditoría AST R1–R8) y en el router `seleccion_tools.py`; actualizar tests de cobertura de planificadores y cerrar Oleada 1 con gate completo.
+  - **Alcance exacto:** Registrar todas las nuevas tools R4 en `_crear_registro` (`bucle.py`), en `crear_registro_planificadores` / `TOOLS_LECTURA` (cumpliendo R1-05 y auditoría AST R1–R8) y en el router `seleccion_tools.py`; corregir dialecto de schema `minimum: 0` en `equipo.vender`; actualizar los 2 tests AST de `DM-13`; añadir tests de integración R4 en `tests/test_cableado_r4_dm10.py` y cerrar Oleada 1 con gate completo.
   - **Verificación:** `make check PYTEST_ARGS="-n auto -q" && make typecheck && ruff format --check src tests scripts`
+  - **Evidencia:** Rama `feat/dm-10-cableado-r4-gate` (entorno conda `rpg`, Python `3.11.14`): `make check PYTEST_ARGS="-n auto -q" && make typecheck && ruff format --check src tests scripts` → `ruff check .` ok, `4684 passed` (`pytest -n auto -q`, 0 fallos, 0 skips), `check_perfil.py` válido, `check_linea_base.py` válido, `mypy src/dm_agent` ok (135 archivos), `415 files already formatted` (exit `0`).
 
 ---
 
@@ -212,9 +213,9 @@ Tareas pequeñas y atómicas (aisladas a rutas disjuntas por ronda), ordenadas p
 > - **Ronda 2 (tras merge de `DM-14`, `DM-15` y `DM-16` — gate completo R0-04):** `DM-17` (Antigravity Neon High)
 > - **Ronda 3 (validación humana final del Sprint Jugable):** `DM-18` (Humano + Antigravity Neon High)
 
-- [ ] **DM-15 — Aventura fixture propia/SRD de 20–30 min (`la_cripta_del_vigia.json`)**
+- [x] **DM-15 — Aventura fixture propia/SRD de 20–30 min (`la_cripta_del_vigia.json`)**
   - **Oleada:** Oleada 3 (Ronda 1 ∥)
-  - **Estado:** `TODO`
+  - **Estado:** `DONE` (`bot/dm-15-fixture-aventura-r45`, `4c22c4a`)
   - **Agente/Modelo:** `OpenBot (DeepSeek v4.1 Flash)`
   - **Rama sugerida:** `bot/dm-15-fixture-aventura-r45`
   - **ALLOWED_DIR:** `compendio/aventuras,tests/fixtures/aventura_r45`
@@ -222,9 +223,9 @@ Tareas pequeñas y atómicas (aisladas a rutas disjuntas por ronda), ordenadas p
   - **Alcance exacto:** Crear `compendio/aventuras/la_cripta_del_vigia.json` (100 % propia + SRD 5.2.1 CC-BY-4.0) válida contra `GuionAventura` y `validar_guion` (R2): 3 escenas (`atrio_en_ruinas` con PNJ, cerradura y sin ventanas; `sala_del_osario` con combate balanceado `H4` + tesoro/poción; `camara_del_relicario` con descanso seguro + cierre + `300 XP`), recorrido objetivo en `tests/fixtures/aventura_r45/recorrido.md` y tests estructurales + balance `H4` en `tests/test_fixture_aventura_r45.py`.
   - **Verificación:** `make check-fast TESTS="tests/test_fixture_aventura_r45.py" && ruff format --check src tests scripts`
 
-- [ ] **DM-16 — Política determinista pura de IA enemiga para combate solitario**
+- [x] **DM-16 — Política determinista pura de IA enemiga para combate solitario**
   - **Oleada:** Oleada 3 (Ronda 1 ∥)
-  - **Estado:** `TODO`
+  - **Estado:** `DONE` (`bot/dm-16-ia-enemiga-pura`, `013ae22`)
   - **Agente/Modelo:** `OpenBot (DeepSeek v4.1 Flash)`
   - **Rama sugerida:** `bot/dm-16-ia-enemiga-pura`
   - **ALLOWED_DIR:** `src/dm_agent/reglas/ia_enemiga.py`

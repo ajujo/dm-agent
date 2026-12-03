@@ -37,6 +37,7 @@ TOOLS_LECTURA: tuple[str, ...] = (
     "combate.listar_reacciones",
     "combate.turno_actual",
     "condiciones.listar_condiciones",
+    "conjuros.listar",
     "entidad.listar_frentes",
     "entidad.listar_lugares",
     "entidad.listar_objetivos",
@@ -52,6 +53,10 @@ TOOLS_LECTURA: tuple[str, ...] = (
     "personaje.obtener_activo",
     "personaje.proponer",
     "personaje.validar",
+    "progresion.estado",
+    "reglas.prueba_generica",
+    "reglas.prueba_habilidad",
+    "reglas.salvacion_atributo",
 )
 
 #: Excepciones de una tool read-only que se traducen a un plan `ok=False` en vez de

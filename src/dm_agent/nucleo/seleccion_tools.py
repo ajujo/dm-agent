@@ -74,6 +74,7 @@ TOOLS_CONSUMIBLE_CURACION = frozenset(
     {
         "inventario_usar_consumible_curacion",
         "inventario_listar",
+        "equipo_usar_consumible",
     }
 )
 
@@ -206,6 +207,38 @@ TOOLS_AVENTURA = frozenset(
         "aventura_seleccionar",
         "aventura_pausar",
         "aventura_archivar",
+    }
+)
+
+# R4 (DM-10): herramientas de reglas, equipo/economía, conjuros y progresión.
+TOOLS_REGLAS = frozenset(
+    {
+        "reglas_prueba_habilidad",
+        "reglas_salvacion_atributo",
+        "reglas_prueba_generica",
+    }
+)
+
+TOOLS_EQUIPO = frozenset(
+    {
+        "equipo_comprar",
+        "equipo_vender",
+        "equipo_otorgar_oro",
+        "equipo_usar_consumible",
+    }
+)
+
+TOOLS_CONJUROS = frozenset(
+    {
+        "conjuros_listar",
+        "conjuros_lanzar",
+    }
+)
+
+TOOLS_PROGRESION = frozenset(
+    {
+        "progresion_estado",
+        "progresion_subir_nivel",
     }
 )
 
@@ -551,6 +584,139 @@ _PALABRAS_AVENTURA = {
     "cual aventura",
 }
 
+# R4 (DM-10): reglas deterministas, equipo/comercio, conjuros y progresión.
+_PALABRAS_REGLAS = {
+    "prueba de habilidad",
+    "prueba de atributo",
+    "prueba generica",
+    "tirada de habilidad",
+    "tirada de atributo",
+    "tiro de salvacion",
+    "salvacion de fuerza",
+    "salvacion de destreza",
+    "salvacion de constitucion",
+    "salvacion de inteligencia",
+    "salvacion de sabiduria",
+    "salvacion de carisma",
+    "prueba de historia",
+    "tirada de historia",
+    "prueba de naturaleza",
+    "tirada de naturaleza",
+    "habilidad srd",
+    "acrobacias",
+    "atletismo",
+    "conocimiento arcano",
+    "c_arcano",
+    "engano",
+    "intimidacion",
+    "investigacion",
+    "juego de manos",
+    "medicina",
+    "percepcion",
+    "perspicacia",
+    "persuasion",
+    "religion",
+    "sigilo",
+    "supervivencia",
+    "trato con animales",
+    "interpretacion",
+    "reglas_prueba_habilidad",
+    "reglas_salvacion_atributo",
+    "reglas_prueba_generica",
+}
+
+_PALABRAS_EQUIPO = {
+    "comprar",
+    "compro",
+    "compra",
+    "compramos",
+    "vender",
+    "vendo",
+    "vendemos",
+    "venta",
+    "comerciar",
+    "comercio",
+    "tienda",
+    "oro",
+    "monedas de oro",
+    "otorgar oro",
+    "otorga oro",
+    "recompensa de oro",
+    "botin de oro",
+    "consumible",
+    "usar consumible",
+    "beber pocion",
+    "bebo pocion",
+    "bebo una pocion",
+    "equipo_comprar",
+    "equipo_vender",
+    "equipo_otorgar_oro",
+    "equipo_usar_consumible",
+}
+
+_PALABRAS_CONJUROS = {
+    "conjuro",
+    "conjuros",
+    "hechizo",
+    "hechizos",
+    "cantrip",
+    "cantrips",
+    "truco",
+    "trucos",
+    "hueco de conjuro",
+    "huecos de conjuro",
+    "huecos diarios",
+    "lanzar conjuro",
+    "lanzo conjuro",
+    "lanza conjuro",
+    "lanzar hechizo",
+    "lanzo hechizo",
+    "lanza hechizo",
+    "libro de conjuros",
+    "conjuro de escudo",
+    "hechizo de escudo",
+    "conjuro de luz",
+    "hechizo de luz",
+    "descarga de fuego",
+    "rayo de escarcha",
+    "llama sagrada",
+    "proyectil magico",
+    "manos ardientes",
+    "armadura de mago",
+    "curar heridas",
+    "saeta guiada",
+    "bendicion",
+    "paso brumoso",
+    "inmovilizar persona",
+    "restablecimiento menor",
+    "bola de fuego",
+    "espiritus guardianes",
+    "conjuros_listar",
+    "conjuros_lanzar",
+}
+
+_PALABRAS_PROGRESION = {
+    "subir de nivel",
+    "subir nivel",
+    "subo de nivel",
+    "sube de nivel",
+    "subida de nivel",
+    "siguiente nivel",
+    "proximo nivel",
+    "progresion",
+    "experiencia",
+    "puntos de experiencia",
+    "cuanta xp",
+    "cuanto xp",
+    "elegir rasgo",
+    "rasgos de clase",
+    "rasgo de clase",
+    "progresion_estado",
+    "progresion_subir_nivel",
+}
+
+_PATRON_XP_ISOLADO = re.compile(r"\bxp\b", re.IGNORECASE)
+
 # F6.5.2b: patrones de acción explícita para ficha e inventario.
 # Permiten distinguir "lee la ficha de Tyr" (explícito) de "Tyr ataca" (nombre).
 # Y "equipa la espada" (explícito) de "ataca con espada" (arma como objeto).
@@ -607,6 +773,10 @@ _PATRON_EXPLORACION = _compilar_patron(_PALABRAS_EXPLORACION)
 _PATRON_EXPLORACION_TIRADA = _compilar_patron(_PALABRAS_EXPLORACION_TIRADA)
 _PATRON_TRANSICION = _compilar_patron(_PALABRAS_TRANSICION)
 _PATRON_AVENTURA = _compilar_patron(_PALABRAS_AVENTURA)
+_PATRON_REGLAS = _compilar_patron(_PALABRAS_REGLAS)
+_PATRON_EQUIPO = _compilar_patron(_PALABRAS_EQUIPO)
+_PATRON_CONJUROS = _compilar_patron(_PALABRAS_CONJUROS)
+_PATRON_PROGRESION = _compilar_patron(_PALABRAS_PROGRESION)
 
 # R3-02 (W6): intención explícita de **crear** un personaje. Exige un verbo de
 # creación a distancia corta de "personaje" (o la forma nominal exacta
@@ -738,6 +908,12 @@ def seleccionar_tools_para_turno(
     coincide_exploracion_tirada = bool(_PATRON_EXPLORACION_TIRADA.search(texto_norm))
     coincide_transicion = bool(_PATRON_TRANSICION.search(texto_norm))
     coincide_aventura = bool(_PATRON_AVENTURA.search(texto_norm))
+    coincide_reglas = bool(_PATRON_REGLAS.search(texto_norm))
+    coincide_equipo = bool(_PATRON_EQUIPO.search(texto_norm))
+    coincide_conjuros = bool(_PATRON_CONJUROS.search(texto_norm))
+    coincide_progresion = bool(_PATRON_PROGRESION.search(texto_norm)) or bool(
+        _PATRON_XP_ISOLADO.search(texto_norm)
+    )
     coincide_personaje = bool(_PATRON_PERSONAJE.search(texto_norm))
     coincide_seleccion = bool(_PATRON_SELECCION.search(texto_norm))
     # F3-04: el veto contextual tiene prioridad sobre la intención positiva.
@@ -786,6 +962,10 @@ def seleccionar_tools_para_turno(
             coincide_exploracion_tirada,
             coincide_transicion,
             coincide_aventura,
+            coincide_reglas,
+            coincide_equipo,
+            coincide_conjuros,
+            coincide_progresion,
             coincide_personaje,
             coincide_seleccion,
             coincide_condiciones,
@@ -854,6 +1034,14 @@ def seleccionar_tools_para_turno(
     # aventura" vs _PALABRAS_MEMORIA ("continuar"): los dos conjuntos se suman.
     if coincide_aventura:
         seleccion |= TOOLS_AVENTURA
+    if coincide_reglas:
+        seleccion |= TOOLS_REGLAS
+    if coincide_equipo:
+        seleccion |= TOOLS_EQUIPO
+    if coincide_conjuros:
+        seleccion |= TOOLS_CONJUROS
+    if coincide_progresion:
+        seleccion |= TOOLS_PROGRESION
     if coincide_condiciones:
         seleccion |= TOOLS_CONDICIONES
 
