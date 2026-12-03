@@ -84,6 +84,7 @@ from dm_agent.estado.planificacion import ContextoPlanificacion, PlanificadorToo
 from dm_agent.estado.transicion import GestorTransiciones
 from dm_agent.herramientas.base import ResultadoHerramienta
 from dm_agent.herramientas.dados import tirar as tirar_dados
+from dm_agent.herramientas.equipo import catalogo_objetos_srd
 from dm_agent.herramientas.hp_xp import estado_vital
 from dm_agent.herramientas.planificadores_dominio import (
     plan_dominio,
@@ -91,6 +92,7 @@ from dm_agent.herramientas.planificadores_dominio import (
     transicion_ficha,
 )
 from dm_agent.nucleo.mutaciones import MutadorCombate, MutadorFicha
+from dm_agent.reglas.equipo import ErrorReglasEquipo, FuenteAtaque, resolver_fuente_ataque
 
 _ACTOR_DM = "dm"
 
@@ -1161,8 +1163,55 @@ class _ToolAvanzarTurno(_ToolCombateBase):
         return resultado
 
 
+def _resolver_arma_atacante(
+    gestor_estado: GestorEstado | None,
+    campaña_id: str | None,
+    atacante_id: str,
+    arma_id: str | None,
+) -> tuple[FuenteAtaque | None, ResultadoHerramienta | None]:
+    """Deriva la fuente de ataque desde la ficha del atacante (D-COMBATE-08).
+
+    Si ``arma_id`` se solicita explícitamente, exige encontrarla en la ficha.
+    Si se omite, intenta resolver el arma equipada y devuelve ``(None, None)``
+    cuando no hay ficha o no hay arma equipada (compatibilidad legacy).
+    """
+    if gestor_estado is None or not campaña_id:
+        if arma_id is not None:
+            return None, ResultadoHerramienta(
+                ok=False, errores=["no se puede resolver 'arma_id' sin gestor de estado"]
+            )
+        return None, None
+    if not gestor_estado.existe_campaña(campaña_id):
+        if arma_id is not None:
+            return None, ResultadoHerramienta(
+                ok=False, errores=[f"campaña no existe: {campaña_id!r}"]
+            )
+        return None, None
+    try:
+        ficha = gestor_estado.cargar_ficha(campaña_id, atacante_id)
+    except (ErrorEstadoNoEncontrado, ErrorEstado):
+        if arma_id is not None:
+            return None, ResultadoHerramienta(
+                ok=False, errores=[f"ficha no existe para atacante: {atacante_id!r}"]
+            )
+        return None, None
+    try:
+        fuente = resolver_fuente_ataque(
+            ficha, arma_id=arma_id, catalogo_objetos=catalogo_objetos_srd()
+        )
+        return fuente, None
+    except ErrorReglasEquipo as e:
+        if arma_id is None and e.codigo == "SIN_ARMA_EQUIPADA":
+            return None, None
+        return None, ResultadoHerramienta(ok=False, errores=[str(e)])
+
+
 def _calcular_atacar_enemigo(
-    gestor: GestorCombateNarrativo, args: dict[str, Any], *, nombre: str
+    gestor: GestorCombateNarrativo,
+    args: dict[str, Any],
+    *,
+    nombre: str,
+    gestor_estado: GestorEstado | None = None,
 ) -> tuple[ResultadoHerramienta, CombateNarrativo | None, list[Evento], dict[str, Any] | None]:
     """Cálculo PURO de `combate.atacar_enemigo` (PLAN; RNG se consume aquí).
 
@@ -1217,7 +1266,25 @@ def _calcular_atacar_enemigo(
     if _todos_los_enemigos_derrotados(combate):
         avisos.append("todos los enemigos están derrotados; debería terminar el combate")
 
-    modificador, error_mod = _validar_modificador_ataque(args.get("modificador_ataque"))
+    arma_id_arg = args.get("arma_id")
+    if arma_id_arg is not None and (not isinstance(arma_id_arg, str) or not arma_id_arg.strip()):
+        return (
+            ResultadoHerramienta(ok=False, errores=["'arma_id' debe ser una cadena no vacía"]),
+            None,
+            [],
+            None,
+        )
+
+    fuente, error_arma = _resolver_arma_atacante(
+        gestor_estado, campaña_id, atacante_id, arma_id_arg
+    )
+    if error_arma:
+        return error_arma, None, [], None
+
+    modificador_arg = args.get("modificador_ataque")
+    if modificador_arg is None and fuente is not None:
+        modificador_arg = fuente.modificador_ataque
+    modificador, error_mod = _validar_modificador_ataque(modificador_arg)
     if error_mod:
         return ResultadoHerramienta(ok=False, errores=[error_mod]), None, [], None
     assert modificador is not None
@@ -1234,7 +1301,7 @@ def _calcular_atacar_enemigo(
         return ResultadoHerramienta(ok=False, errores=[error_sit]), None, [], None
     assert mod_situacional is not None
 
-    dano_expr = args.get("dano")
+    dano_expr = fuente.dano if fuente is not None else args.get("dano")
     if not isinstance(dano_expr, str) or not dano_expr.strip():
         return (
             ResultadoHerramienta(
@@ -1245,7 +1312,7 @@ def _calcular_atacar_enemigo(
             None,
         )
 
-    tipo_dano = args.get("tipo_dano")
+    tipo_dano = fuente.tipo_dano if fuente is not None else args.get("tipo_dano")
     motivo = args.get("motivo")
     motivo_modificador = args.get("motivo_modificador")
     ataque, error_dado = _resolver_ataque(
@@ -1313,34 +1380,35 @@ def _calcular_atacar_enemigo(
     todos_derrotados = _todos_los_enemigos_derrotados(combate_actualizado)
     if todos_derrotados and not any("todos los enemigos están derrotados" in a for a in avisos):
         avisos.append("todos los enemigos están derrotados; debería terminar el combate")
-    resultado = ResultadoHerramienta(
-        ok=True,
-        datos={
-            "combate_id": combate.id,
-            "atacante_id": atacante_id,
-            "enemigo_id": enemigo_id,
-            "modo_tirada": ataque.modo_tirada,
-            "tiradas_d20": ataque.tiradas_d20,
-            "tirada_d20": ataque.tirada_d20,
-            "modificador_ataque": modificador,
-            "modificador_situacional": mod_situacional,
-            "total_ataque": ataque.total_ataque,
-            "ca_objetivo": enemigo.ca,
-            "impacta": ataque.impacta,
-            "critico": ataque.critico,
-            "pifia": ataque.pifia,
-            "dano": ataque.dano,
-            "tipo_dano": tipo_dano,
-            "hp_antes": hp_antes,
-            "hp_despues": hp_despues,
-            "estado": nuevo_estado,
-            "motivo_modificador": motivo_modificador,
-            "todos_los_enemigos_derrotados": todos_derrotados,
-            "deberia_terminar_combate": todos_derrotados,
-            "avisos": avisos,
-            "combate": combate_actualizado.model_dump(mode="json"),
-        },
-    )
+    datos_resultado: dict[str, Any] = {
+        "combate_id": combate.id,
+        "atacante_id": atacante_id,
+        "enemigo_id": enemigo_id,
+        "modo_tirada": ataque.modo_tirada,
+        "tiradas_d20": ataque.tiradas_d20,
+        "tirada_d20": ataque.tirada_d20,
+        "modificador_ataque": modificador,
+        "modificador_situacional": mod_situacional,
+        "total_ataque": ataque.total_ataque,
+        "ca_objetivo": enemigo.ca,
+        "impacta": ataque.impacta,
+        "critico": ataque.critico,
+        "pifia": ataque.pifia,
+        "dano": ataque.dano,
+        "tipo_dano": tipo_dano,
+        "hp_antes": hp_antes,
+        "hp_despues": hp_despues,
+        "estado": nuevo_estado,
+        "motivo_modificador": motivo_modificador,
+        "todos_los_enemigos_derrotados": todos_derrotados,
+        "deberia_terminar_combate": todos_derrotados,
+        "avisos": avisos,
+        "combate": combate_actualizado.model_dump(mode="json"),
+    }
+    if fuente is not None:
+        datos_resultado["arma_id"] = fuente.objeto_id
+        datos_resultado["arma_nombre"] = fuente.nombre
+    resultado = ResultadoHerramienta(ok=True, datos=datos_resultado)
     return resultado, combate_actualizado if ataque.impacta else None, eventos, None
 
 
@@ -1350,7 +1418,8 @@ class _ToolAtacarEnemigo(_ToolCombateBase):
         "Resuelve un ataque contra un enemigo: 1d20 (o 2d20 con ventaja/desventaja) + "
         "modificador_ataque + modificador_situacional contra su CA. Natural 1 (sobre la tirada "
         "elegida) falla siempre (pifia); natural 20 impacta siempre (crítico, daño duplicado). "
-        "Si impacta, aplica daño al enemigo. No avanza turno: usa combate.avanzar_turno aparte."
+        "Si el atacante tiene arma equipada (o se indica arma_id), deriva daño, tipo_dano y "
+        "modificador desde su ficha. Si impacta, aplica daño al enemigo. No avanza turno."
     )
     modifica = ["combate", "eventos"]
     schema: dict[str, Any] = {
@@ -1360,6 +1429,10 @@ class _ToolAtacarEnemigo(_ToolCombateBase):
             "combate_id": {"type": "string"},
             "atacante_id": {"type": "string"},
             "enemigo_id": {"type": "string"},
+            "arma_id": {
+                "type": "string",
+                "description": "ID del arma a usar (opcional; deduce el arma equipada si se omite).",
+            },
             "modificador_ataque": {"type": "integer"},
             "dano": {"type": "string", "description": "Expresión de dados, ej. '1d8+3'."},
             "tipo_dano": {"type": "string"},
@@ -1391,15 +1464,27 @@ class _ToolAtacarEnemigo(_ToolCombateBase):
             "combate_id",
             "atacante_id",
             "enemigo_id",
-            "modificador_ataque",
-            "dano",
         ],
         "additionalProperties": False,
     }
 
+    def __init__(
+        self,
+        gestor: GestorCombateNarrativo,
+        registro_eventos: RegistroEventosEstado,
+        transiciones: GestorTransiciones | None = None,
+        *,
+        gestor_estado: GestorEstado | None = None,
+    ) -> None:
+        super().__init__(gestor, registro_eventos, transiciones)
+        self._gestor_estado = gestor_estado
+
     def ejecutar(self, ctx: Any, **args: Any) -> ResultadoHerramienta:
         resultado, combate, eventos, _referencia = _calcular_atacar_enemigo(
-            self.gestor, args, nombre=self.nombre
+            self.gestor,
+            args,
+            nombre=self.nombre,
+            gestor_estado=self._gestor_estado,
         )
         if combate is not None:
             self._mutar(self.gestor).combate(args["campaña_id"], combate, eventos)
@@ -2177,10 +2262,17 @@ def planificar_avanzar_turno(
 
 
 def planificar_atacar_enemigo(
-    gestor: GestorCombateNarrativo, ctx: ContextoPlanificacion, inv: Invocacion
+    gestor: GestorCombateNarrativo,
+    ctx: ContextoPlanificacion,
+    inv: Invocacion,
+    *,
+    gestor_estado: GestorEstado | None = None,
 ) -> PlanInvocacion:
     resultado, combate, eventos, referencia = _calcular_atacar_enemigo(
-        gestor, inv.args_canonicos, nombre="combate.atacar_enemigo"
+        gestor,
+        inv.args_canonicos,
+        nombre="combate.atacar_enemigo",
+        gestor_estado=gestor_estado,
     )
     return _plan_combate(
         inv, ctx, resultado, combate, eventos, referencia, "combate.atacar_enemigo"
@@ -2304,8 +2396,9 @@ def crear_planificador_combate_avanzar_turno(
 
 def crear_planificador_combate_atacar_enemigo(
     gestor: GestorCombateNarrativo,
+    gestor_estado: GestorEstado | None = None,
 ) -> PlanificadorTool:
-    return lambda ctx, inv: planificar_atacar_enemigo(gestor, ctx, inv)
+    return lambda ctx, inv: planificar_atacar_enemigo(gestor, ctx, inv, gestor_estado=gestor_estado)
 
 
 def crear_planificador_combate_atacar_personaje(
@@ -2348,7 +2441,7 @@ def crear_planificadores_combate(
         "combate.terminar": crear_planificador_combate_terminar(gestor),
         "combate.tirar_iniciativa": crear_planificador_combate_tirar_iniciativa(gestor),
         "combate.avanzar_turno": crear_planificador_combate_avanzar_turno(gestor),
-        "combate.atacar_enemigo": crear_planificador_combate_atacar_enemigo(gestor),
+        "combate.atacar_enemigo": crear_planificador_combate_atacar_enemigo(gestor, gestor_estado),
         "combate.atacar_personaje": crear_planificador_combate_atacar_personaje(
             gestor, gestor_estado
         ),
@@ -2380,7 +2473,7 @@ def crear_tools_combate(
         _ToolTirarIniciativa(gestor, registro_eventos, transiciones),
         _ToolTurnoActual(gestor, registro_eventos, transiciones),
         _ToolAvanzarTurno(gestor, registro_eventos, transiciones),
-        _ToolAtacarEnemigo(gestor, registro_eventos, transiciones),
+        _ToolAtacarEnemigo(gestor, registro_eventos, transiciones, gestor_estado=gestor_estado),
         _ToolAtacarPersonaje(gestor, registro_eventos, gestor_estado, transiciones),
         _ToolRegistrarAccionTurno(gestor, registro_eventos, transiciones),
         _ToolProponerReaccion(gestor, registro_eventos, transiciones),
