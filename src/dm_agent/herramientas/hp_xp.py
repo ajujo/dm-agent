@@ -32,6 +32,7 @@ el evento/resultado (recovery no re-tira).
 from __future__ import annotations
 
 from collections.abc import Sequence
+from functools import lru_cache
 from typing import Any
 
 from dm_agent.esquemas.evento import Evento, crear_evento
@@ -42,8 +43,12 @@ from dm_agent.estado.gestor import ErrorEstado, ErrorEstadoNoEncontrado, GestorE
 from dm_agent.estado.planificacion import ContextoPlanificacion, PlanificadorTool, PlanInvocacion
 from dm_agent.estado.transicion import GestorTransiciones, TransicionInterrumpida
 from dm_agent.herramientas.base import ResultadoHerramienta
+from dm_agent.herramientas.dados import tirar
 from dm_agent.herramientas.planificadores_dominio import plan_dominio, transicion_ficha
 from dm_agent.nucleo.mutaciones import MutadorFicha
+from dm_agent.personaje.catalogo import cargar_catalogo
+from dm_agent.reglas.conjuros import restaurar_huecos_descanso
+from dm_agent.reglas.habilidades import modificador_atributo
 
 _ACTOR_DM = "dm"
 
@@ -519,18 +524,46 @@ def _calcular_estabilizar(
     return resultado, actualizada, [evento]
 
 
+@lru_cache(maxsize=1)
+def _dados_golpe_por_clase() -> dict[str, int]:
+    catalogo = cargar_catalogo()
+    mapa: dict[str, int] = {}
+    for clase in catalogo.clases:
+        mapa[clase.id.strip().lower()] = clase.dado_golpe
+        mapa[clase.nombre.strip().lower()] = clase.dado_golpe
+    return mapa
+
+
+def _dado_golpe_de_ficha(ficha: Ficha) -> int:
+    mapa = _dados_golpe_por_clase()
+    if ficha.clase_id:
+        clave = ficha.clase_id.strip().lower()
+        if clave in mapa:
+            return mapa[clave]
+    return mapa.get(ficha.clase.strip().lower(), 8)
+
+
 def _calcular_descanso(
     gestor: GestorEstado, args: dict[str, Any], *, nombre: str
 ) -> tuple[ResultadoHerramienta, Ficha | None, list[Evento]]:
     """Cálculo PURO de `hp_xp.aplicar_descanso`.
 
-    `corto` registra SOLO un evento (sin mutación, candidato `None`); `largo` muta la
-    ficha (HP al máximo, salvaciones reseteadas) y registra el evento.
+    `corto` preserva el comportamiento baseline sin mutación cuando `usar_dado_golpe=False`
+    (salvo `recuperacion_arcana` si recupera huecos); con `usar_dado_golpe=True` cura
+    `max(1, 1d<dado_golpe> + mod_CON)`. `largo` restaura HP al máximo, resetea salvaciones
+    y restaura los huecos diarios de conjuro.
     """
     tipo = args.get("tipo")
     if tipo not in ("corto", "largo"):
         return (
             ResultadoHerramienta(ok=False, errores=["'tipo' debe ser 'corto' o 'largo'"]),
+            None,
+            [],
+        )
+    semilla = args.get("semilla")
+    if semilla is not None and (isinstance(semilla, bool) or not isinstance(semilla, int)):
+        return (
+            ResultadoHerramienta(ok=False, errores=["'semilla' debe ser un entero"]),
             None,
             [],
         )
@@ -540,9 +573,11 @@ def _calcular_descanso(
     assert ficha is not None
 
     lugar_seguro = bool(args.get("lugar_seguro", False))
+    usar_dado_golpe = bool(args.get("usar_dado_golpe", False))
     motivo = args.get("motivo", "")
 
     hp_antes = ficha.hp_actual
+    huecos_antes = ficha.huecos_conjuro_actual
     exitos_antes = getattr(ficha, "salvaciones_muerte_exitos", 0)
     fallos_antes = getattr(ficha, "salvaciones_muerte_fallos", 0)
     estabilizado_antes = getattr(ficha, "estabilizado", False)
@@ -552,50 +587,79 @@ def _calcular_descanso(
     actualizada: Ficha | None = None
 
     if tipo == "corto":
-        # Descanso corto: no recupera HP (dados de golpe pendientes)
-        hp_despues = hp_antes
-        curacion_aplicada = 0
-        exitos_despues = exitos_antes
-        fallos_despues = fallos_antes
-        estabilizado_despues = estabilizado_antes
+        if usar_dado_golpe:
+            dado = _dado_golpe_de_ficha(ficha)
+            tirada = tirar(f"1d{dado}", semilla=semilla)
+            mod_con = modificador_atributo(int(ficha.atributos.constitucion))
+            curacion = max(1, tirada.total + mod_con)
+            hp_despues = min(ficha.hp_max, hp_antes + curacion)
+            curacion_aplicada = hp_despues - hp_antes
+            dump = ficha.model_dump()
+            dump["hp_actual"] = hp_despues
+            if hp_antes == 0 and hp_despues > 0:
+                dump["salvaciones_muerte_exitos"] = 0
+                dump["salvaciones_muerte_fallos"] = 0
+                dump["estabilizado"] = False
+            actualizada = Ficha.model_validate(dump)
+        else:
+            hp_despues = hp_antes
+            curacion_aplicada = 0
+            avisos.append(
+                "El descanso corto no recupera HP automáticamente en F5.8.2; "
+                "los dados de golpe quedan pendientes."
+            )
 
-        avisos.append(
-            "El descanso corto no recupera HP automáticamente en F5.8.2; "
-            "los dados de golpe quedan pendientes."
+        base_huecos = actualizada if actualizada is not None else ficha
+        con_huecos = restaurar_huecos_descanso(base_huecos, "corto")
+        if con_huecos.huecos_conjuro_actual != base_huecos.huecos_conjuro_actual:
+            actualizada = con_huecos
+
+        huecos_despues = (
+            actualizada.huecos_conjuro_actual if actualizada is not None else huecos_antes
+        )
+        exitos_despues = (
+            getattr(actualizada, "salvaciones_muerte_exitos", exitos_antes)
+            if actualizada is not None
+            else exitos_antes
+        )
+        fallos_despues = (
+            getattr(actualizada, "salvaciones_muerte_fallos", fallos_antes)
+            if actualizada is not None
+            else fallos_antes
+        )
+        estabilizado_despues = (
+            getattr(actualizada, "estabilizado", estabilizado_antes)
+            if actualizada is not None
+            else estabilizado_antes
+        )
+        ev_despues = estado_vital(
+            hp_despues, ficha.hp_max, exitos_despues, fallos_despues, estabilizado_despues
         )
 
-        # No modificamos la ficha, solo registramos el evento
-        ev_despues = ev_antes
-
     else:
-        # Descanso largo: recupera HP al máximo
+        # Descanso largo: recupera HP al máximo y restaura huecos diarios
         hp_despues = ficha.hp_max
         curacion_aplicada = hp_despues - hp_antes
 
-        # Limpiar estabilización y resetear salvaciones
         dump = ficha.model_dump()
         dump["hp_actual"] = hp_despues
         dump["salvaciones_muerte_exitos"] = 0
         dump["salvaciones_muerte_fallos"] = 0
         dump["estabilizado"] = False
-        actualizada = Ficha.model_validate(dump)
+        actualizada = restaurar_huecos_descanso(Ficha.model_validate(dump), "largo")
+        huecos_despues = actualizada.huecos_conjuro_actual
 
         exitos_despues = 0
         fallos_despues = 0
         estabilizado_despues = False
         ev_despues = estado_vital(hp_despues, ficha.hp_max)
 
-        # Aviso de riesgo si no hay lugar seguro
         if not lugar_seguro:
             avisos.append(
                 "El descanso largo se aplica sin refugio seguro; "
                 "el personaje podría ser interrumpido."
             )
 
-    # El descanso largo muta la ficha (HP al máximo, salvaciones reseteadas) y el
-    # corto no: los dos se auditan con el mismo evento, así que el evento se
-    # construye una vez y solo cambia **dónde** va. Con mutación, estado y evento
-    # se comitan juntos; sin mutación el evento va solo (`registrar_evento`).
     evento_descanso = crear_evento(
         "descanso_aplicado",
         actor=_ACTOR_DM,
@@ -605,9 +669,13 @@ def _calcular_descanso(
         datos={
             "tipo": tipo,
             "lugar_seguro": lugar_seguro,
+            "usar_dado_golpe": usar_dado_golpe,
             "hp_antes": hp_antes,
             "hp_despues": hp_despues,
             "curacion_aplicada": curacion_aplicada,
+            "huecos_antes": huecos_antes,
+            "huecos_despues": huecos_despues,
+            "huecos_max": ficha.huecos_conjuro_max,
             "motivo": motivo,
         },
     )
@@ -619,6 +687,9 @@ def _calcular_descanso(
         "hp_despues": hp_despues,
         "hp_max": ficha.hp_max,
         "curacion_aplicada": curacion_aplicada,
+        "huecos_antes": huecos_antes,
+        "huecos_despues": huecos_despues,
+        "huecos_max": ficha.huecos_conjuro_max,
         "estado_vital_antes": ev_antes,
         "estado_vital_despues": ev_despues,
         "estabilizado": estabilizado_despues,
@@ -892,6 +963,16 @@ class _ToolAplicarDescanso(_ToolHpXpBase):
             "lugar_seguro": {
                 "type": "boolean",
                 "description": "True si hay refugio seguro. False por defecto.",
+            },
+            "usar_dado_golpe": {
+                "type": "boolean",
+                "description": (
+                    "En descanso corto, gasta un dado de golpe para curar 1d<dado> + mod_CON."
+                ),
+            },
+            "semilla": {
+                "type": "integer",
+                "description": "Semilla opcional para tirada determinista.",
             },
             "motivo": {
                 "type": "string",

@@ -301,6 +301,10 @@ FAMILIAS_MUTANTES = {
     # DM-08 (R4): la familia `equipo` nace con `crear_tools_equipo` (APPLY vía
     # `AdaptadorTransicion` y sin default en `registro_eventos`).
     "crear_tools_equipo",
+    # DM-09 (R4): `conjuros` y `progresion` nacen con APPLY vía `AdaptadorTransicion`
+    # y sin default en `registro_eventos`.
+    "crear_tools_conjuros",
+    "crear_tools_progresion",
 }
 
 #: El nombre del gate de I-2. Se busca el gate, no la excepcion: cuando el `raise`

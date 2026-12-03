@@ -158,7 +158,19 @@ def render_ficha_markdown(ficha: Ficha) -> str:
     lineas.append(f"- **HP**: {ficha.hp_actual} / {ficha.hp_max}")
     lineas.append(f"- **CA**: {ficha.ca}")
     lineas.append(f"- **Bonificador de competencia**: +{ficha.bonificador_competencia}")
+    if ficha.oro > 0:
+        lineas.append(f"- **Oro**: {ficha.oro} po")
+    if ficha.huecos_conjuro_max > 0:
+        lineas.append(
+            f"- **Huecos de conjuro**: {ficha.huecos_conjuro_actual} / {ficha.huecos_conjuro_max}"
+        )
     lineas.append("")
+
+    if ficha.rasgos:
+        lineas.append("## Rasgos")
+        for rasgo in ficha.rasgos:
+            lineas.append(f"- {_inline(rasgo)}")
+        lineas.append("")
 
     lineas.append("## Equipo")
     if ficha.inventario:
