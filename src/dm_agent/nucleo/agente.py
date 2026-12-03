@@ -79,6 +79,7 @@ from dm_agent.nucleo.contexto_operativo import (
 from dm_agent.nucleo.contexto_prompt import (
     PlanContextoSystem,
     SkillsInput,
+    construir_reglas_dm,
     validar_invariante_system_unico,
 )
 from dm_agent.nucleo.seleccion_tools import (
@@ -86,6 +87,7 @@ from dm_agent.nucleo.seleccion_tools import (
     TOOLS_FALLBACK_NARRATIVO,
     seleccionar_tools_para_turno,
 )
+from dm_agent.nucleo.telemetria import formatear_mecanica
 from dm_agent.persistencia.sesion import Sesion
 
 _PATRON_TOOL_CALL_SIMULADA = re.compile(
@@ -262,6 +264,15 @@ class AgenteDM:
         self.skills_activas = skills_activas
         self.gestor_estado = gestor_estado
         self.ultimo_prefix_hash: str | None = None
+        self.on_mecanica: Callable[[str], None] | None = None
+
+    def notificar_mecanica(self, nombre_api: str, args: dict[str, Any], resultado: Any) -> None:
+        """Emite la línea de telemetría `[mecánica]` de una tool real ya ejecutada."""
+        if self.on_mecanica is None or not isinstance(resultado, dict):
+            return
+        linea = formatear_mecanica(nombre_api, args, resultado)
+        if linea:
+            self.on_mecanica(linea)
 
     # -- Construcción de messages ---------------------------------------------
 
@@ -272,7 +283,7 @@ class AgenteDM:
             skills_activas=self.skills_activas,
             bloque_memoria=self._bloque_memoria(),
             bloque_guion=self._bloque_guion(),
-            bloque_operativo=self._bloque_contexto_operativo(),
+            bloque_operativo=self._bloque_reglas_y_operativo(),
         )
 
     def _messages_base(self) -> list[dict[str, Any]]:
@@ -297,6 +308,14 @@ class AgenteDM:
         plan = self.plan_contexto()
         self.ultimo_prefix_hash = plan.prefix_hash
         return _mensajes_desde_plan(plan, historial)
+
+    def _bloque_reglas_y_operativo(self) -> str:
+        """Reglas anti-teatro (DM-18c) + contexto operativo, solo con campaña activa."""
+        operativo = self._bloque_contexto_operativo()
+        if not self.campaña_id:
+            return operativo
+        reglas = construir_reglas_dm(guion_activo=self._hay_guion_activo())
+        return f"{reglas}\n\n{operativo}" if operativo else reglas
 
     def _bloque_guion(self) -> str:
         """Bloque de guion permitido (R2 W4), o "" si no procede.
@@ -486,6 +505,8 @@ class AgenteDM:
             nombres_tools_ejecutadas.add(tc.nombre_api)
             progreso = progreso or ok
             self.sesion.registrar_tool_result(tc.nombre_api, resultado, ok=ok)
+            if ok:
+                self.notificar_mecanica(tc.nombre_api, tc.argumentos, resultado)
             if self.debug:
                 print(f"[debug] tool {tc.nombre_api}({tc.argumentos}) -> ok={ok} {resultado}")
             messages.append(
@@ -623,10 +644,13 @@ class AgenteDM:
         nombres_tools_ejecutadas: set[str] = set()
 
         rondas_sin_progreso = 0
+        emitidos_turno: list[str] = []
 
         for _ in range(self.max_iter_turno):
             barrera = BarreraStream(
-                en_vivo=tools is None, es_pseudo_call=_contiene_tool_call_simulada
+                en_vivo=tools is None,
+                es_pseudo_call=_contiene_tool_call_simulada,
+                previos=emitidos_turno,
             )
             resp: RespuestaLLM | None = None
 
@@ -649,7 +673,8 @@ class AgenteDM:
                 )
                 continue
             emitido_en_vivo = barrera.emitido
-            chunks_buffer = barrera.chunks_retenidos
+            if barrera.texto_emitido:
+                emitidos_turno.append(barrera.texto_emitido)
 
             if resp is None:
                 raise ErrorRespuestaLLM("el flujo SSE terminó sin evento FinRespuesta")
@@ -713,12 +738,8 @@ class AgenteDM:
                 self.sesion.registrar_asistente(mensaje)
                 return mensaje
 
-            if not emitido_en_vivo:
-                if chunks_buffer:
-                    for delta in chunks_buffer:
-                        _emitir(delta)
-                elif content:
-                    _emitir(content)
+            for pendiente in barrera.cierre(content):
+                _emitir(pendiente)
 
             self.sesion.registrar_asistente(content)
             return content

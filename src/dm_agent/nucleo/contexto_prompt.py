@@ -139,3 +139,27 @@ class PlanContextoSystem:
         messages.extend(dict(msg) for msg in historial)
         validar_invariante_system_unico(messages)
         return messages
+
+
+REGLAS_ANTI_TEATRO = """\
+[REGLAS ANTI-TEATRO — obligatorias]
+- PROHIBIDO simular mecánicas en prosa. Nunca narres tiradas de dados, pruebas de habilidad, \
+inicio o resolución de combates, obtención de objetos ni cambios de escena sin haber invocado \
+ANTES la tool real correspondiente (`reglas_prueba_habilidad`, `combate_iniciar`, \
+`combate_atacar_enemigo`, `inventario_anadir`, `escena_transicionar`). Sin tool, no ocurrió.
+- NO actúes por el jugador ante preguntas. Si el jugador pregunta ("¿la espada parece \
+mágica?", "¿está abierta la puerta?"), responde de forma descriptiva sin ejecutar acciones \
+físicas ni añadir objetos al inventario hasta que el jugador declare la acción."""
+
+REGLAS_FIDELIDAD_GUION = """\
+[FIDELIDAD AL GUION ACTIVO]
+- Mientras haya una aventura/guion activo, cíñete a las escenas, accesos, PNJs y objetivos \
+definidos en el guion. No inventes mazmorras paralelas, salas inexistentes ni viajes fuera de \
+la aventura."""
+
+
+def construir_reglas_dm(*, guion_activo: bool) -> str:
+    """Reglas de sistema anti-teatro; la fidelidad al guion solo aplica con guion activo."""
+    if guion_activo:
+        return f"{REGLAS_ANTI_TEATRO}\n\n{REGLAS_FIDELIDAD_GUION}"
+    return REGLAS_ANTI_TEATRO

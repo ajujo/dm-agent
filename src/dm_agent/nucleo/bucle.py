@@ -22,6 +22,7 @@ operativo de F6.5-B), así que no hace falta escribir esos IDs cada vez.
 
 from __future__ import annotations
 
+import importlib
 import inspect
 import json
 import sys
@@ -113,7 +114,39 @@ COMANDOS = {
     "/reacciones": "reacciones del combate activo (sin LLM)",
     "/ficha": "ficha del personaje activo (sin LLM)",
     "/estado": "resumen compacto: ficha, combate, turno, enemigos, reacciones (sin LLM)",
+    "/inventario": "oro, objetos equipados y mochila del personaje activo (sin LLM)",
+    "/equipo": "alias de /inventario",
 }
+
+
+def _linea_objeto(objeto: dict[str, Any]) -> str:
+    cantidad = objeto.get("cantidad", 1)
+    nombre = objeto.get("nombre") or objeto.get("id") or "objeto"
+    texto = f"{nombre} x{cantidad}" if cantidad and cantidad > 1 else str(nombre)
+    detalles = [d for d in (objeto.get("dano"), objeto.get("categoria")) if d]
+    return f"  - {texto}" + (f" ({', '.join(str(d) for d in detalles)})" if detalles else "")
+
+
+def formatear_inventario(ficha: dict[str, Any], personaje_id: str) -> str:
+    """Vista legible del inventario: oro, objetos equipados y mochila."""
+    nombre = ficha.get("nombre", personaje_id)
+    objetos = [o for o in ficha.get("inventario", []) if isinstance(o, dict)]
+    equipados = [o for o in objetos if o.get("equipado")]
+    mochila = [o for o in objetos if not o.get("equipado")]
+    lineas = [f"Inventario de {nombre} ({personaje_id})", f"Oro: {ficha.get('oro', 0)}"]
+    lineas.append("Equipado:")
+    lineas += [_linea_objeto(o) for o in equipados] or ["  (nada equipado)"]
+    lineas.append("Mochila:")
+    lineas += [_linea_objeto(o) for o in mochila] or ["  (vacía)"]
+    return "\n".join(lineas)
+
+
+def _habilitar_readline() -> None:
+    """Edición de línea (flechas, historial) en el REPL interactivo; no-op sin `readline`."""
+    try:
+        importlib.import_module("readline")
+    except ImportError:
+        return
 
 
 def _invalidar_cache_sesion(obj: Any) -> None:
@@ -280,6 +313,7 @@ class _AdaptadorClienteStreamDurable:
         self._on_chunk = on_chunk
         self._on_actividad = on_actividad
         self.emitido = False
+        self._emitidos_turno: list[str] = []
 
     def __getattr__(self, nombre: str) -> Any:
         return getattr(self._cliente, nombre)
@@ -300,7 +334,11 @@ class _AdaptadorClienteStreamDurable:
         stream: bool = False,
     ) -> RespuestaLLM:
         del stream  # El adaptador consume siempre SSE vía `chat_stream`.
-        barrera = BarreraStream(en_vivo=tools is None, es_pseudo_call=_contiene_tool_call_simulada)
+        barrera = BarreraStream(
+            en_vivo=tools is None,
+            es_pseudo_call=_contiene_tool_call_simulada,
+            previos=self._emitidos_turno,
+        )
         resp: RespuestaLLM | None = None
 
         for evento in self._cliente.chat_stream(
@@ -317,6 +355,9 @@ class _AdaptadorClienteStreamDurable:
             elif isinstance(evento, FinRespuesta):
                 resp = evento.respuesta
 
+        if barrera.texto_emitido:
+            self._emitidos_turno.append(barrera.texto_emitido)
+
         if resp is None:
             raise ErrorRespuestaLLM("el flujo SSE terminó sin evento FinRespuesta")
 
@@ -329,13 +370,11 @@ class _AdaptadorClienteStreamDurable:
         if not contenido.strip() or _contiene_tool_call_simulada(contenido):
             return resp
 
-        if not barrera.emitido:
-            retenidos = barrera.chunks_retenidos
-            if retenidos:
-                for delta in retenidos:
-                    self._emitir(delta)
-            elif contenido:
-                self._emitir(contenido)
+        pendientes = barrera.cierre(contenido)
+        for pendiente in pendientes:
+            self._emitir(pendiente)
+        if pendientes:
+            self._emitidos_turno.append("".join(pendientes))
 
         return resp
 
@@ -708,8 +747,16 @@ class SesionInteractiva:
             gestor_combate=self.combate,
             gestor_estado=self.gestor,
         )
+        self.agente.on_mecanica = self._emitir_mecanica
         # El turno durable (W9) está atado a la sesión/agente vigentes: se reconstruye.
         self._turno_durable_cache: TurnoDurable | None = None
+
+    salida_mecanica: Callable[[str], None] | None = None
+
+    def _emitir_mecanica(self, linea: str) -> None:
+        """Telemetría `[mecánica]` de una tool real; la salida la fija el REPL por turno."""
+        if self.salida_mecanica is not None:
+            self.salida_mecanica(linea)
 
     def _turno_durable(self) -> TurnoDurable | None:
         """Turno durable W9 para la campaña/sesión actuales, o `None` sin agente.
@@ -1504,6 +1551,23 @@ class SesionInteractiva:
             prefijo="comando",
         )
 
+    def comando_inventario(self) -> str:
+        """Comando `/inventario` (`/equipo`): oro, equipado y mochila del personaje activo.
+
+        Solo lectura y sin LLM; no pasa por JSON bruto."""
+        personaje_id = self._inferir_personaje_id()
+        if not personaje_id:
+            return "[inventario] No se conoce personaje activo. Usa /tool ficha_listar {...}"
+        try:
+            resultado = self.registro.dispatch_api(
+                "ficha_leer", ctx=None, campaña_id=self.campaña_id, personaje_id=personaje_id
+            )
+        except HerramientaNoRegistrada:
+            return "[inventario] La tool ficha_leer no está disponible."
+        if not resultado.ok:
+            return "[inventario] " + ("; ".join(resultado.errores) or "no se pudo leer la ficha")
+        return formatear_inventario(resultado.datos.get("ficha", {}), personaje_id)
+
     def comando_estado(self) -> str:
         """Comando `/estado` (F6.5-C): resumen compacto y legible (no JSON
         bruto) combinando ficha, combate, turno, enemigos y reacciones
@@ -1576,6 +1640,8 @@ def repl(
     `leer`/`escribir`/`escribir_chunk` se resuelven en tiempo de llamada (no como
     defaults capturados) para que sean inyectables y monkeypatcheables en tests."""
     usar_stdout_stream = escribir is None and escribir_chunk is None
+    if leer is None:
+        _habilitar_readline()
     leer = leer or input
     escribir_linea = escribir or print
     escribir_linea("dm-agent — escribe /ayuda para ver los comandos. /salir para terminar.")
@@ -1632,6 +1698,9 @@ def repl(
         if texto == "/estado":
             escribir_linea(ctx.comando_estado())
             continue
+        if texto in ("/inventario", "/equipo"):
+            escribir_linea(ctx.comando_inventario())
+            continue
         if texto.startswith("/"):
             escribir_linea(f"Comando desconocido: {texto}. Usa /ayuda.")
             continue
@@ -1640,13 +1709,17 @@ def repl(
             getattr(ctx, "procesar_stream", None)
         )
         if not stream_activo:
+            ctx.salida_mecanica = escribir_linea
             try:
                 escribir_linea(ctx.procesar(texto))
             except ErrorLLM as e:
                 escribir_linea(f"[error del modelo/endpoint] {e}")
+            finally:
+                ctx.salida_mecanica = None
             continue
 
         emitido = False
+        en_linea = False
         estado_indicador = "libre"
 
         def _limpiar_indicador(*, cerrar: bool = False) -> None:
@@ -1672,8 +1745,9 @@ def repl(
                 emitido = True
 
         def _on_chunk_stdout(delta: str) -> None:
-            nonlocal emitido
+            nonlocal emitido, en_linea
             if delta:
+                en_linea = True
                 _limpiar_indicador(cerrar=True)
                 sys.stdout.write(delta)
                 sys.stdout.flush()
@@ -1687,6 +1761,20 @@ def repl(
         else:
             on_chunk_cb = None
 
+        def _salida_mecanica(linea: str) -> None:
+            nonlocal en_linea
+            _limpiar_indicador()
+            if usar_stdout_stream:
+                prefijo = "\n" if en_linea else ""
+                sys.stdout.write(f"{prefijo}{linea}\n")
+                sys.stdout.flush()
+                en_linea = False
+            elif escribir_chunk is not None:
+                escribir_chunk(f"{linea}\n")
+            else:
+                escribir_linea(linea)
+
+        ctx.salida_mecanica = _salida_mecanica
         kwargs_stream: dict[str, Any] = {"on_chunk": on_chunk_cb}
         if usar_stdout_stream and _acepta_on_actividad(ctx.procesar_stream):
             kwargs_stream["on_actividad"] = _on_actividad_stderr
@@ -1694,6 +1782,7 @@ def repl(
         try:
             respuesta = ctx.procesar_stream(texto, **kwargs_stream)
         except ErrorLLM as e:
+            ctx.salida_mecanica = None
             _limpiar_indicador()
             if emitido and usar_stdout_stream:
                 sys.stdout.write("\n")
@@ -1701,9 +1790,10 @@ def repl(
             escribir_linea(f"[error del modelo/endpoint] {e}")
             continue
 
+        ctx.salida_mecanica = None
         _limpiar_indicador()
         if emitido:
-            if usar_stdout_stream:
+            if usar_stdout_stream and en_linea:
                 sys.stdout.write("\n")
                 sys.stdout.flush()
             if respuesta.startswith("[error de unidad recuperable]"):

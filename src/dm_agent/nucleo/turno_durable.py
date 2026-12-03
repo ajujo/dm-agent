@@ -441,6 +441,7 @@ class TurnoDurable:
             )
             for inv in batch.invocaciones:
                 resultado = self._aplicar_invocacion(co, inv, sid, ts)
+                agente.notificar_mecanica(inv.tool_name, dict(inv.args_canonicos), resultado)
                 messages.append(
                     {
                         "role": "tool",
