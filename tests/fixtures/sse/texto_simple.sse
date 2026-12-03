@@ -1,0 +1,9 @@
+data: {"id":"chatcmpl-sintetico-1","model":"modelo-local","choices":[{"index":0,"delta":{"role":"assistant","content":"Hola"},"finish_reason":null}]}
+
+data: {"id":"chatcmpl-sintetico-1","model":"modelo-local","choices":[{"index":0,"delta":{"content":" mundo"},"finish_reason":null}]}
+
+data: {"id":"chatcmpl-sintetico-1","model":"modelo-local","choices":[{"index":0,"delta":{"content":"."},"finish_reason":null}]}
+
+data: {"id":"chatcmpl-sintetico-1","model":"modelo-local","choices":[{"index":0,"delta":{},"finish_reason":"stop"}],"usage":{"prompt_tokens":10,"completion_tokens":5,"total_tokens":15}}
+
+data: [DONE]

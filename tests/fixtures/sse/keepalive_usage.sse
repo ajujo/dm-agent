@@ -1,0 +1,11 @@
+: keep-alive
+
+data: {"model":"modelo-local","choices":[{"delta":{"content":"Uno "},"finish_reason":null}]}
+
+: ping
+data: {"model":"modelo-local","choices":[{"delta":{"content":"dos"},"finish_reason":null}]}
+
+event: ping
+data: {"model":"modelo-local","choices":[{"delta":{},"finish_reason":"stop"}],"usage":{"prompt_tokens":7,"completion_tokens":2,"total_tokens":9}}
+
+data: [DONE]
