@@ -1,0 +1,239 @@
+{
+  "aventura_id": "av_la_cripta_del_vigia",
+  "campaña_id": "campana_r45",
+  "titulo": "La cripta del vigía",
+  "version_schema": 1,
+  "capitulo_inicial_id": "cap:cripta",
+  "flags_declaradas": ["relicario_resuelto"],
+  "aliases_destino": {},
+  "capitulos": [
+    {
+      "id": "cap:cripta",
+      "titulo": "La cripta del vigía",
+      "orden": 0,
+      "resumen": "Un atrio en ruinas, un osario custodiado y una cámara de descanso con un relicario sellado.",
+      "escenas": [
+        {
+          "id": "atrio_en_ruinas",
+          "titulo": "Atrio en ruinas",
+          "orden": 0,
+          "descripcion": "La lluvia ha erosionado las losas del atrio. Entre columnas partidas, una puerta de bronce con relieves de un vigía dormido cierra el paso a la cripta. Bren, un explorador local, espera junto a un pozo seco y observa las marcas del suelo.",
+          "iluminacion": {
+            "nivel": "tenue",
+            "descripcion": "La luz gris del atardecer entra por el techo derruido.",
+            "fuente": "cielo abierto"
+          },
+          "opciones_sugeridas": [
+            "Hablar con Bren sobre la puerta.",
+            "Registrar el atrio en busca de una llave.",
+            "Examinar los relieves de la puerta."
+          ],
+          "riesgos": [
+            "El suelo resbaladizo obliga a moverse con cuidado."
+          ],
+          "efectos_de_entrada": {},
+          "accesos": [
+            {
+              "id": "acc:puerta_cripta",
+              "nombre": "Puerta de bronce",
+              "tipo": "puerta",
+              "destino_escena_id": "sala_del_osario",
+              "requisito": {
+                "tipo": "objeto",
+                "ref": "obj:llave_bronce",
+                "descripcion": "La puerta tiene una cerradura de bronce.",
+                "mensaje_fallo": "La puerta no cede sin la llave de bronce."
+              },
+              "cerradura": {
+                "requisito": {
+                  "tipo": "objeto",
+                  "ref": "obj:llave_bronce",
+                  "descripcion": "Cerradura de bronce del vigía.",
+                  "mensaje_fallo": "La cerradura sigue cerrada."
+                },
+                "estado_inicial": "cerrada"
+              },
+              "visibilidad": "jugador",
+              "bidireccional": true
+            }
+          ],
+          "objetos": [
+            {
+              "id": "obj:llave_bronce",
+              "nombre": "Llave de bronce",
+              "descripcion": "Una llave corta con la cabeza en forma de ojo, oculta bajo una losa suelta.",
+              "tipo": "llave",
+              "visibilidad": "jugador",
+              "recogible": true
+            }
+          ],
+          "npcs": ["npj:bren"],
+          "tesoros": [],
+          "flags": []
+        },
+        {
+          "id": "sala_del_osario",
+          "titulo": "Sala del osario",
+          "orden": 1,
+          "descripcion": "Estanterías de huesos apilados rodean un pedestal vacío. Al fondo, un guardián de armadura oxidada se yergue entre polvo y telarañas; a sus pies, una bolsa con provisiones y una espada corta esperan a quien supere la prueba.",
+          "iluminacion": {
+            "nivel": "oscuridad",
+            "descripcion": "Solo la luz que entra por la puerta permite distinguir los huesos.",
+            "fuente": "puerta abierta"
+          },
+          "opciones_sugeridas": [
+            "Enfrentarse al guardián del osario.",
+            "Retroceder al atrio."
+          ],
+          "riesgos": [
+            "El guardián ataca a quien toque el pedestal."
+          ],
+          "efectos_de_entrada": {},
+          "accesos": [
+            {
+              "id": "acc:paso_relicario",
+              "nombre": "Paso al relicario",
+              "tipo": "pasaje",
+              "destino_escena_id": "camara_del_relicario",
+              "visibilidad": "jugador",
+              "bidireccional": true
+            }
+          ],
+          "objetos": [
+            {
+              "id": "obj:pocion_de_curacion",
+              "nombre": "Poción de curación",
+              "descripcion": "Un frasco ámbar que restaura heridas al beberlo.",
+              "tipo": "consumible",
+              "visibilidad": "jugador",
+              "recogible": true
+            },
+            {
+              "id": "obj:espada_corta",
+              "nombre": "Espada corta del guardián",
+              "descripcion": "Hoja corta y equilibrada, aún envainada junto al pedestal.",
+              "tipo": "objeto",
+              "visibilidad": "jugador",
+              "recogible": true
+            },
+            {
+              "id": "obj:monedas_osario",
+              "nombre": "Monedas del osario",
+              "descripcion": "Un puñado de monedas antiguas reunidas como ofrenda.",
+              "tipo": "tesoro",
+              "visibilidad": "jugador",
+              "recogible": true
+            }
+          ],
+          "npcs": [],
+          "encuentro_id": "enc:guardian_osario",
+          "tesoros": ["tes:osario"],
+          "flags": []
+        },
+        {
+          "id": "camara_del_relicario",
+          "titulo": "Cámara del relicario",
+          "orden": 2,
+          "descripcion": "Una cámara circular y seca, con un banco de piedra y un brasero apagado. En el centro, un relicario de vidrio guarda una placa con la promesa del vigía: quien cierre la cripta podrá descansar aquí sin ser molestado.",
+          "iluminacion": {
+            "nivel": "tenue",
+            "descripcion": "El brasero conserva ascuas suficientes para una luz cálida.",
+            "fuente": "brasero"
+          },
+          "opciones_sugeridas": [
+            "Descansar junto al brasero.",
+            "Cerrar la cripta y dar el relicario por resuelto."
+          ],
+          "riesgos": [],
+          "efectos_de_entrada": {},
+          "accesos": [],
+          "objetos": [
+            {
+              "id": "obj:relicario",
+              "nombre": "Relicario del vigía",
+              "descripcion": "Una placa de bronce que sella la promesa del vigía.",
+              "tipo": "tesoro",
+              "visibilidad": "jugador",
+              "recogible": false
+            }
+          ],
+          "npcs": [],
+          "tesoros": [],
+          "flags": ["relicario_resuelto"]
+        }
+      ],
+      "visibilidad": "jugador"
+    }
+  ],
+  "npcs": [
+    {
+      "id": "npj:bren",
+      "nombre": "Bren",
+      "rol": "Explorador local",
+      "descripcion": "Un guía curtido que conoce las ruinas y advierte de la cerradura de bronce.",
+      "secreto": "Bren fue quien selló la cripta hace años y no piensa entrar con el jugador.",
+      "visibilidad": "jugador"
+    }
+  ],
+  "encuentros": [
+    {
+      "id": "enc:guardian_osario",
+      "descripcion": "Un guardián de armadura oxidada protege el pedestal del osario.",
+      "enemigos": ["enemigo:esqueleto_guardian"],
+      "visibilidad": "dm"
+    }
+  ],
+  "tesoros": [
+    {
+      "id": "tes:osario",
+      "nombre": "Ofrenda del osario",
+      "descripcion": "Una poción de curación, una espada corta y monedas antiguas junto al pedestal.",
+      "objetos": ["obj:pocion_de_curacion", "obj:espada_corta", "obj:monedas_osario"],
+      "visibilidad": "dm"
+    }
+  ],
+  "timeline": [
+    {
+      "id": "hit:entrada_atrio",
+      "orden": 0,
+      "tipo": "entrada",
+      "descripcion": "El jugador llega al atrio en ruinas.",
+      "referencia_id": "atrio_en_ruinas"
+    },
+    {
+      "id": "hit:llave_recogida",
+      "orden": 1,
+      "tipo": "objeto",
+      "descripcion": "Se recoge la llave de bronce.",
+      "referencia_id": "obj:llave_bronce"
+    },
+    {
+      "id": "hit:guardian_superado",
+      "orden": 2,
+      "tipo": "encuentro",
+      "descripcion": "Se supera al guardián del osario.",
+      "referencia_id": "enc:guardian_osario"
+    },
+    {
+      "id": "hit:cripta_cerrada",
+      "orden": 3,
+      "tipo": "final",
+      "descripcion": "Se cierra la cripta y se otorga el hito de cierre.",
+      "referencia_id": "fin:cripta_cerrada"
+    }
+  ],
+  "finales": [
+    {
+      "id": "fin:cripta_cerrada",
+      "titulo": "La cripta queda cerrada",
+      "descripcion": "El relicario se sella, la cripta queda en silencio y el personaje gana 300 XP, suficiente para subir de nivel 1 a 2.",
+      "condicion": {
+        "tipo": "flag",
+        "ref": "relicario_resuelto",
+        "descripcion": "El relicario debe quedar resuelto.",
+        "mensaje_fallo": "El relicario aún no se ha resuelto."
+      },
+      "visibilidad": "dm"
+    }
+  ]
+}
