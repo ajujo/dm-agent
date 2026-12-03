@@ -641,6 +641,7 @@ def test_cli_opencode_sin_api_key_devuelve_error_accionable(
     monkeypatch: pytest.MonkeyPatch, capsys: pytest.CaptureFixture[str]
 ) -> None:
     monkeypatch.delenv("OPENCODE_API_KEY", raising=False)
+    monkeypatch.setattr("dm_agent.config.entorno.leer_dotenv", lambda ruta=None: {})
     codigo = cli.main(["--perfil", "opencode_deepseek_flash"])
     out = capsys.readouterr().out
     assert codigo == 2
