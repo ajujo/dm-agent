@@ -1,0 +1,15 @@
+{
+  "kind": "conjuro",
+  "id": "inmovilizar_persona",
+  "nombre": "Inmovilizar persona",
+  "nivel": 2,
+  "coste_huecos": 2,
+  "clases": [
+    "wizard",
+    "cleric"
+  ],
+  "tipo_resolucion": "salvacion",
+  "atributo_salvacion": "sabiduria",
+  "condicion_aplicada": "paralizado",
+  "descripcion": "Salvación de Sabiduría: aplica paralizado durante 1 turno si falla."
+}

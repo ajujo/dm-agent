@@ -1,0 +1,12 @@
+{
+  "kind": "conjuro",
+  "id": "escudo",
+  "nombre": "Escudo",
+  "nivel": 1,
+  "coste_huecos": 1,
+  "clases": [
+    "wizard"
+  ],
+  "tipo_resolucion": "buff",
+  "descripcion": "+5 de CA hasta el siguiente turno del lanzador."
+}

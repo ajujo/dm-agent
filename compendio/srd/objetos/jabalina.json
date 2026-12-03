@@ -1,0 +1,13 @@
+{
+  "kind": "objeto",
+  "id": "jabalina",
+  "nombre": "Jabalina",
+  "categoria": "arma",
+  "descripcion": "Arma arrojadiza de asta.",
+  "dano": "1d6",
+  "tipo_dano": "perforante",
+  "propiedades": [
+    "a_distancia"
+  ],
+  "valor_oro": 1
+}

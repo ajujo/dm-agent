@@ -1,0 +1,9 @@
+{
+  "kind": "objeto",
+  "id": "escudo",
+  "nombre": "Escudo",
+  "categoria": "escudo",
+  "descripcion": "Escudo redondo de madera con refuerzo metálico.",
+  "bono_ca": 2,
+  "valor_oro": 10
+}

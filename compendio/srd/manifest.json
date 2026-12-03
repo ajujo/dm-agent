@@ -1,0 +1,17 @@
+{
+  "namespace": "srd",
+  "schema_version": {
+    "objeto": 1,
+    "conjuro": 1,
+    "rasgo": 1
+  },
+  "source": "srd_5.2.1",
+  "source_version": "5.2.1",
+  "license": "CC-BY-4.0",
+  "attribution": "Esta obra incluye material procedente del documento de referencia del sistema 5.2.1 (\"SRD 5.2.1\") de Wizards of the Coast LLC, disponible en https://www.dndbeyond.com/srd. La licencia sobre el SRD 5.2.1 se concede de acuerdo con la licencia internacional de atribución/reconocimiento 4.0 de Creative Commons, disponible en https://creativecommons.org/licenses/by/4.0/legalcode.",
+  "content_class": "srd",
+  "redistribuible": true,
+  "namespaces_habilitados": [
+    "srd"
+  ]
+}

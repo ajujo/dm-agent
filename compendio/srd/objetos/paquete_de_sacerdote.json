@@ -1,0 +1,8 @@
+{
+  "kind": "objeto",
+  "id": "paquete_de_sacerdote",
+  "nombre": "Paquete de sacerdote",
+  "categoria": "utilidad",
+  "descripcion": "Equipo de viaje para el clero.",
+  "valor_oro": 33
+}

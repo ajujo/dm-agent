@@ -1,0 +1,13 @@
+{
+  "kind": "conjuro",
+  "id": "luz",
+  "nombre": "Luz",
+  "nivel": 0,
+  "coste_huecos": 0,
+  "clases": [
+    "wizard",
+    "cleric"
+  ],
+  "tipo_resolucion": "utilidad",
+  "descripcion": "Ilumina una escena en oscuridad o luz tenue."
+}

@@ -1,0 +1,10 @@
+{
+  "kind": "rasgo",
+  "id": "accion_astuta",
+  "nombre": "Acción astuta",
+  "clases_permitidas": [
+    "rogue"
+  ],
+  "frecuencia": "pasivo",
+  "descripcion": "Ventaja en sigilo o acrobacias y retirada segura de cuerpo a cuerpo."
+}

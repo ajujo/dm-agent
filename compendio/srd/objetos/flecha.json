@@ -1,0 +1,8 @@
+{
+  "kind": "objeto",
+  "id": "flecha",
+  "nombre": "Flecha",
+  "categoria": "utilidad",
+  "descripcion": "Flecha de munición.",
+  "valor_oro": 1
+}

@@ -1,0 +1,9 @@
+{
+  "kind": "objeto",
+  "id": "pocion_de_curacion",
+  "nombre": "Poción de curación",
+  "categoria": "consumible",
+  "descripcion": "Consumible que cura 2d4+2 puntos de golpe.",
+  "curacion": "2d4+2",
+  "valor_oro": 50
+}

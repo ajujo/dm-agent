@@ -1,0 +1,12 @@
+{
+  "kind": "conjuro",
+  "id": "restablecimiento_menor",
+  "nombre": "Restablecimiento menor",
+  "nivel": 2,
+  "coste_huecos": 2,
+  "clases": [
+    "cleric"
+  ],
+  "tipo_resolucion": "curacion_condicion",
+  "descripcion": "Retira una condición: envenenado, cegado, paralizado o sordo."
+}

@@ -1,0 +1,10 @@
+{
+  "kind": "objeto",
+  "id": "maza",
+  "nombre": "Maza",
+  "categoria": "arma",
+  "descripcion": "Asta con cabeza metálica.",
+  "dano": "1d6",
+  "tipo_dano": "contundente",
+  "valor_oro": 5
+}

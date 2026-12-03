@@ -1,0 +1,15 @@
+{
+  "kind": "conjuro",
+  "id": "descarga_de_fuego",
+  "nombre": "Descarga de fuego",
+  "nivel": 0,
+  "coste_huecos": 0,
+  "clases": [
+    "wizard"
+  ],
+  "tipo_resolucion": "ataque_conjuro",
+  "dano": "1d10",
+  "dano_nv5": "2d10",
+  "tipo_dano": "fuego",
+  "descripcion": "Ataque de conjuro a distancia: 1d10 de fuego, 2d10 desde nivel 5."
+}

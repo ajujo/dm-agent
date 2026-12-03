@@ -1,0 +1,8 @@
+{
+  "kind": "rasgo",
+  "id": "alerta",
+  "nombre": "Alerta",
+  "clases_permitidas": [],
+  "frecuencia": "pasivo",
+  "descripcion": "+3 a iniciativa e inmunidad a la sorpresa."
+}

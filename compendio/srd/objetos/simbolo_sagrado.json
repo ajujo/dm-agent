@@ -1,0 +1,8 @@
+{
+  "kind": "objeto",
+  "id": "simbolo_sagrado",
+  "nombre": "Símbolo sagrado",
+  "categoria": "utilidad",
+  "descripcion": "Emblema religioso empleado como foco divino.",
+  "valor_oro": 5
+}

@@ -1,0 +1,16 @@
+{
+  "kind": "conjuro",
+  "id": "manos_ardientes",
+  "nombre": "Manos ardientes",
+  "nivel": 1,
+  "coste_huecos": 1,
+  "clases": [
+    "wizard"
+  ],
+  "tipo_resolucion": "salvacion",
+  "atributo_salvacion": "destreza",
+  "mitad_en_exito": true,
+  "dano": "3d6",
+  "tipo_dano": "fuego",
+  "descripcion": "Salvación de Destreza (mitad si supera): 3d6 de fuego a enemigos en cuerpo a cuerpo o distancia corta."
+}

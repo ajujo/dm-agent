@@ -1,0 +1,8 @@
+{
+  "kind": "objeto",
+  "id": "aljaba",
+  "nombre": "Aljaba",
+  "categoria": "utilidad",
+  "descripcion": "Aljaba para transportar flechas.",
+  "valor_oro": 1
+}

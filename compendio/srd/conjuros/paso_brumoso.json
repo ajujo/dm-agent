@@ -1,0 +1,12 @@
+{
+  "kind": "conjuro",
+  "id": "paso_brumoso",
+  "nombre": "Paso brumoso",
+  "nivel": 2,
+  "coste_huecos": 2,
+  "clases": [
+    "wizard"
+  ],
+  "tipo_resolucion": "utilidad",
+  "descripcion": "Reposicionamiento seguro fuera de cuerpo a cuerpo o para sortear un obstáculo."
+}

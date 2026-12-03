@@ -1,0 +1,12 @@
+{
+  "kind": "conjuro",
+  "id": "armadura_de_mago",
+  "nombre": "Armadura de mago",
+  "nivel": 1,
+  "coste_huecos": 1,
+  "clases": [
+    "wizard"
+  ],
+  "tipo_resolucion": "buff",
+  "descripcion": "Sin armadura, la CA base pasa a 13 + mod. de Destreza hasta el descanso largo."
+}

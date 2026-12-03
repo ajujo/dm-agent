@@ -1,0 +1,10 @@
+{
+  "kind": "objeto",
+  "id": "mangual",
+  "nombre": "Mangual",
+  "categoria": "arma",
+  "descripcion": "Cadena con bola metálica.",
+  "dano": "1d8",
+  "tipo_dano": "contundente",
+  "valor_oro": 10
+}

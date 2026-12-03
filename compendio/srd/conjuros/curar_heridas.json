@@ -1,0 +1,13 @@
+{
+  "kind": "conjuro",
+  "id": "curar_heridas",
+  "nombre": "Curar heridas",
+  "nivel": 1,
+  "coste_huecos": 1,
+  "clases": [
+    "cleric"
+  ],
+  "tipo_resolucion": "curacion",
+  "curacion": "2d8 + mod_SAB",
+  "descripcion": "Cura 2d8 + mod. de Sabiduría puntos de golpe."
+}

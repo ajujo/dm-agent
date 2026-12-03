@@ -1,0 +1,8 @@
+{
+  "kind": "objeto",
+  "id": "paquete_de_ladron",
+  "nombre": "Paquete de ladrón",
+  "categoria": "utilidad",
+  "descripcion": "Equipo básico para infiltración.",
+  "valor_oro": 16
+}

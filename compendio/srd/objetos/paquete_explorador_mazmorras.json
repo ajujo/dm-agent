@@ -1,0 +1,8 @@
+{
+  "kind": "objeto",
+  "id": "paquete_explorador_mazmorras",
+  "nombre": "Paquete de explorador de mazmorras",
+  "categoria": "utilidad",
+  "descripcion": "Equipo de exploración subterránea.",
+  "valor_oro": 12
+}

@@ -1,0 +1,16 @@
+{
+  "kind": "conjuro",
+  "id": "llama_sagrada",
+  "nombre": "Llama sagrada",
+  "nivel": 0,
+  "coste_huecos": 0,
+  "clases": [
+    "cleric"
+  ],
+  "tipo_resolucion": "salvacion",
+  "atributo_salvacion": "destreza",
+  "dano": "1d8",
+  "dano_nv5": "2d8",
+  "tipo_dano": "radiante",
+  "descripcion": "Salvación de Destreza: 1d8 radiante, 2d8 desde nivel 5; 0 si supera."
+}

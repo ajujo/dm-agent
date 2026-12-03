@@ -1,0 +1,15 @@
+{
+  "kind": "objeto",
+  "id": "daga",
+  "nombre": "Daga",
+  "categoria": "arma",
+  "descripcion": "Arma ligera arrojadiza.",
+  "dano": "1d4",
+  "tipo_dano": "perforante",
+  "propiedades": [
+    "sutil",
+    "ligera",
+    "a_distancia"
+  ],
+  "valor_oro": 2
+}

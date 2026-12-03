@@ -1,0 +1,8 @@
+{
+  "kind": "objeto",
+  "id": "canalizador_arcano_baston",
+  "nombre": "Canalizador arcano (bastón)",
+  "categoria": "utilidad",
+  "descripcion": "Bastón empleado como foco arcano.",
+  "valor_oro": 10
+}

@@ -1,0 +1,16 @@
+{
+  "kind": "conjuro",
+  "id": "espiritus_guardianes",
+  "nombre": "Espíritus guardianes",
+  "nivel": 3,
+  "coste_huecos": 3,
+  "clases": [
+    "cleric"
+  ],
+  "tipo_resolucion": "salvacion",
+  "atributo_salvacion": "sabiduria",
+  "mitad_en_exito": true,
+  "dano": "3d8",
+  "tipo_dano": "radiante",
+  "descripcion": "Salvación de Sabiduría (mitad si supera): 3d8 radiante a enemigos cercanos."
+}

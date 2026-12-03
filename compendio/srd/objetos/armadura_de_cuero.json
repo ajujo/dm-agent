@@ -1,0 +1,9 @@
+{
+  "kind": "objeto",
+  "id": "armadura_de_cuero",
+  "nombre": "Armadura de cuero",
+  "categoria": "armadura",
+  "descripcion": "Armadura ligera de cuero.",
+  "ca_base": 11,
+  "valor_oro": 10
+}

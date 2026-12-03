@@ -1,0 +1,10 @@
+{
+  "kind": "objeto",
+  "id": "cota_de_malla",
+  "nombre": "Cota de malla",
+  "categoria": "armadura",
+  "descripcion": "Armadura pesada de anillas entrelazadas.",
+  "ca_base": 16,
+  "tope_destreza": 0,
+  "valor_oro": 75
+}

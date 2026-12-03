@@ -1,0 +1,8 @@
+{
+  "kind": "objeto",
+  "id": "tunica",
+  "nombre": "Túnica",
+  "categoria": "utilidad",
+  "descripcion": "Ropa larga de viaje.",
+  "valor_oro": 1
+}

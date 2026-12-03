@@ -1,0 +1,8 @@
+{
+  "kind": "objeto",
+  "id": "herramientas_de_ladron",
+  "nombre": "Herramientas de ladrón",
+  "categoria": "utilidad",
+  "descripcion": "Ganzúas y útiles para cerraduras y trampas.",
+  "valor_oro": 25
+}

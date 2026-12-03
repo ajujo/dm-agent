@@ -1,0 +1,12 @@
+{
+  "kind": "conjuro",
+  "id": "bendicion",
+  "nombre": "Bendición",
+  "nivel": 1,
+  "coste_huecos": 1,
+  "clases": [
+    "cleric"
+  ],
+  "tipo_resolucion": "buff",
+  "descripcion": "+1d4 a ataques y salvaciones durante el encuentro."
+}

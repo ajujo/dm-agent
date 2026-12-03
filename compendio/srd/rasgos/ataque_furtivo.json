@@ -1,0 +1,10 @@
+{
+  "kind": "rasgo",
+  "id": "ataque_furtivo",
+  "nombre": "Ataque furtivo",
+  "clases_permitidas": [
+    "rogue"
+  ],
+  "frecuencia": "pasivo",
+  "descripcion": "+1d6 de daño (+2d6 en nivel 6, +3d6 en nivel 9) con ventaja o arma sutil/a distancia."
+}

@@ -1,0 +1,11 @@
+{
+  "kind": "rasgo",
+  "id": "estilo_defensa",
+  "nombre": "Estilo: Defensa",
+  "clases_permitidas": [
+    "fighter",
+    "cleric"
+  ],
+  "frecuencia": "pasivo",
+  "descripcion": "+1 permanente a la CA mientras lleva armadura."
+}

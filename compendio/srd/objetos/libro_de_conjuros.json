@@ -1,0 +1,8 @@
+{
+  "kind": "objeto",
+  "id": "libro_de_conjuros",
+  "nombre": "Libro de conjuros",
+  "categoria": "utilidad",
+  "descripcion": "Libro con las anotaciones mágicas del lanzador.",
+  "valor_oro": 50
+}

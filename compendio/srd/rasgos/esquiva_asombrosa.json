@@ -1,0 +1,10 @@
+{
+  "kind": "rasgo",
+  "id": "esquiva_asombrosa",
+  "nombre": "Esquiva asombrosa",
+  "clases_permitidas": [
+    "rogue"
+  ],
+  "frecuencia": "combate",
+  "descripcion": "1 por combate: reduce a la mitad el daño de un impacto recibido."
+}

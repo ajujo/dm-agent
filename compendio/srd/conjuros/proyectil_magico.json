@@ -1,0 +1,14 @@
+{
+  "kind": "conjuro",
+  "id": "proyectil_magico",
+  "nombre": "Proyectil mágico",
+  "nivel": 1,
+  "coste_huecos": 1,
+  "clases": [
+    "wizard"
+  ],
+  "tipo_resolucion": "impacto_auto",
+  "dano": "3d4+3",
+  "tipo_dano": "fuerza",
+  "descripcion": "Impacto automático sin tirada: 3d4+3 de fuerza."
+}

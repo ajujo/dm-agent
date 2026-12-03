@@ -1,0 +1,16 @@
+{
+  "kind": "conjuro",
+  "id": "rayo_de_escarcha",
+  "nombre": "Rayo de escarcha",
+  "nivel": 0,
+  "coste_huecos": 0,
+  "clases": [
+    "wizard"
+  ],
+  "tipo_resolucion": "ataque_conjuro",
+  "dano": "1d8",
+  "dano_nv5": "2d8",
+  "tipo_dano": "frio",
+  "condicion_aplicada": "ralentizado",
+  "descripcion": "Ataque de conjuro a distancia: 1d8 de frío, 2d8 desde nivel 5, y aplica ralentizado."
+}

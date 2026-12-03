@@ -1,0 +1,8 @@
+{
+  "kind": "rasgo",
+  "id": "duro_de_pelar",
+  "nombre": "Duro de pelar",
+  "clases_permitidas": [],
+  "frecuencia": "pasivo",
+  "descripcion": "+2 puntos de golpe máximos por nivel, retroactivo y en cada subida."
+}

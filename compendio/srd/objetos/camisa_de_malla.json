@@ -1,0 +1,10 @@
+{
+  "kind": "objeto",
+  "id": "camisa_de_malla",
+  "nombre": "Camisa de malla",
+  "categoria": "armadura",
+  "descripcion": "Armadura media de malla con capucha.",
+  "ca_base": 13,
+  "tope_destreza": 2,
+  "valor_oro": 50
+}

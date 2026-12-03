@@ -1,0 +1,14 @@
+{
+  "kind": "objeto",
+  "id": "espada_corta",
+  "nombre": "Espada corta",
+  "categoria": "arma",
+  "descripcion": "Hoja corta y ligera.",
+  "dano": "1d6",
+  "tipo_dano": "perforante",
+  "propiedades": [
+    "sutil",
+    "ligera"
+  ],
+  "valor_oro": 10
+}

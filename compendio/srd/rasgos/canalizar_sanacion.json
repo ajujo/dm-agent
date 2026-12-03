@@ -1,0 +1,10 @@
+{
+  "kind": "rasgo",
+  "id": "canalizar_sanacion",
+  "nombre": "Canalizar sanación",
+  "clases_permitidas": [
+    "cleric"
+  ],
+  "frecuencia": "descanso_corto",
+  "descripcion": "1 por descanso corto o largo: cura 2d8 + mod. de Sabiduría sin gastar hueco."
+}

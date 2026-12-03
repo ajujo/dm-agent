@@ -1,0 +1,14 @@
+{
+  "kind": "objeto",
+  "id": "arco_corto",
+  "nombre": "Arco corto",
+  "categoria": "arma",
+  "descripcion": "Arco corto de munición, dos manos.",
+  "dano": "1d6",
+  "tipo_dano": "perforante",
+  "propiedades": [
+    "a_distancia",
+    "a_dos_manos"
+  ],
+  "valor_oro": 25
+}

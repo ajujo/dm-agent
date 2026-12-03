@@ -1,0 +1,10 @@
+{
+  "kind": "rasgo",
+  "id": "recuperacion_arcana",
+  "nombre": "Recuperación arcana",
+  "clases_permitidas": [
+    "wizard"
+  ],
+  "frecuencia": "descanso_corto",
+  "descripcion": "1 por descanso corto: recupera max(1, nivel // 2) huecos diarios."
+}

@@ -1,0 +1,13 @@
+{
+  "kind": "objeto",
+  "id": "espadon",
+  "nombre": "Espadón",
+  "categoria": "arma",
+  "descripcion": "Espada a dos manos de hoja ancha.",
+  "dano": "2d6",
+  "tipo_dano": "cortante",
+  "propiedades": [
+    "a_dos_manos"
+  ],
+  "valor_oro": 50
+}

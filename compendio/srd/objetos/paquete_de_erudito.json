@@ -1,0 +1,8 @@
+{
+  "kind": "objeto",
+  "id": "paquete_de_erudito",
+  "nombre": "Paquete de erudito",
+  "categoria": "utilidad",
+  "descripcion": "Materiales de estudio y escritura.",
+  "valor_oro": 40
+}

@@ -1,0 +1,14 @@
+{
+  "kind": "conjuro",
+  "id": "saeta_guiada",
+  "nombre": "Saeta guiada",
+  "nivel": 1,
+  "coste_huecos": 1,
+  "clases": [
+    "cleric"
+  ],
+  "tipo_resolucion": "ataque_conjuro",
+  "dano": "4d6",
+  "tipo_dano": "radiante",
+  "descripcion": "Ataque de conjuro: 4d6 radiante y ventaja al próximo ataque contra el objetivo."
+}

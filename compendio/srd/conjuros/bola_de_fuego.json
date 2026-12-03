@@ -1,0 +1,16 @@
+{
+  "kind": "conjuro",
+  "id": "bola_de_fuego",
+  "nombre": "Bola de fuego",
+  "nivel": 3,
+  "coste_huecos": 3,
+  "clases": [
+    "wizard"
+  ],
+  "tipo_resolucion": "salvacion",
+  "atributo_salvacion": "destreza",
+  "mitad_en_exito": true,
+  "dano": "6d6",
+  "tipo_dano": "fuego",
+  "descripcion": "Salvación de Destreza (mitad si supera): 6d6 de fuego a todos los enemigos en alcance."
+}

@@ -1,0 +1,10 @@
+{
+  "kind": "rasgo",
+  "id": "oleada_de_accion",
+  "nombre": "Oleada de acción",
+  "clases_permitidas": [
+    "fighter"
+  ],
+  "frecuencia": "descanso_largo",
+  "descripcion": "1 por descanso largo: ataque con ventaja y +1d8 de daño extra."
+}

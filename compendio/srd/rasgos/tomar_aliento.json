@@ -1,0 +1,10 @@
+{
+  "kind": "rasgo",
+  "id": "tomar_aliento",
+  "nombre": "Tomar aliento",
+  "clases_permitidas": [
+    "fighter"
+  ],
+  "frecuencia": "descanso_corto",
+  "descripcion": "1 por descanso corto o largo: recupera 1d10 + nivel puntos de golpe."
+}
