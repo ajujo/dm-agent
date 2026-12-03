@@ -32,6 +32,14 @@ from dm_agent.estado.planificacion import (
 from dm_agent.herramientas.base import Herramienta, ResultadoHerramienta
 from dm_agent.herramientas.dados import tirar, tirar_desventaja, tirar_ventaja
 from dm_agent.memoria.narrativa import GestorMemoriaNarrativa
+from dm_agent.reglas.habilidades import (
+    Modo,
+    modificador_atributo,
+    resolver_prueba_habilidad,
+)
+from dm_agent.reglas.habilidades import (
+    normalizar_habilidad as _normalizar_habilidad_srd,
+)
 
 # -- Acciones soportadas -------------------------------------------------------
 
@@ -770,15 +778,24 @@ PLANTILLAS_TIRADA_HABILIDAD: dict[str, dict[str, list[dict[str, Any]]]] = {
 
 
 def _normalizar_habilidad(habilidad: str) -> str:
-    """Normaliza el nombre de la habilidad: quita acentos y aplica alias."""
-    h = habilidad.lower().strip()
-    h = h.replace("á", "a").replace("é", "e").replace("í", "i").replace("ó", "o").replace("ú", "u")
-    return _ALIAS_HABILIDAD.get(h, h)
+    """Normaliza el nombre de la habilidad delegando en ``reglas.habilidades``."""
+    try:
+        return _normalizar_habilidad_srd(habilidad)
+    except ValueError:
+        h = habilidad.lower().strip()
+        h = (
+            h.replace("á", "a")
+            .replace("é", "e")
+            .replace("í", "i")
+            .replace("ó", "o")
+            .replace("ú", "u")
+        )
+        return _ALIAS_HABILIDAD.get(h, h)
 
 
 def _calcular_modificador(valor: int) -> int:
-    """Calcula el modificador de característica: (valor - 10) // 2."""
-    return (valor - 10) // 2
+    """Calcula el modificador de característica delegando en ``reglas.habilidades``."""
+    return modificador_atributo(valor)
 
 
 def _tirar_d20_con_modificador(
@@ -1212,26 +1229,55 @@ def _calcular_tirada_habilidad(
     except ErrorEstado as e:
         return _resultado_con_entrada(ok=False, errores=[str(e)])
 
-    # Calcular modificador de característica
-    atributo = HABILIDAD_A_ATRIBUTO[habilidad]
-    valor_atributo = getattr(ficha.atributos, atributo)
-    mod_atributo = _calcular_modificador(valor_atributo)
+    # Delegar cálculo mecánico en reglas.habilidades
+    tiene_ventaja = ventaja and not desventaja
+    tiene_desventaja = desventaja and not ventaja
+    if tiene_ventaja:
+        modo: Modo = "ventaja"
+    elif tiene_desventaja:
+        modo = "desventaja"
+    else:
+        modo = "normal"
 
-    # Verificar competencia
-    competente = _es_competente(ficha, habilidad)
-    mod_competencia = ficha.bonificador_competencia if competente else 0
-    modificador_total = mod_atributo + mod_competencia
-
-    # Tirar dado
-    tirada = _tirar_d20_con_modificador(
-        modificador=modificador_total,
-        ventaja=ventaja,
-        desventaja=desventaja,
+    dc = DC_MAP.get(dificultad, 15)
+    res_prueba = resolver_prueba_habilidad(
+        ficha,
+        habilidad,
+        dc,
+        modo=modo,
         semilla=semilla,
     )
 
+    atributo = res_prueba.atributo
+    valor_atributo = getattr(ficha.atributos, atributo)
+    mod_atributo = res_prueba.modificador_atributo
+
+    # Compatibilidad con fichas/mocks legacy que usan `competencias`.
+    if res_prueba.bonificador_competencia > 0:
+        competente = True
+        mod_competencia = res_prueba.bonificador_competencia
+        total = res_prueba.total
+    elif _es_competente(ficha, habilidad):
+        competente = True
+        mod_competencia = ficha.bonificador_competencia
+        total = res_prueba.total + mod_competencia
+    else:
+        competente = False
+        mod_competencia = 0
+        total = res_prueba.total
+
+    modificador_total = mod_atributo + mod_competencia
+    tirada = {
+        "dado_base": res_prueba.tirada_elegida,
+        "modificador": modificador_total,
+        "total": total,
+        "ventaja": tiene_ventaja,
+        "desventaja": tiene_desventaja,
+        "critico": res_prueba.critico,
+        "pifia": res_prueba.pifia,
+    }
+
     # Determinar resultado
-    dc = DC_MAP.get(dificultad, 15)
     resultado = _calcular_resultado(tirada, dc)
 
     # Construir datos de respuesta
