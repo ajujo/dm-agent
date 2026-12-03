@@ -25,13 +25,15 @@ Decisiones técnicas (F2.1):
 from __future__ import annotations
 
 import json
-import os
 from collections.abc import Sequence
 from pathlib import Path
 from typing import Any
 
 import httpx
 from pydantic import BaseModel, ConfigDict, Field
+
+from dm_agent.config.entorno import resolver_api_key
+from dm_agent.config.validacion import _endpoint_parece_cloud
 
 # --- Errores tipados ----------------------------------------------------------
 
@@ -63,6 +65,7 @@ class EndpointLLM(BaseModel):
     tipo: str = "openai-compatible"
     backend: str | None = None
     api_key_env: str | None = None
+    desactivado: bool = False
 
 
 class PerfilLLM(BaseModel):
@@ -181,6 +184,7 @@ class ClienteLLM:
         nombre_perfil: str,
         *,
         config_dir: Path | None = None,
+        ruta_env: Path | None = None,
         timeout: float = 60.0,
         http_client: httpx.Client | None = None,
     ) -> ClienteLLM:
@@ -203,9 +207,21 @@ class ClienteLLM:
             )
         endpoint = EndpointLLM(nombre=perfil.endpoint, **endpoints_map[perfil.endpoint])
 
-        api_key = None
+        ruta_dotenv = ruta_env if ruta_env is not None else (config_dir.parent / ".env")
+        api_key: str | None = None
         if endpoint.api_key_env:
-            api_key = os.environ.get(endpoint.api_key_env) or None
+            api_key = resolver_api_key(endpoint.api_key_env, ruta_env=ruta_dotenv)
+            es_cloud_o_opencode = (
+                endpoint.backend == "opencode-go"
+                or endpoint.nombre == "opencode_go"
+                or _endpoint_parece_cloud({"base_url": endpoint.base_url})
+            )
+            if api_key is None and es_cloud_o_opencode:
+                raise ErrorConfiguracionLLM(
+                    f"falta la variable de entorno requerida {endpoint.api_key_env!r} "
+                    f"para el endpoint {endpoint.nombre!r} (define {endpoint.api_key_env} "
+                    "en el entorno o en .env)"
+                )
 
         return cls(
             perfil,
@@ -285,7 +301,8 @@ class ClienteLLM:
             resp = self._http_client.post(self.url_chat, json=payload, headers=self._headers())
         except httpx.RequestError as e:
             # No incluimos headers (podrían llevar la API key) en el mensaje.
-            raise ErrorConexionLLM(f"fallo de conexión con {self.url_chat}: {e}") from e
+            detalle = str(e).replace(self._api_key, "***") if self._api_key else str(e)
+            raise ErrorConexionLLM(f"fallo de conexión con {self.url_chat}: {detalle}") from e
 
         if resp.status_code >= 400:
             raise ErrorConexionLLM(f"endpoint respondió HTTP {resp.status_code} en {self.url_chat}")

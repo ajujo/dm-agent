@@ -24,6 +24,14 @@
       "temperatura": 0.2,
       "top_p": 0.9,
       "uso": "parsing de intención, validaciones, resúmenes rápidos, tests"
+    },
+    "opencode_deepseek_flash": {
+      "endpoint": "opencode_go",
+      "modelo": "deepseek-v4.1-flash",
+      "max_tokens": 2048,
+      "temperatura": 0.7,
+      "top_p": 0.9,
+      "uso": "perfil opcional de pruebas/desarrollo vía OpenCode Go (no gate v1)"
     }
   }
 }
