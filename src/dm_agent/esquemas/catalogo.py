@@ -25,11 +25,31 @@ motor de equipo: R4-04 lo generaliza. `competencias` no aparece aquí (R3-A3/R4-
 from __future__ import annotations
 
 import re
+from typing import Literal
 
 from pydantic import BaseModel, ConfigDict, Field, field_validator, model_validator
 
 from dm_agent.esquemas.comun import CadenaNoVacia
-from dm_agent.esquemas.ficha import Atributos
+from dm_agent.esquemas.ficha import Atributos, CategoriaObjeto
+
+TipoResolucionConjuro = Literal[
+    "ataque_conjuro",
+    "salvacion",
+    "impacto_auto",
+    "curacion",
+    "curacion_condicion",
+    "buff",
+    "utilidad",
+]
+AtributoCaracteristica = Literal[
+    "fuerza",
+    "destreza",
+    "constitucion",
+    "inteligencia",
+    "sabiduria",
+    "carisma",
+]
+FrecuenciaRasgo = Literal["pasivo", "descanso_corto", "descanso_largo", "combate"]
 
 #: Versión del formato del catálogo. Sube solo cuando un campo nuevo lo exija, con su
 #: migración (AGENTS.md §10). W1 introduce el formato: no hay nada que migrar, así que
@@ -142,6 +162,93 @@ class EntradaTrasfondo(BaseModel):
     @classmethod
     def _validar_id(cls, valor: str) -> str:
         return _exigir_slug("id", valor)
+
+
+class EntradaObjeto(BaseModel):
+    """Entrada de objeto del compendio R4 (`kind="objeto"`)."""
+
+    model_config = ConfigDict(extra="forbid")
+
+    id: CadenaNoVacia
+    nombre: CadenaNoVacia
+    categoria: CategoriaObjeto
+    descripcion: CadenaNoVacia
+    dano: CadenaNoVacia | None = None
+    tipo_dano: CadenaNoVacia | None = None
+    propiedades: list[CadenaNoVacia] = Field(default_factory=list)
+    ca_base: int | None = Field(default=None, ge=0)
+    tope_destreza: int | None = Field(default=None, ge=0)
+    bono_ca: int = Field(default=0, ge=0)
+    curacion: CadenaNoVacia | None = None
+    valor_oro: int = Field(ge=0, default=0)
+
+    @field_validator("id")
+    @classmethod
+    def _validar_id(cls, valor: str) -> str:
+        return _exigir_slug("id", valor)
+
+
+class EntradaConjuro(BaseModel):
+    """Entrada de conjuro del compendio R4 (`kind="conjuro"`)."""
+
+    model_config = ConfigDict(extra="forbid")
+
+    id: CadenaNoVacia
+    nombre: CadenaNoVacia
+    nivel: int = Field(ge=0, le=3)
+    coste_huecos: int = Field(ge=0, le=3)
+    clases: list[CadenaNoVacia] = Field(min_length=1)
+    tipo_resolucion: TipoResolucionConjuro
+    atributo_salvacion: AtributoCaracteristica | None = None
+    mitad_en_exito: bool = False
+    dano: CadenaNoVacia | None = None
+    dano_nv5: CadenaNoVacia | None = None
+    tipo_dano: CadenaNoVacia | None = None
+    curacion: CadenaNoVacia | None = None
+    condicion_aplicada: CadenaNoVacia | None = None
+    descripcion: CadenaNoVacia
+
+    @field_validator("id")
+    @classmethod
+    def _validar_id(cls, valor: str) -> str:
+        return _exigir_slug("id", valor)
+
+    @field_validator("clases")
+    @classmethod
+    def _validar_clases(cls, valor: list[str]) -> list[str]:
+        return [_exigir_slug("clases", c) for c in valor]
+
+    @model_validator(mode="after")
+    def _validar_coherencia_conjuro(self) -> EntradaConjuro:
+        if self.nivel == 0 and self.coste_huecos != 0:
+            raise ValueError("los trucos de nivel 0 deben tener coste_huecos=0")
+        if self.nivel > 0 and self.coste_huecos == 0:
+            raise ValueError("los conjuros de nivel >= 1 deben tener coste_huecos >= 1")
+        if self.tipo_resolucion == "salvacion" and self.atributo_salvacion is None:
+            raise ValueError("un conjuro de tipo 'salvacion' requiere 'atributo_salvacion'")
+        return self
+
+
+class EntradaRasgo(BaseModel):
+    """Entrada de rasgo de clase/nivel del compendio R4 (`kind="rasgo"`)."""
+
+    model_config = ConfigDict(extra="forbid")
+
+    id: CadenaNoVacia
+    nombre: CadenaNoVacia
+    clases_permitidas: list[CadenaNoVacia] = Field(default_factory=list)
+    frecuencia: FrecuenciaRasgo
+    descripcion: CadenaNoVacia
+
+    @field_validator("id")
+    @classmethod
+    def _validar_id(cls, valor: str) -> str:
+        return _exigir_slug("id", valor)
+
+    @field_validator("clases_permitidas")
+    @classmethod
+    def _validar_clases_permitidas(cls, valor: list[str]) -> list[str]:
+        return [_exigir_slug("clases_permitidas", c) for c in valor]
 
 
 class Catalogo(BaseModel):

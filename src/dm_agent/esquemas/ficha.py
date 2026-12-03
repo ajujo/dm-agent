@@ -5,16 +5,20 @@ Esquemas mínimos pero sólidos. NO incluyen todavía cálculo automático de na
 modifiquen la ficha (eso es F3.3+).
 
 R3 W3 añade los IDs canónicos opcionales (`clase_id`/`especie_id`/`trasfondo_id`),
-`historia` y `procedencia`. Los campos son **aditivos y opcionales**: la ficha
-sigue siendo `version_schema = 1` (R3-A2, sin bump) y una ficha legacy sin IDs
-sigue siendo válida. NO se declara `competencias` (R3-A3: es R4-01).
+`historia` y `procedencia`. DM-03 (R4) añade campos aditivos opcionales con defaults
+seguros en `ObjetoInventario` y `Ficha` (`oro`, competencias, conjuros/huecos, rasgos y
+`subida_nivel_pendiente`), manteniendo `version_schema = 1` sin ruptura con R0–R3.
 """
 
 from __future__ import annotations
 
+from typing import Literal
+
 from pydantic import BaseModel, ConfigDict, Field, model_validator
 
 from dm_agent.esquemas.comun import CadenaNoVacia
+
+CategoriaObjeto = Literal["arma", "armadura", "escudo", "consumible", "tesoro", "utilidad"]
 
 
 class Atributos(BaseModel):
@@ -31,7 +35,7 @@ class Atributos(BaseModel):
 
 
 class ObjetoInventario(BaseModel):
-    """Entrada de inventario simple (F3.1). El inventario rico llega más tarde."""
+    """Entrada de inventario simple (F3.1) con metadatos opcionales de equipo rico (R4)."""
 
     model_config = ConfigDict(extra="forbid")
 
@@ -40,6 +44,15 @@ class ObjetoInventario(BaseModel):
     cantidad: int = Field(ge=1)
     descripcion: str | None = None
     equipado: bool = False
+    categoria: CategoriaObjeto | None = None
+    dano: str | None = None
+    tipo_dano: str | None = None
+    propiedades: list[str] = Field(default_factory=list)
+    ca_base: int | None = Field(default=None, ge=0)
+    tope_destreza: int | None = Field(default=None, ge=0)
+    bono_ca: int = 0
+    valor_oro: int = Field(ge=0, default=0)
+    catalogo_id: str | None = None
 
 
 class ProcedenciaValor(BaseModel):
@@ -101,11 +114,29 @@ class Ficha(BaseModel):
     historia: str = ""
     #: Trazabilidad de los valores iniciales de creación (R3-A6).
     procedencia: ProcedenciaMecanica | None = None
+    #: Campos aditivos opcionales de R4 (DM-03), compatibles con version_schema = 1.
+    oro: int = Field(ge=0, default=0)
+    competencias_habilidades: list[str] = Field(default_factory=list)
+    competencias_salvaciones: list[str] = Field(default_factory=list)
+    conjuros_conocidos: list[str] = Field(default_factory=list)
+    huecos_conjuro_max: int = Field(ge=0, default=0)
+    huecos_conjuro_actual: int = Field(ge=0, default=0)
+    rasgos: list[str] = Field(default_factory=list)
+    subida_nivel_pendiente: bool = False
 
     @model_validator(mode="after")
     def _validar_hp(self) -> Ficha:
         if self.hp_actual > self.hp_max:
             raise ValueError(
                 f"hp_actual ({self.hp_actual}) no puede superar hp_max ({self.hp_max})"
+            )
+        return self
+
+    @model_validator(mode="after")
+    def _validar_huecos_conjuro(self) -> Ficha:
+        if self.huecos_conjuro_actual > self.huecos_conjuro_max:
+            raise ValueError(
+                f"huecos_conjuro_actual ({self.huecos_conjuro_actual}) no puede superar "
+                f"huecos_conjuro_max ({self.huecos_conjuro_max})"
             )
         return self

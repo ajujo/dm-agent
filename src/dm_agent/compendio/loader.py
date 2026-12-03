@@ -251,6 +251,21 @@ def _familias_ordenadas() -> tuple[FamiliaRegistrada, ...]:
     return tuple(REGISTRO_FAMILIAS[kind] for kind in sorted(REGISTRO_FAMILIAS))
 
 
+def _familias_declaradas(manifiesto: Manifiesto) -> tuple[FamiliaRegistrada, ...]:
+    return tuple(REGISTRO_FAMILIAS[kind] for kind in sorted(manifiesto.schema_version))
+
+
+def _validar_directorios_declarados(manifiesto: Manifiesto, raiz: Path) -> None:
+    """Exige que toda carpeta de familia registrada en disco esté declarada en `schema_version`."""
+    for familia in _familias_ordenadas():
+        if (raiz / familia.directorio).is_dir() and familia.kind not in manifiesto.schema_version:
+            raise ErrorSchemaVersion(
+                "FAMILIA_AUSENTE",
+                familia.kind,
+                f"directorio {familia.directorio!r} presente en {str(raiz)!r} sin declarar en schema_version",
+            )
+
+
 def cargar_compendio(
     montajes: Sequence[MontajeCapa],
     *,
@@ -286,9 +301,8 @@ def cargar_compendio(
     for montaje, raiz in montajes_canonicos:
         manifiesto = _cargar_manifest(raiz, montaje.namespace)
         defaults = _procedencia_manifest(manifiesto)
-        for familia in _familias_ordenadas():
-            if manifiesto.schema_version.get(familia.kind) != VERSION_ESQUEMA_SOPORTADA:
-                raise ErrorSchemaVersion("FAMILIA_AUSENTE", familia.kind, str(raiz))
+        _validar_directorios_declarados(manifiesto, raiz)
+        for familia in _familias_declaradas(manifiesto):
             directorio = raiz / familia.directorio
             if not directorio.is_dir():
                 continue

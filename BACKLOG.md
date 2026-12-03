@@ -51,13 +51,14 @@ Tareas pequeñas y atómicas (aisladas a rutas disjuntas por ronda), ordenadas p
 
 - [ ] **DM-03 — Esquemas aditivos de `Ficha`/`Catalogo` y registro de familias R4 en `compendio/`**
   - **Oleada:** Oleada 1 (Ronda 1 ∥)
-  - **Estado:** `TODO`
+  - **Estado:** `READY_FOR_MERGE`
   - **Agente/Modelo:** `Antigravity (Gemini 4 Neon High / poteto-mode)`
   - **Rama sugerida:** `feat/dm-03-esquemas-compendio-r4`
   - **ALLOWED_DIR:** `src/dm_agent/esquemas/ficha.py,src/dm_agent/esquemas/catalogo.py,src/dm_agent/compendio`
   - **Dependencias:** —
   - **Alcance exacto:** Añadir campos aditivos con defaults seguros a `ObjetoInventario` y `Ficha` (`version_schema = 1`, cero cambios rompedores en R0–R3) según `docs/SPRINT_JUGABLE_R4_R45.md §3.1`; crear `EntradaObjeto`, `EntradaConjuro` y `EntradaRasgo` en `esquemas/catalogo.py`; registrar familias `objeto`, `conjuro`, `rasgo` en `compendio/familias.py` y ajustar `compendio/loader.py` para validar fail-closed las familias declaradas en `manifest.schema_version` y directorios presentes en disco sin romper los manifiestos R4-W0 existentes.
   - **Verificación:** `make check-fast TESTS="tests/test_compendio_*.py tests/test_conformance_r3.py tests/test_ficha*.py" && ruff format --check src tests scripts`
+  - **Evidencia:** Rama `feat/dm-03-esquemas-compendio-r4` (entorno conda `rpg`): `make check-fast TESTS="tests/test_compendio_*.py tests/test_conformance_r3.py tests/test_ficha*.py"` → `ruff check` ok, `mypy src/dm_agent` ok (123 archivos), `218 passed` (exit `0`); `pytest tests/test_esquemas_f3.py tests/test_catalogo_esquema.py tests/test_personaje_creacion.py tests/test_tools_ficha.py -q --tb=short` → `117 passed` (exit `0`); `python scripts/check_linea_base.py && ruff format --check src tests scripts` → contrato de regresión válido y `385 files already formatted` (exit `0`).
 
 - [ ] **DM-02 — Catálogos SRD 5.2.1 CC-BY-4.0 por entidad (`objetos`, `conjuros` H3, `rasgos` H3)**
   - **Oleada:** Oleada 1 (Ronda 2 ∥)

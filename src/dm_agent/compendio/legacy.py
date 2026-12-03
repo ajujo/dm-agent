@@ -18,7 +18,6 @@ from __future__ import annotations
 
 from pathlib import Path
 
-from dm_agent.compendio.familias import REGISTRO_FAMILIAS
 from dm_agent.compendio.identidad import NAMESPACE_SRD, IdentidadCanonica
 from dm_agent.compendio.indice import EntidadCanonica
 from dm_agent.compendio.manifiesto import Manifiesto, Procedencia, procedencia_efectiva
@@ -29,6 +28,7 @@ from dm_agent.personaje.catalogo import RUTA_CATALOGO_DEFECTO, cargar_catalogo
 #: No se deriva de `content_class`: la capa SRD es contenido legal redistribuible por
 #: contrato y se declara como tal.
 _REDISTRIBUIBLE_SRD = True
+_FAMILIAS_R3_LEGACY: tuple[str, ...] = ("clase", "especie", "trasfondo")
 
 
 def _manifiesto_srd(catalogo: Catalogo) -> Manifiesto:
@@ -36,7 +36,7 @@ def _manifiesto_srd(catalogo: Catalogo) -> Manifiesto:
     fuente = catalogo.fuente
     return Manifiesto(
         namespace=NAMESPACE_SRD,
-        schema_version=dict.fromkeys(REGISTRO_FAMILIAS, catalogo.version_schema),
+        schema_version=dict.fromkeys(_FAMILIAS_R3_LEGACY, catalogo.version_schema),
         source=fuente.sistema,
         source_version=fuente.version,
         license=fuente.licencia,

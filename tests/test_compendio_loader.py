@@ -245,7 +245,12 @@ def test_t15_kind_no_registrado(tmp_path: Path) -> None:
     raiz = _raiz(
         tmp_path,
         entidades={
-            "clases/x.json": {"kind": "objeto", "id": "x", "nombre": "X", "descripcion": "d"}
+            "clases/x.json": {
+                "kind": "monstruo_no_registrado",
+                "id": "x",
+                "nombre": "X",
+                "descripcion": "d",
+            }
         },
     )
     with pytest.raises(ErrorKindDirectorio) as exc:

@@ -18,7 +18,14 @@ from dm_agent.compendio import (
     familia_por_kind,
     procedencia_efectiva,
 )
-from dm_agent.esquemas.catalogo import EntradaClase, EntradaEspecie, EntradaTrasfondo
+from dm_agent.esquemas.catalogo import (
+    EntradaClase,
+    EntradaConjuro,
+    EntradaEspecie,
+    EntradaObjeto,
+    EntradaRasgo,
+    EntradaTrasfondo,
+)
 
 _CAMPOS = ("source", "source_version", "license", "attribution", "content_class", "redistribuible")
 
@@ -172,7 +179,14 @@ def test_manifiesto_schema_version_validacion() -> None:
 
 
 def test_familia_registro_estatico_reutiliza_modelos_r3() -> None:
-    assert set(REGISTRO_FAMILIAS) == {"clase", "especie", "trasfondo"}
+    assert set(REGISTRO_FAMILIAS) == {
+        "clase",
+        "especie",
+        "trasfondo",
+        "objeto",
+        "conjuro",
+        "rasgo",
+    }
 
     clase = REGISTRO_FAMILIAS["clase"]
     assert (clase.kind, clase.directorio, clase.modelo) == ("clase", "clases", EntradaClase)
@@ -188,6 +202,16 @@ def test_familia_registro_estatico_reutiliza_modelos_r3() -> None:
         "trasfondos",
         EntradaTrasfondo,
     )
+    objeto = REGISTRO_FAMILIAS["objeto"]
+    assert (objeto.kind, objeto.directorio, objeto.modelo) == ("objeto", "objetos", EntradaObjeto)
+    conjuro = REGISTRO_FAMILIAS["conjuro"]
+    assert (conjuro.kind, conjuro.directorio, conjuro.modelo) == (
+        "conjuro",
+        "conjuros",
+        EntradaConjuro,
+    )
+    rasgo = REGISTRO_FAMILIAS["rasgo"]
+    assert (rasgo.kind, rasgo.directorio, rasgo.modelo) == ("rasgo", "rasgos", EntradaRasgo)
 
     assert familia_por_kind("clase") is clase
     assert familia_por_kind("inexistente") is None

@@ -18,7 +18,14 @@ from types import MappingProxyType
 
 from pydantic import BaseModel
 
-from dm_agent.esquemas.catalogo import EntradaClase, EntradaEspecie, EntradaTrasfondo
+from dm_agent.esquemas.catalogo import (
+    EntradaClase,
+    EntradaConjuro,
+    EntradaEspecie,
+    EntradaObjeto,
+    EntradaRasgo,
+    EntradaTrasfondo,
+)
 
 
 @dataclass(frozen=True)
@@ -36,12 +43,15 @@ class FamiliaRegistrada:
     modelo: type[BaseModel]
 
 
-#: Registro estático de familias R3. Inmutable: no hay registro dinámico ni last-wins.
+#: Registro estático de familias R3 y R4. Inmutable: no hay registro dinámico ni last-wins.
 REGISTRO_FAMILIAS: Mapping[str, FamiliaRegistrada] = MappingProxyType(
     {
         "clase": FamiliaRegistrada("clase", "clases", EntradaClase),
         "especie": FamiliaRegistrada("especie", "especies", EntradaEspecie),
         "trasfondo": FamiliaRegistrada("trasfondo", "trasfondos", EntradaTrasfondo),
+        "objeto": FamiliaRegistrada("objeto", "objetos", EntradaObjeto),
+        "conjuro": FamiliaRegistrada("conjuro", "conjuros", EntradaConjuro),
+        "rasgo": FamiliaRegistrada("rasgo", "rasgos", EntradaRasgo),
     }
 )
 
