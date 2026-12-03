@@ -1,0 +1,9 @@
+data: {"id":"chatcmpl-sintetico-2","model":"modelo-local","choices":[{"index":0,"delta":{"tool_calls":[{"index":0,"id":"call_","function":{"name":"dados_"}}]},"finish_reason":null}]}
+
+data: {"id":"chatcmpl-sintetico-2","model":"modelo-local","choices":[{"index":0,"delta":{"tool_calls":[{"index":0,"id":"abc","function":{"name":"tirar","arguments":"{\"expr"}}]},"finish_reason":null}]}
+
+data: {"id":"chatcmpl-sintetico-2","model":"modelo-local","choices":[{"index":0,"delta":{"tool_calls":[{"index":0,"function":{"arguments":"esion\":\"1d20"}}]},"finish_reason":null}]}
+
+data: {"id":"chatcmpl-sintetico-2","model":"modelo-local","choices":[{"index":0,"delta":{"tool_calls":[{"index":0,"function":{"arguments":"+3\"}"}}]},"finish_reason":"tool_calls"}],"usage":{"prompt_tokens":12,"completion_tokens":8,"total_tokens":20}}
+
+data: [DONE]
