@@ -184,13 +184,14 @@ Tareas pequeñas y atómicas (aisladas a rutas disjuntas por ronda), ordenadas p
 
 - [ ] **DM-13 — `ClienteLLM.chat_stream()` y barrera mecánica en `AgenteDM.responder_stream()`**
   - **Oleada:** Oleada 2 (Ronda 2)
-  - **Estado:** `TODO`
+  - **Estado:** `READY_FOR_MERGE`
   - **Agente/Modelo:** `Antigravity (Gemini 4 Neon High / poteto-mode)`
   - **Rama sugerida:** `feat/dm-13-cliente-stream-barrera`
   - **ALLOWED_DIR:** `src/dm_agent/llm/cliente.py,src/dm_agent/nucleo/agente.py`
   - **Dependencias:** `DM-11`, `DM-12`, `DM-12B`
   - **Alcance exacto:** Implementar `ClienteLLM.chat_stream(...) -> Iterator[EventoStreamLLM]` sobre `httpx.Client.stream` consumiendo `llm/streaming.py` (compatible con endpoints locales y `opencode_deepseek_flash`); integrar `PlanContextoSystem` en `AgenteDM` preservando F6.5.1; implementar `AgenteDM.responder_stream(entrada, *, on_chunk)` con barrera mecánica que nunca emite afirmaciones mecánicas ni pseudo-calls antes de ejecutar las tools del turno + tests en `tests/test_cliente_llm*.py` y `tests/test_agente*.py`.
   - **Verificación:** `make check-fast TESTS="tests/test_cliente_llm*.py tests/test_agente*.py" && ruff format --check src tests scripts`
+  - **Evidencia:** Rama `feat/dm-13-cliente-stream-barrera` (entorno conda `rpg`, Python `3.11.14`): `make check-fast TESTS="tests/test_cliente_llm*.py tests/test_llm_streaming.py tests/test_agente*.py tests/test_contexto_prompt.py tests/test_orden_mensajes_llm.py tests/test_config_opencode.py"` → `ruff check` ok, `mypy src/dm_agent` ok (127 archivos), `89 passed` (exit `0`); `pytest tests/test_agent_tool_robustness.py tests/test_tool_discipline.py -q --tb=short` → `91 passed` (exit `0`); `python scripts/check_linea_base.py && ruff format --check src tests scripts` → contrato de regresión válido y `395 files already formatted` (exit `0`).
 
 - [ ] **DM-14 — Integración de streaming en `SesionInteractiva`/`cli.py` y gate Oleada 2**
   - **Oleada:** Oleada 2 (Ronda 3 — Cierre)

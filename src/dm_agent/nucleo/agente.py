@@ -61,14 +61,21 @@ from __future__ import annotations
 
 import json
 import re
+from collections.abc import Callable, Mapping, Sequence
 from typing import Any
 
 from dm_agent.estado.combate import GestorCombateNarrativo
 from dm_agent.herramientas.registro import HerramientaNoRegistrada, RegistroHerramientas
-from dm_agent.llm.cliente import ClienteLLM, ToolCall
+from dm_agent.llm.cliente import ClienteLLM, ErrorRespuestaLLM, RespuestaLLM, ToolCall
+from dm_agent.llm.streaming import ChunkTexto, FinRespuesta
 from dm_agent.memoria.contexto import ConstructorContextoMemoria
 from dm_agent.memoria.contexto_guion import ConstructorContextoGuion
 from dm_agent.nucleo.contexto_operativo import construir_bloque_contexto_operativo
+from dm_agent.nucleo.contexto_prompt import (
+    PlanContextoSystem,
+    SkillsInput,
+    validar_invariante_system_unico,
+)
 from dm_agent.nucleo.seleccion_tools import TOOLS_CONDICIONES, seleccionar_tools_para_turno
 from dm_agent.persistencia.sesion import Sesion
 
@@ -135,6 +142,18 @@ _MENSAJE_RESPUESTA_VACIA_CON_TOOL = (
 )
 
 
+def _mensajes_desde_plan(
+    plan: PlanContextoSystem,
+    historial: Sequence[Mapping[str, Any]],
+) -> list[dict[str, Any]]:
+    """Construye `messages` desde `PlanContextoSystem` preservando F6.5.1."""
+    messages: list[dict[str, Any]] = [{"role": "system", "content": plan.render_system()}]
+    messages.extend(dict(m) for m in historial)
+    _assert_system_al_principio(messages)
+    validar_invariante_system_unico(messages)
+    return messages
+
+
 def construir_mensajes_llm(
     system_prompt: str,
     bloque_memoria: str,
@@ -142,28 +161,19 @@ def construir_mensajes_llm(
     historial: list[dict[str, Any]],
     *,
     bloque_guion: str = "",
+    skills_activas: SkillsInput = (),
 ) -> list[dict[str, Any]]:
     """Construye la lista de `messages` a enviar al LLM con un único mensaje
-    `system` al principio (F6.5.1).
-
-    Algunas plantillas de chat (confirmado con vLLM + Qwen3) rechazan la
-    petición entera si hay más de un mensaje `system`, sin importar si están
-    todos al principio. Por eso `system_prompt`, el bloque de memoria
-    narrativa y el bloque de contexto operativo se fusionan en un solo
-    mensaje `system`, separados por líneas en blanco, en vez de enviarse
-    como mensajes `system` independientes.
+    `system` al principio (F6.5.1) mediante `PlanContextoSystem` (DM-12).
     """
-    partes = [system_prompt]
-    if bloque_memoria:
-        partes.append(bloque_memoria)
-    if bloque_guion:
-        partes.append(bloque_guion)
-    if bloque_contexto:
-        partes.append(bloque_contexto)
-    messages: list[dict[str, Any]] = [{"role": "system", "content": "\n\n".join(partes)}]
-    messages.extend(historial)
-    _assert_system_al_principio(messages)
-    return messages
+    plan = PlanContextoSystem.desde_partes(
+        system_prompt,
+        skills_activas=skills_activas,
+        bloque_memoria=bloque_memoria,
+        bloque_guion=bloque_guion,
+        bloque_operativo=bloque_contexto,
+    )
+    return _mensajes_desde_plan(plan, historial)
 
 
 def _assert_system_al_principio(messages: list[dict[str, Any]]) -> None:
@@ -208,6 +218,7 @@ class AgenteDM:
         constructor_guion: ConstructorContextoGuion | None = None,
         campaña_id: str | None = None,
         gestor_combate: GestorCombateNarrativo | None = None,
+        skills_activas: SkillsInput = (),
     ) -> None:
         self.cliente = cliente
         self.registro = registro
@@ -222,8 +233,20 @@ class AgenteDM:
         self.campaña_id = campaña_id
         # Contexto operativo activo (F6.5-B): solo si hay gestor y campaña.
         self.gestor_combate = gestor_combate
+        self.skills_activas = skills_activas
+        self.ultimo_prefix_hash: str | None = None
 
     # -- Construcción de messages ---------------------------------------------
+
+    def plan_contexto(self) -> PlanContextoSystem:
+        """Construye el plan ordenado del único mensaje `system` (DM-12)."""
+        return PlanContextoSystem.desde_partes(
+            self.system_prompt,
+            skills_activas=self.skills_activas,
+            bloque_memoria=self._bloque_memoria(),
+            bloque_guion=self._bloque_guion(),
+            bloque_operativo=self._bloque_contexto_operativo(),
+        )
 
     def _messages_base(self) -> list[dict[str, Any]]:
         """System prompt + historial narrativo (solo turnos user/assistant).
@@ -232,10 +255,9 @@ class AgenteDM:
         turnos en esta versión mínima; el round-trip de tools vive solo dentro
         del turno en curso.
 
-        El system prompt base, el bloque de memoria narrativa (F4.3) y el
-        bloque de contexto operativo (F6.5-B) se fusionan en un único mensaje
-        `system` inicial vía `construir_mensajes_llm` (F6.5.1): algunas
-        plantillas de chat (vLLM+Qwen3) rechazan más de un mensaje `system`."""
+        El prefijo estable y los bloques dinámicos se fusionan en un único
+        mensaje `system` inicial vía `PlanContextoSystem` (F6.5.1 / DM-12).
+        """
         historial: list[dict[str, Any]] = []
         for ev in self.sesion.historial():
             tipo = ev.get("tipo")
@@ -245,13 +267,9 @@ class AgenteDM:
                 contenido = ev.get("content")
                 if contenido:
                     historial.append({"role": "assistant", "content": contenido})
-        return construir_mensajes_llm(
-            self.system_prompt,
-            self._bloque_memoria(),
-            self._bloque_contexto_operativo(),
-            historial,
-            bloque_guion=self._bloque_guion(),
-        )
+        plan = self.plan_contexto()
+        self.ultimo_prefix_hash = plan.prefix_hash
+        return _mensajes_desde_plan(plan, historial)
 
     def _bloque_guion(self) -> str:
         """Bloque de guion permitido (R2 W4), o "" si no procede.
@@ -344,6 +362,80 @@ class AgenteDM:
             print(f"[debug] tools expuestas: {', '.join(nombres) if nombres else '(ninguna)'}")
         return seleccionadas or None
 
+    def _mensaje_correctivo_tool_explicita(self, tool_pendiente: str) -> str:
+        mensaje = _MENSAJE_TOOL_EXPLICITA_NO_EJECUTADA.format(nombre=tool_pendiente)
+        bloque_contexto = self._bloque_contexto_operativo()
+        if bloque_contexto:
+            return f"{mensaje}\n\n{bloque_contexto}"
+        return mensaje
+
+    def _mensaje_respuesta_vacia(self, nombres_tools_ejecutadas: set[str]) -> str:
+        if nombres_tools_ejecutadas:
+            ultima_tool = list(nombres_tools_ejecutadas)[-1]
+            return _MENSAJE_RESPUESTA_VACIA_CON_TOOL.format(tool=ultima_tool)
+        return _MENSAJE_RESPUESTA_VACIA
+
+    def _ejecutar_ronda_tools(
+        self,
+        resp: RespuestaLLM,
+        messages: list[dict[str, Any]],
+        tool_calls_ejecutadas: set[tuple[str, str]],
+        nombres_tools_ejecutadas: set[str],
+    ) -> None:
+        """Reinyecta `tool_calls`, ejecuta tools nuevas y añade mensajes `role='tool'`."""
+        messages.append(
+            {
+                "role": "assistant",
+                "content": resp.content,
+                "tool_calls": [
+                    {
+                        "id": tc.id,
+                        "type": "function",
+                        "function": {"name": tc.nombre_api, "arguments": tc.argumentos_json},
+                    }
+                    for tc in resp.tool_calls
+                ],
+            }
+        )
+
+        for tc in resp.tool_calls:
+            clave = (tc.nombre_api, json.dumps(tc.argumentos, sort_keys=True))
+            if clave in tool_calls_ejecutadas:
+                # F6.3-A: misma tool + mismos argumentos ya ejecutada en este turno.
+                if self.debug:
+                    print(f"[debug] tool duplicada ignorada: {tc.nombre_api}({tc.argumentos})")
+                resultado_dup = {
+                    "aviso": (
+                        f"tool duplicada ignorada: {tc.nombre_api} ya se ejecutó con estos "
+                        "mismos argumentos en este turno"
+                    )
+                }
+                messages.append(
+                    {
+                        "role": "tool",
+                        "tool_call_id": tc.id,
+                        "name": tc.nombre_api,
+                        "content": json.dumps(resultado_dup, ensure_ascii=False),
+                    }
+                )
+                continue
+
+            tool_calls_ejecutadas.add(clave)
+            self.sesion.registrar_tool_call(tc.nombre_api, tc.argumentos)
+            resultado, ok = self._ejecutar_tool_call(tc)
+            nombres_tools_ejecutadas.add(tc.nombre_api)
+            self.sesion.registrar_tool_result(tc.nombre_api, resultado, ok=ok)
+            if self.debug:
+                print(f"[debug] tool {tc.nombre_api}({tc.argumentos}) -> ok={ok} {resultado}")
+            messages.append(
+                {
+                    "role": "tool",
+                    "tool_call_id": tc.id,
+                    "name": tc.nombre_api,
+                    "content": json.dumps(resultado, ensure_ascii=False),
+                }
+            )
+
     # -- Turno completo --------------------------------------------------------
 
     def responder(self, entrada_usuario: str) -> str:
@@ -391,14 +483,7 @@ class AgenteDM:
                                 "[debug] tool explícita mencionada pero no ejecutada: "
                                 f"{tool_pendiente}"
                             )
-                        mensaje_correctivo = _MENSAJE_TOOL_EXPLICITA_NO_EJECUTADA.format(
-                            nombre=tool_pendiente
-                        )
-                        # F6.5-B: el reprompt incluye los IDs reales activos, para
-                        # que el modelo no tenga que inventar/preguntar cuáles son.
-                        bloque_contexto = self._bloque_contexto_operativo()
-                        if bloque_contexto:
-                            mensaje_correctivo = f"{mensaje_correctivo}\n\n{bloque_contexto}"
+                        mensaje_correctivo = self._mensaje_correctivo_tool_explicita(tool_pendiente)
                         messages.append({"role": "assistant", "content": content})
                         messages.append({"role": "user", "content": mensaje_correctivo})
                         continue
@@ -413,76 +498,136 @@ class AgenteDM:
                     if self.debug:
                         print("[debug] respuesta vacía del modelo sin tool calls")
                     # F6.5.3a: si se ejecutó una tool, usar fallback enriquecido.
-                    if nombres_tools_ejecutadas:
-                        ultima_tool = list(nombres_tools_ejecutadas)[-1]
-                        mensaje = _MENSAJE_RESPUESTA_VACIA_CON_TOOL.format(tool=ultima_tool)
-                    else:
-                        mensaje = _MENSAJE_RESPUESTA_VACIA
+                    mensaje = self._mensaje_respuesta_vacia(nombres_tools_ejecutadas)
                     self.sesion.registrar_asistente(mensaje)
                     return mensaje
 
                 self.sesion.registrar_asistente(content)
                 return content
 
-            # Reinyecta el mensaje del asistente con sus tool_calls.
-            messages.append(
-                {
-                    "role": "assistant",
-                    "content": resp.content,
-                    "tool_calls": [
-                        {
-                            "id": tc.id,
-                            "type": "function",
-                            "function": {"name": tc.nombre_api, "arguments": tc.argumentos_json},
-                        }
-                        for tc in resp.tool_calls
-                    ],
-                }
+            self._ejecutar_ronda_tools(
+                resp, messages, tool_calls_ejecutadas, nombres_tools_ejecutadas
             )
-
-            for tc in resp.tool_calls:
-                clave = (tc.nombre_api, json.dumps(tc.argumentos, sort_keys=True))
-                if clave in tool_calls_ejecutadas:
-                    # F6.3-A: misma tool + mismos argumentos ya ejecutada en este turno.
-                    if self.debug:
-                        print(f"[debug] tool duplicada ignorada: {tc.nombre_api}({tc.argumentos})")
-                    resultado_dup = {
-                        "aviso": (
-                            f"tool duplicada ignorada: {tc.nombre_api} ya se ejecutó con estos "
-                            "mismos argumentos en este turno"
-                        )
-                    }
-                    messages.append(
-                        {
-                            "role": "tool",
-                            "tool_call_id": tc.id,
-                            "name": tc.nombre_api,
-                            "content": json.dumps(resultado_dup, ensure_ascii=False),
-                        }
-                    )
-                    continue
-
-                tool_calls_ejecutadas.add(clave)
-                self.sesion.registrar_tool_call(tc.nombre_api, tc.argumentos)
-                resultado, ok = self._ejecutar_tool_call(tc)
-                nombres_tools_ejecutadas.add(tc.nombre_api)
-                self.sesion.registrar_tool_result(tc.nombre_api, resultado, ok=ok)
-                if self.debug:
-                    print(f"[debug] tool {tc.nombre_api}({tc.argumentos}) -> ok={ok} {resultado}")
-                messages.append(
-                    {
-                        "role": "tool",
-                        "tool_call_id": tc.id,
-                        "name": tc.nombre_api,
-                        "content": json.dumps(resultado, ensure_ascii=False),
-                    }
-                )
-            # vuelve a iterar: el modelo verá los resultados de tool
 
         # Se alcanzó el límite de iteraciones sin respuesta final.
         aviso = (
             "[El Director se ha enredado resolviendo herramientas y ha alcanzado el "
             f"límite de {self.max_iter_turno} iteraciones en este turno. Reformula tu acción.]"
         )
+        self.sesion.registrar_asistente(aviso)
+        return aviso
+
+    def responder_stream(
+        self,
+        entrada_usuario: str,
+        on_chunk: Callable[[str], None] | None = None,
+    ) -> str:
+        """Ejecuta el turno en streaming SSE con barrera mecánica estricta (DM-13).
+
+        Mientras haya tools activas para el turno (`tools is not None`), los
+        chunks de texto se retienen en buffer hasta confirmar ausencia de
+        `tool_calls` y de pseudo-calls; solo entonces se entregan a `on_chunk`.
+        """
+
+        def _emitir(texto: str) -> None:
+            if on_chunk is not None and texto:
+                on_chunk(texto)
+
+        self.sesion.registrar_usuario(entrada_usuario)
+        messages = self._messages_base()
+        tools = self._tools_para_turno(entrada_usuario)
+        nombres_expuestos = [t["function"]["name"] for t in (tools or [])]
+        reintento_simulada_usado = False
+        reintento_tool_explicita_usado = False
+        tool_calls_ejecutadas: set[tuple[str, str]] = set()
+        nombres_tools_ejecutadas: set[str] = set()
+
+        for _ in range(self.max_iter_turno):
+            emitir_en_vivo = tools is None
+            emitido_en_vivo = False
+            chunks_buffer: list[str] = []
+            resp: RespuestaLLM | None = None
+
+            for evento in self.cliente.chat_stream(messages, tools=tools):
+                if isinstance(evento, ChunkTexto):
+                    if emitir_en_vivo:
+                        _emitir(evento.delta)
+                        emitido_en_vivo = True
+                    else:
+                        chunks_buffer.append(evento.delta)
+                elif isinstance(evento, FinRespuesta):
+                    resp = evento.respuesta
+
+            if resp is None:
+                raise ErrorRespuestaLLM("el flujo SSE terminó sin evento FinRespuesta")
+
+            if resp.tiene_tool_calls:
+                self._ejecutar_ronda_tools(
+                    resp, messages, tool_calls_ejecutadas, nombres_tools_ejecutadas
+                )
+                continue
+
+            content = "" if resp.finish_reason == "tool_calls" else (resp.content or "")
+
+            if _contiene_tool_call_simulada(content) and not emitido_en_vivo:
+                if self.debug:
+                    print(
+                        "[debug] posible tool call simulada en texto; "
+                        "no se ha ejecutado ninguna herramienta"
+                    )
+                if not reintento_simulada_usado:
+                    reintento_simulada_usado = True
+                    messages.append({"role": "assistant", "content": content})
+                    messages.append({"role": "user", "content": _MENSAJE_CORRECTIVO_TOOL_SIMULADA})
+                    continue
+                self.sesion.registrar_asistente(content)
+                return content
+
+            tool_pendiente = _tool_mencionada_no_ejecutada(
+                entrada_usuario, nombres_expuestos, nombres_tools_ejecutadas
+            )
+            if tool_pendiente is not None:
+                if not reintento_tool_explicita_usado:
+                    reintento_tool_explicita_usado = True
+                    if self.debug:
+                        print(
+                            f"[debug] tool explícita mencionada pero no ejecutada: {tool_pendiente}"
+                        )
+                    mensaje_correctivo = self._mensaje_correctivo_tool_explicita(tool_pendiente)
+                    messages.append({"role": "assistant", "content": content})
+                    messages.append({"role": "user", "content": mensaje_correctivo})
+                    continue
+                mensaje_final = (
+                    f"No se ha podido ejecutar la herramienta solicitada: {tool_pendiente}."
+                )
+                if not emitido_en_vivo:
+                    _emitir(mensaje_final)
+                self.sesion.registrar_asistente(mensaje_final)
+                return mensaje_final
+
+            if not content.strip():
+                if self.debug:
+                    print("[debug] respuesta vacía del modelo sin tool calls")
+                mensaje = self._mensaje_respuesta_vacia(nombres_tools_ejecutadas)
+                if not emitido_en_vivo:
+                    _emitir(mensaje)
+                self.sesion.registrar_asistente(mensaje)
+                return mensaje
+
+            if not emitido_en_vivo:
+                if chunks_buffer:
+                    for delta in chunks_buffer:
+                        _emitir(delta)
+                elif content:
+                    _emitir(content)
+
+            self.sesion.registrar_asistente(content)
+            return content
+
+        aviso = (
+            "[El Director se ha enredado resolviendo herramientas y ha alcanzado el "
+            f"límite de {self.max_iter_turno} iteraciones en este turno. Reformula tu acción.]"
+        )
+        _emitir(aviso)
         self.sesion.registrar_asistente(aviso)
         return aviso
