@@ -77,6 +77,8 @@ _LEGACY_WRITER_EXEMPT = frozenset(
         ("agente.py", "responder"),
         ("agente.py", "responder_stream"),
         ("agente.py", "_ejecutar_ronda_tools"),
+        # DM-18b: helper de `S.user` llamado SOLO desde `responder`/`responder_stream`.
+        ("agente.py", "_registrar_usuario_idempotente"),
         ("bucle.py", "_cerrar_fallback"),
         ("bucle.py", "_dispatch_y_formatear"),
     }
@@ -138,6 +140,20 @@ def test_w12_blanco_ningun_efecto_fuera_del_coordinador():
         "NK4.7-quater/N3: efecto fuera del coordinador en el camino durable -> "
         + "; ".join(violaciones)
     )
+
+
+def test_w12_helper_legacy_de_s_user_solo_se_llama_desde_caminos_legacy():
+    """La exención de `_registrar_usuario_idempotente` no abre un writer en el camino durable."""
+    llamadores = {
+        (archivo.name, fn.name)
+        for archivo in sorted(_NUCLEO.glob("*.py"))
+        for fn in _funciones(_leer(archivo))
+        for nodo in ast.walk(fn)
+        if isinstance(nodo, ast.Call)
+        and nombre_llamada(nodo.func) == "_registrar_usuario_idempotente"
+    }
+    assert llamadores
+    assert llamadores <= _LEGACY_WRITER_EXEMPT, llamadores
 
 
 def test_w12_blanco_lecturas_y_json_dumps_no_son_sinks():
