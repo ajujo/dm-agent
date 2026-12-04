@@ -20,8 +20,13 @@ def test_cli_main_arranca_y_sale_limpio(monkeypatch, tmp_path, capsys):
 
     from dm_agent.cli import main
     from dm_agent.nucleo import bucle
+    from tests.test_cli_campana import _escribir_config, _montar_legacy
 
-    # Evita escribir sesiones en el storage real del repo durante el test.
+    # Hermético (DM-18e): config y storage del test, nunca el `storage/` real del repo, cuyas
+    # campañas pueden estar ya migradas y arrancar con éxito.
+    _montar_legacy(tmp_path, "campana_heredada")
+    config = _escribir_config(tmp_path, campaña_activa="campana_heredada")
+    monkeypatch.setattr(bucle, "_CONFIG_POR_DEFECTO", config)
     monkeypatch.setattr(bucle, "_dir_sesiones", lambda *a, **k: tmp_path)
 
     def _eof(_prompt=""):

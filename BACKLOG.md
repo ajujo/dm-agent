@@ -266,6 +266,16 @@ Tareas pequeñas y atómicas (aisladas a rutas disjuntas por ronda), ordenadas p
   - **Alcance exacto:** Ejecutar una partida real completa de `la_cripta_del_vigia` (20–30 min, solo decisiones de rol, sin `/tool`) con modelo local y/o perfil opcional de pruebas `--perfil opencode_deepseek_flash`; documentar transcripción resumida, latencia percibida del streaming y lista de fricciones/ajustes en `docs/seguimiento/playtest-r45.md` antes de trocear las Oleadas 4–6.
   - **Verificación:** Acta de playtest revisada y `make check-fast TESTS="tests/test_check_linea_base.py"`
 
+- [ ] **DM-18e — Tests preexistentes en rojo: guard W12 y smoke no hermético**
+  - **Oleada:** Oleada 3 (Hotfix post-playtest `DM-18`)
+  - **Estado:** `READY_FOR_MERGE` (`fix/dm-18e-tests-preexistentes`)
+  - **Agente/Modelo:** `Claude Code (Opus 5.5)`
+  - **Rama:** `fix/dm-18e-tests-preexistentes`
+  - **ALLOWED_DIR:** `tests/`
+  - **Alcance exacto:** (1) `test_w12_blanco_ningun_efecto_fuera_del_coordinador` fallaba en `main` porque `agente.py:_registrar_usuario_idempotente` (DM-18b) escribe `S.user`; sus únicos llamadores son `responder`/`responder_stream` (legacy no-durable ya eximidos), así que se exime símbolo a símbolo y un guard nuevo (`test_w12_helper_legacy_de_s_user_solo_se_llama_desde_caminos_legacy`) falla si se llama desde otra función; (2) `test_cli_main_arranca_y_sale_limpio` leía el `storage/` real del repo (campañas de playtest ya migradas ⇒ `main([])` devolvía `0`); ahora monta config + campaña legacy en `tmp_path` y parchea `bucle._CONFIG_POR_DEFECTO`, conservando el camino real de `main([])`.
+  - **Verificación:** `make check PYTEST_ARGS="-n auto -q" && make typecheck && ruff format --check src tests scripts`
+  - **Evidencia:** conda `rpg`: `make check PYTEST_ARGS="-n auto -q" && make typecheck` → `ruff check` ok, `4737 passed` (0 fallos), `check_linea_base.py` válido, `mypy` ok (`139 source files`) (exit `0`); `ruff format --check src tests scripts` → `426 files already formatted` (exit `0`).
+
 ---
 
 ## Ideas / Refactors grandes (Requieren grill-me)
