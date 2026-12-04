@@ -70,10 +70,11 @@ from dm_agent.herramientas.planificadores_dominio import (
 )
 from dm_agent.herramientas.planificadores_lectura import crear_registro_planificadores_lectura
 from dm_agent.herramientas.registro import HerramientaNoRegistrada
-from dm_agent.llm.cliente import ErrorLLM, ErrorRespuestaLLM
+from dm_agent.llm.cliente import ErrorLLM, ErrorRespuestaLLM, ToolCall
 from dm_agent.nucleo.agente import (
     _MAX_RONDAS_SIN_PROGRESO,
     _MENSAJE_JSON_TOOL_INVALIDO,
+    _contiene_tool_call_simulada,
     _es_error_json_tool_call,
 )
 from dm_agent.nucleo.binding_campana import (
@@ -81,6 +82,15 @@ from dm_agent.nucleo.binding_campana import (
     _es_id_canonico,
     aventura_ligada_a,
     validar_binding_de_despacho,
+)
+from dm_agent.nucleo.guarda_ataque import (
+    TOOL_ATAQUE,
+    TOOLS_CON_MECANICA_DE_JUGADOR,
+    GuardaAtaque,
+    ObjetivoAmbiguo,
+    evaluar_guarda_ataque,
+    guarda_vigente,
+    narracion_de_respaldo,
 )
 
 __all__ = [
@@ -128,6 +138,10 @@ _AVISO_TURNO_INTERRUMPIDO = (
     "[El turno anterior quedó interrumpido por un fallo del modelo/endpoint y se ha cerrado "
     "sin respuesta del Director. Repite tu acción.]"
 )
+
+
+def _fallo_de_tool(resultado: dict[str, Any]) -> bool:
+    return bool(resultado.get("error") or resultado.get("errores"))
 
 
 def _ahora() -> str:
@@ -180,6 +194,16 @@ def recuperar_bootstrap_campaña(
         despachador_interno=registro_obj,
     )
     return recuperar_bootstrap_clase_a(co, timestamp=timestamp).sesion_id
+
+
+_MENSAJE_FORZAR_ATAQUE = (
+    "El jugador ha atacado y no has ejecutado ninguna acción de combate: nada ha ocurrido "
+    "todavía. Llama ahora a la herramienta {tool} con estos argumentos: {args}. No narres."
+)
+_MENSAJE_NARRAR_ATAQUE = (
+    "El ataque ya está resuelto. Narra en dos o tres frases únicamente ese resultado, sin "
+    "llamar a herramientas ni inventar daño, muertes o turnos enemigos."
+)
 
 
 class TurnoDurable:
@@ -337,6 +361,7 @@ class TurnoDurable:
         co = self._coordinador()
         self._recuperar_pendiente(co)
         sid = self._sesion_id()
+        guarda = self.evaluar_guarda(entrada_usuario)
         tx = co.begin_unidad(
             "NORMAL",
             sesion_predecesora_id=sid,
@@ -346,14 +371,40 @@ class TurnoDurable:
         ctx = co.contexto
         assert ctx is not None
         co.producir_efecto(co.preparar_s_user(entrada_usuario, timestamp=ts, session_id=sid))
-        final = self._bucle_llm(co, sid, entrada_usuario, ts)
+        final = self._bucle_llm(
+            co,
+            sid,
+            entrada_usuario,
+            ts,
+            guarda=guarda if isinstance(guarda, GuardaAtaque) else None,
+        )
         co.producir_efecto(co.preparar_s_assistant(final, timestamp=ts, session_id=sid))
         co.cerrar_ejecucion(co.leer_unidad())
         self._commit(co, timestamp=ts)
         del tx
         return final
 
-    def _bucle_llm(self, co: CoordinadorUnidad, sid: str, entrada_usuario: str, ts: str) -> str:
+    def evaluar_guarda(self, entrada_usuario: str) -> GuardaAtaque | ObjetivoAmbiguo | None:
+        """¿Obliga este mensaje a un ataque mecánico? Solo lectura (DM-18h)."""
+        sesion = self.agente.sesion
+        sesion.invalidar_cache()
+        return evaluar_guarda_ataque(
+            entrada_usuario,
+            campaña_id=self.campaña_id,
+            gestor_combate=self._combate,
+            gestor_estado=self.gestor,
+            historial=sesion.historial(),
+        )
+
+    def _bucle_llm(
+        self,
+        co: CoordinadorUnidad,
+        sid: str,
+        entrada_usuario: str,
+        ts: str,
+        *,
+        guarda: GuardaAtaque | None = None,
+    ) -> str:
         """Bucle del modelo del turno `NORMAL`: 0..N rondas con tool calls (F-08).
 
         Cada respuesta del LLM con `tool_calls` publica **un** `LLMToolBatch` durable en
@@ -361,6 +412,9 @@ class TurnoDurable:
         `tool_calls` quedan fijados durablemente antes de la primera tool call. El bucle
         termina cuando el modelo responde **sin** `tool_calls` (assistant final). El
         recovery de un batch ya durable continúa sin re-llamar al LLM (NK4.7-bis).
+
+        Con `guarda` (DM-18h) el turno no termina sin un `tool_result` ok de una acción
+        de combate con mecánica, y el texto previo a él se retiene en streaming.
         """
         agente = self.agente
         # El camino durable apenda `S` por el coordinador: refrescar la vista en memoria
@@ -368,6 +422,20 @@ class TurnoDurable:
         agente.sesion.invalidar_cache()
         tools = agente._tools_para_turno(entrada_usuario)
         messages = agente._messages_base()
+        esquema_ataque: list[dict[str, Any]] = []
+        if guarda is not None:
+            esquema_ataque = [
+                t
+                for t in agente.registro.esquemas_disponibles(ctx=None)
+                if t["function"]["name"] == TOOL_ATAQUE
+            ]
+            if not esquema_ataque:
+                guarda = None
+            elif all(t["function"]["name"] != TOOL_ATAQUE for t in tools or []):
+                tools = [*(tools or []), *esquema_ataque]
+        retener = getattr(agente.cliente, "retener_texto", None)
+        if retener is not None:
+            retener(guarda is not None)
         rondas_sin_progreso = 0
         for iteracion in range(agente.max_iter_turno):
             try:
@@ -384,6 +452,10 @@ class TurnoDurable:
                 continue
             if not resp.tiene_tool_calls:
                 content = (resp.content or "").strip()
+                if guarda is not None and guarda_vigente(guarda, self._combate):
+                    return self._exigir_ataque(
+                        co, sid, ts, guarda, esquema_ataque, messages, content
+                    )
                 if not content:
                     content = _AVISO_VACIO
                 return content
@@ -442,6 +514,14 @@ class TurnoDurable:
             for inv in batch.invocaciones:
                 resultado = self._aplicar_invocacion(co, inv, sid, ts)
                 agente.notificar_mecanica(inv.tool_name, dict(inv.args_canonicos), resultado)
+                if (
+                    guarda is not None
+                    and inv.tool_name in TOOLS_CON_MECANICA_DE_JUGADOR
+                    and not _fallo_de_tool(resultado)
+                ):
+                    guarda = None
+                    if retener is not None:
+                        retener(False)
                 messages.append(
                     {
                         "role": "tool",
@@ -450,7 +530,128 @@ class TurnoDurable:
                         "content": json.dumps(resultado, ensure_ascii=False),
                     }
                 )
+        if guarda is not None and guarda_vigente(guarda, self._combate):
+            return self._exigir_ataque(co, sid, ts, guarda, esquema_ataque, messages, "")
         return _AVISO_LIMITE
+
+    # -- guarda de ataque (DM-18h) ------------------------------------------- #
+
+    def _exigir_ataque(
+        self,
+        co: CoordinadorUnidad,
+        sid: str,
+        ts: str,
+        guarda: GuardaAtaque,
+        esquema_ataque: list[dict[str, Any]],
+        messages: list[dict[str, Any]],
+        texto_sin_mecanica: str,
+    ) -> str:
+        """Reintento forzado, APPLY desde el runtime si falla y narración sin tools.
+
+        `texto_sin_mecanica` nunca se devuelve ni se persiste: solo sirve de contexto
+        al reintento.
+        """
+        cliente = self.agente.cliente
+        if texto_sin_mecanica:
+            messages.append({"role": "assistant", "content": texto_sin_mecanica})
+        args_json = json.dumps(guarda.argumentos(), ensure_ascii=False)
+        messages.append(
+            {
+                "role": "user",
+                "content": _MENSAJE_FORZAR_ATAQUE.format(tool=TOOL_ATAQUE, args=args_json),
+            }
+        )
+        forzada: ToolCall | None = None
+        try:
+            # Con una sola tool expuesta, `required` fuerza el ataque y lo admiten más
+            # backends que el objeto `{"type": "function"}`. Si lo rechazan, runtime.
+            resp = cliente.chat(messages, tools=esquema_ataque, tool_choice="required")
+        except ErrorLLM:
+            pass
+        else:
+            forzada = next(
+                (
+                    tc
+                    for tc in resp.tool_calls
+                    if tc.nombre_api == TOOL_ATAQUE and guarda.coincide(tc.argumentos)
+                ),
+                None,
+            )
+
+        resultado: dict[str, Any] | None = None
+        if forzada is not None:
+            resultado = self._aplicar_ataque(
+                co, sid, ts, "guarda-forzada", dict(forzada.argumentos), messages
+            )
+        if resultado is None or _fallo_de_tool(resultado):
+            resultado = self._aplicar_ataque(
+                co, sid, ts, "guarda-runtime", guarda.argumentos(), messages
+            )
+        if _fallo_de_tool(resultado):
+            return narracion_de_respaldo(guarda, resultado)
+
+        messages.append({"role": "user", "content": _MENSAJE_NARRAR_ATAQUE})
+        try:
+            resp = cliente.chat(messages, tools=None)
+        except ErrorLLM:
+            return narracion_de_respaldo(guarda, resultado)
+        narracion = (resp.content or "").strip()
+        if not narracion or resp.tiene_tool_calls or _contiene_tool_call_simulada(narracion):
+            return narracion_de_respaldo(guarda, resultado)
+        return narracion
+
+    def _aplicar_ataque(
+        self,
+        co: CoordinadorUnidad,
+        sid: str,
+        ts: str,
+        identidad: str,
+        argumentos: dict[str, Any],
+        messages: list[dict[str, Any]],
+    ) -> dict[str, Any]:
+        """Un ataque como batch durable propio de la unidad en curso."""
+        fallo = self._join_fase_0(co, TOOL_ATAQUE, argumentos)
+        if fallo is not None:
+            return fallo
+        batch = construir_llm_tool_batch(
+            campaña_id=self.campaña_id,
+            turno_tx_id=co.leer_unidad().turno_tx_id,
+            response_identity=identidad,
+            llamadas=[
+                LlamadaLLM(
+                    tool_name=TOOL_ATAQUE, args_canonicos=argumentos, model_tool_call_id=None
+                )
+            ],
+        )
+        co.publicar_tool_batch(batch)
+        inv = batch.invocaciones[0]
+        resultado = self._aplicar_invocacion(co, inv, sid, ts)
+        self.agente.notificar_mecanica(TOOL_ATAQUE, dict(argumentos), resultado)
+        messages.append(
+            {
+                "role": "assistant",
+                "content": None,
+                "tool_calls": [
+                    {
+                        "id": inv.invocation_id,
+                        "type": "function",
+                        "function": {
+                            "name": TOOL_ATAQUE,
+                            "arguments": json.dumps(argumentos, ensure_ascii=False),
+                        },
+                    }
+                ],
+            }
+        )
+        messages.append(
+            {
+                "role": "tool",
+                "tool_call_id": inv.invocation_id,
+                "name": TOOL_ATAQUE,
+                "content": json.dumps(resultado, ensure_ascii=False),
+            }
+        )
+        return resultado
 
     # -- entrada productiva: TOOL (/tool) ------------------------------------ #
 
@@ -908,8 +1109,18 @@ class TurnoDurable:
             return
         if self._normal_incompleto_por_assistant(u):
             sid = self._sesion_id()
+            entrada = self._ultimo_user()
+            # DM-18h: sin ningún batch nada se ha resuelto aún y la guarda sigue en pie
+            # (con batches no se rearma, para no atacar dos veces).
+            guarda = None if u.tool_batches else self.evaluar_guarda(entrada)
             try:
-                final = self._bucle_llm(co, sid, self._ultimo_user(), _ahora())
+                final = self._bucle_llm(
+                    co,
+                    sid,
+                    entrada,
+                    _ahora(),
+                    guarda=guarda if isinstance(guarda, GuardaAtaque) else None,
+                )
             except ErrorLLM:
                 final = _AVISO_TURNO_INTERRUMPIDO
             co.producir_efecto(co.preparar_s_assistant(final, timestamp=_ahora(), session_id=sid))

@@ -308,6 +308,17 @@ Tareas pequeñas y atómicas (aisladas a rutas disjuntas por ronda), ordenadas p
   - **Verificación:** `make check PYTEST_ARGS="-n auto -q" && make typecheck && ruff format --check src tests scripts`
   - **Evidencia:** conda `rpg`: los tests nuevos fallaban antes del fix (`11 failed, 1 passed`); `make check-fast TESTS="tests/test_ia_enemiga*.py tests/test_bucle_mecanica_unica.py tests/test_runtime_r45*.py"` → `62 passed` (exit `0`); `python scripts/check_linea_base.py && ruff format --check src tests scripts` → contrato válido, `432 files already formatted` (exit `0`); `make check PYTEST_ARGS="-n auto -q"` → `4782 passed` (exit `0`); `make typecheck` → ok (exit `0`). No verificado con un playtest real con modelo.
 
+- [ ] **DM-18h — Guarda determinista de ataque: «sigo atacando» no se narra sin mecánica**
+  - **Oleada:** Oleada 3 (Hotfix post-playtest)
+  - **Estado:** `READY_FOR_MERGE` (`feat/dm-18h-guarda-ataque`, DM-18g ya fusionado en `main`, merge `25f2a36`)
+  - **Agente/Modelo:** `Claude Code (Sonnet 5.5)`
+  - **Rama:** `feat/dm-18h-guarda-ataque`
+  - **ALLOWED_DIR:** `src/dm_agent/nucleo/{guarda_ataque,turno_durable,bucle}.py,tests/`
+  - **Alcance exacto:** (1) detección conservadora de la orden de atacar o continuar, solo con iniciativa y en turno del jugador; (2) objetivo = el nombrado, el único en pie o el último atacado; si es ambiguo se pregunta antes del LLM sin gastar turno; (3) sin `tool_result` ok de `TOOLS_CON_MECANICA_DE_JUGADOR` (las acciones de combate salvo `combate_registrar_accion_turno`, que solo anota texto), un reintento con `tool_choice="required"` y solo `combate_atacar_enemigo`; si falla, la tool la ejecuta el runtime dentro de la misma unidad durable y el LLM solo narra; (4) en streaming no se emite texto hasta que existe la mecánica.
+  - **Limitaciones conocidas:** `combate_dano_enemigo` ok satisface la guarda aunque aplica daño sin tirada de ataque; solo el camino durable (`M` v2), no `AgenteDM.responder` legacy; frases largas, compuestas, con conjuros o con un arma no equipada quedan al criterio del modelo; la narración tras el fallback no sale en streaming; no se valida que la prosa final concuerde con el resultado.
+  - **Verificación:** `make check PYTEST_ARGS="-n auto -q" && make typecheck && ruff format --check src tests scripts`
+  - **Evidencia:** conda `rpg` con `PYTHONPATH=$PWD/src` (la instalación editable apunta al checkout principal): los tests de integración fallaban antes de cablear la guarda (`10 failed, 36 passed`); `make check PYTEST_ARGS="-n auto -q"` → `4831 passed`, configuración y contrato de regresión válidos (exit `0`; incluye la regresión de `registrar_accion_turno`, que fallaba antes de excluirla); `make typecheck` → ok (exit `0`); `ruff format --check src tests scripts` → `434 files already formatted` (exit `0`). No verificado con un modelo real: LLM mockeado.
+
 ---
 
 ## Ideas / Refactors grandes (Requieren grill-me)

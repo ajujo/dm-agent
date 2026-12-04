@@ -79,6 +79,7 @@ from dm_agent.nucleo.binding_campana import (
     _es_id_canonico,
     validar_binding_de_despacho,
 )
+from dm_agent.nucleo.guarda_ataque import TOOLS_ACCION_COMBATE_JUGADOR, ObjetivoAmbiguo
 from dm_agent.nucleo.mutaciones import transiciones_de_bucle
 from dm_agent.nucleo.runtime_combate import ErrorRuntimeCombate, RuntimeCombate
 from dm_agent.nucleo.runtime_escena import RuntimeEscena
@@ -88,17 +89,6 @@ from dm_agent.prompts import SYSTEM_DM_MINIMO, cargar_prompt
 
 _RAIZ = Path(__file__).resolve().parents[3]
 _CONFIG_POR_DEFECTO = _RAIZ / "config"
-
-_TOOLS_ACCION_COMBATE_JUGADOR = frozenset(
-    {
-        "combate_atacar_enemigo",
-        "combate_dano_enemigo",
-        "combate_registrar_accion_turno",
-        "conjuros_lanzar",
-        "equipo_usar_consumible",
-        "inventario_usar_consumible_curacion",
-    }
-)
 
 COMANDOS = {
     "/ayuda": "muestra esta ayuda",
@@ -314,9 +304,14 @@ class _AdaptadorClienteStreamDurable:
         self._on_actividad = on_actividad
         self.emitido = False
         self._emitidos_turno: list[str] = []
+        self._retener = False
 
     def __getattr__(self, nombre: str) -> Any:
         return getattr(self._cliente, nombre)
+
+    def retener_texto(self, activo: bool) -> None:
+        """DM-18h: mientras falte la mecánica exigida, ningún texto llega al jugador."""
+        self._retener = activo
 
     def _emitir(self, texto: str) -> None:
         if self._on_chunk is not None and texto:
@@ -349,7 +344,8 @@ class _AdaptadorClienteStreamDurable:
             max_tokens=max_tokens,
         ):
             if isinstance(evento, ChunkTexto):
-                self._emitir(barrera.texto(evento.delta))
+                if not self._retener:
+                    self._emitir(barrera.texto(evento.delta))
             elif isinstance(evento, FragmentoToolCall):
                 barrera.bloquear()
             elif isinstance(evento, FinRespuesta):
@@ -367,7 +363,7 @@ class _AdaptadorClienteStreamDurable:
             return resp
 
         contenido = resp.content or ""
-        if not contenido.strip() or _contiene_tool_call_simulada(contenido):
+        if self._retener or not contenido.strip() or _contiene_tool_call_simulada(contenido):
             return resp
 
         pendientes = barrera.cierre(contenido)
@@ -942,6 +938,13 @@ class SesionInteractiva:
         return {"error": "TurnoDurable no disponible para marcar aventura generada"}
 
     def _validar_accion_pre_turno(self, texto: str) -> str | None:
+        # DM-18h: ataque sin objetivo único ⇒ se pregunta antes de gastar el turno.
+        turno_fn = getattr(self, "_turno_durable", None)
+        turno = turno_fn() if callable(turno_fn) else None
+        if turno is not None and turno.disponible():
+            guarda = turno.evaluar_guarda(texto)
+            if isinstance(guarda, ObjetivoAmbiguo):
+                return guarda.pregunta
         runtime = getattr(self, "runtime_escena", None)
         if runtime is None:
             return None
@@ -980,7 +983,7 @@ class SesionInteractiva:
                 return runtime.encadenar_turnos_enemigos(
                     combate.id, avanzar_desde_jugador=False
                 ).resumen_visible
-            if bool(tools_ok & _TOOLS_ACCION_COMBATE_JUGADOR):
+            if bool(tools_ok & TOOLS_ACCION_COMBATE_JUGADOR):
                 return runtime.encadenar_turnos_enemigos(
                     combate.id, avanzar_desde_jugador=True
                 ).resumen_visible
