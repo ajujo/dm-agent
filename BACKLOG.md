@@ -310,7 +310,7 @@ Tareas pequeñas y atómicas (aisladas a rutas disjuntas por ronda), ordenadas p
 
 - [ ] **DM-18h — Guarda determinista de ataque: «sigo atacando» no se narra sin mecánica**
   - **Oleada:** Oleada 3 (Hotfix post-playtest)
-  - **Estado:** `READY_FOR_MERGE` (`feat/dm-18h-guarda-ataque`, apilada sobre `fix/dm-18g-ia-distancia-y-telemetria`, aún sin fusionar)
+  - **Estado:** `READY_FOR_MERGE` (`feat/dm-18h-guarda-ataque`, DM-18g ya fusionado en `main`, merge `25f2a36`)
   - **Agente/Modelo:** `Claude Code (Sonnet 5.5)`
   - **Rama:** `feat/dm-18h-guarda-ataque`
   - **ALLOWED_DIR:** `src/dm_agent/nucleo/{guarda_ataque,turno_durable,bucle}.py,tests/`
