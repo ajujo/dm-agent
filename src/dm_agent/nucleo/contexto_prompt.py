@@ -177,9 +177,17 @@ REGLAS_TURNOS_COMBATE = """\
 tires, narres ni anticipes ataques, daño o movimientos de los enemigos."""
 
 
+REGLAS_OPCIONES = """\
+[OPCIONES NUMERADAS]
+- Siempre que cierres tu turno ofreciendo opciones sugeridas, numéralas (`1.`, `2.`, `3.`, \
+`4.`), como máximo cuatro y nunca con viñetas.
+- Si el jugador responde solo con un número (`1`, `2`, `3` o `4`), está eligiendo esa opción \
+de tu último mensaje: ejecútala directamente, con sus tools, sin volver a preguntar."""
+
+
 def construir_reglas_dm(*, guion_activo: bool) -> str:
     """Reglas anti-teatro y de estado; con guion activo, además turnos de combate y fidelidad."""
-    reglas = [REGLAS_ANTI_TEATRO, REGLAS_ESTADO_ACTUAL]
+    reglas = [REGLAS_ANTI_TEATRO, REGLAS_ESTADO_ACTUAL, REGLAS_OPCIONES]
     if guion_activo:
         reglas += [REGLAS_TURNOS_COMBATE, REGLAS_FIDELIDAD_GUION]
     return "\n\n".join(reglas)

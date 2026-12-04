@@ -580,12 +580,13 @@ class TurnoDurable:
 
         resultado: dict[str, Any] | None = None
         if forzada is not None:
-            resultado = self._aplicar_ataque(
-                co, sid, ts, "guarda-forzada", dict(forzada.argumentos), messages
-            )
+            argumentos = dict(forzada.argumentos)
+            if guarda.arma_id is not None:
+                argumentos.setdefault("arma_id", guarda.arma_id)
+            resultado = self._aplicar_ataque(co, sid, ts, "guarda-forzada", argumentos, messages)
         if resultado is None or _fallo_de_tool(resultado):
             resultado = self._aplicar_ataque(
-                co, sid, ts, "guarda-runtime", guarda.argumentos(), messages
+                co, sid, ts, "guarda-runtime", guarda.argumentos_runtime(), messages
             )
         if _fallo_de_tool(resultado):
             return narracion_de_respaldo(guarda, resultado)

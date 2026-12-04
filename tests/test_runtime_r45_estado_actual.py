@@ -4,6 +4,8 @@ from __future__ import annotations
 
 from pathlib import Path
 
+import pytest
+
 from dm_agent.esquemas.ficha import ObjetoInventario
 from dm_agent.esquemas.guion import Visibilidad
 from dm_agent.nucleo.contexto_operativo import construir_bloque_estado_actual
@@ -122,3 +124,12 @@ def test_regla_de_verdad_unica_prohibe_asumir_arma_de_la_escena() -> None:
 
     assert "única fuente de verdad" in reglas.lower()
     assert "`inventario_anadir`" in reglas and "`inventario_equipar`" in reglas
+
+
+@pytest.mark.parametrize("guion_activo", [True, False])
+def test_el_prompt_exige_opciones_numeradas(guion_activo: bool) -> None:
+    reglas = construir_reglas_dm(guion_activo=guion_activo)
+
+    assert "`1.`, `2.`, `3.`, `4.`" in reglas
+    assert "nunca con viñetas" in reglas
+    assert "(`1`, `2`, `3` o `4`)" in reglas

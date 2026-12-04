@@ -156,7 +156,11 @@ def _expresion_dano(base: str, modificador: int) -> str:
     return f"{limpia}{modificador:+d}"
 
 
-def _arma_solicitada(ficha: Ficha, arma_id: str | None) -> ObjetoInventario:
+def _arma_solicitada(
+    ficha: Ficha,
+    arma_id: str | None,
+    catalogo_objetos: Mapping[str, EntradaObjeto] | None = None,
+) -> ObjetoInventario:
     if arma_id is not None:
         buscado = _id_local(arma_id)
         for item in ficha.inventario:
@@ -164,7 +168,11 @@ def _arma_solicitada(ficha: Ficha, arma_id: str | None) -> ObjetoInventario:
                 return item
         raise ErrorReglasEquipo("ARMA_NO_ENCONTRADA", arma_id)
     for item in ficha.inventario:
-        if item.equipado and _es_arma(item):
+        if not item.equipado:
+            continue
+        # Fichas antiguas guardan el arma solo con id y nombre: decide el catálogo.
+        entrada = _entrada_catalogo(item, catalogo_objetos)
+        if _es_arma(item) or (entrada is not None and entrada.categoria == "arma"):
             return item
     raise ErrorReglasEquipo("SIN_ARMA_EQUIPADA", "no hay arma equipada")
 
@@ -175,7 +183,7 @@ def resolver_fuente_ataque(
     catalogo_objetos: Mapping[str, EntradaObjeto] | None = None,
 ) -> FuenteAtaque:
     """Deriva ataque, daño y tipo de daño del arma indicada o equipada."""
-    item = _arma_solicitada(ficha, arma_id)
+    item = _arma_solicitada(ficha, arma_id, catalogo_objetos)
     entrada = _entrada_catalogo(item, catalogo_objetos)
     propiedades = _propiedades(item, entrada)
 

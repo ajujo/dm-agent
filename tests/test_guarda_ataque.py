@@ -10,6 +10,7 @@ from typing import Any
 import httpx
 import pytest
 
+from dm_agent.esquemas.ficha import ObjetoInventario
 from dm_agent.llm.cliente import ErrorLLM
 from dm_agent.nucleo.bucle import SesionInteractiva
 from dm_agent.nucleo.guarda_ataque import GuardaAtaque, ObjetivoAmbiguo, evaluar_guarda_ataque
@@ -376,6 +377,9 @@ def _evaluar(si: SesionInteractiva, texto: str, historial: Any = ()) -> Any:
         "otro golpe",
         "quiero atacar al esqueleto",
         "yo ataco con todas mis fuerzas",
+        "le ataco, no dejo que se retire",
+        "aprovecho su debilidad y ataco",
+        "ataco sin dejarle reaccionar",
     ],
 )
 def test_ordenes_de_ataque(combate_listo: SesionInteractiva, texto: str) -> None:
@@ -401,6 +405,11 @@ def test_ordenes_de_ataque(combate_listo: SesionInteractiva, texto: str) -> None
         "sigo adelante",
         "otra vez",
         "",
+        "aprovecho su debilidad y no ataco",
+        "aprovecho su debilidad y huyo",
+        "¿aprovecho su debilidad y ataco?",
+        "aprovecho su debilidad y lanzo descarga de fuego",
+        "no dejo que se retire",
     ],
 )
 def test_no_son_ordenes_de_ataque(combate_listo: SesionInteractiva, texto: str) -> None:
@@ -501,3 +510,43 @@ def test_registrar_la_accion_de_turno_no_cuenta_como_ataque(tmp_path: Path) -> N
     assert "error" not in json.loads(registro["content"])
     assert peticiones[2]["tool_choice"] == "required"
     assert len(_ataques(si)) == 1
+
+
+# -- DM-18i: mecánica del fallback -------------------------------------------- #
+
+
+def _equipar(si: SesionInteractiva, *ids: str) -> None:
+    """Ficha como la del playtest: armas con id y nombre, sin categoría ni daño."""
+    ficha = si.gestor.cargar_ficha(CAMPAÑA, PJ)
+    inventario = [ObjetoInventario(id=i, nombre=i, cantidad=1, equipado=True) for i in ids]
+    si.gestor.guardar_ficha(CAMPAÑA, ficha.model_copy(update={"inventario": inventario}))
+
+
+@pytest.mark.parametrize(
+    ("equipo", "arma_id", "modificador"),
+    [(("espadon",), "espadon", 5), (("cota_de_malla",), None, 5)],
+)
+def test_fallback_ataca_con_modificador_entero(
+    tmp_path: Path, equipo: tuple[str, ...], arma_id: str | None, modificador: int
+) -> None:
+    si, _, _ = _sesion(tmp_path, lambda n, _p: _respuesta(content=TEATRO if n < 3 else NARRACION))
+    _equipar(si, *equipo)
+
+    assert si.procesar("ataco").startswith(NARRACION)
+
+    (ataque,) = _ataques(si)
+    assert type(ataque["resultado"]["modificador_ataque"]) is int
+    assert ataque["resultado"]["modificador_ataque"] == modificador
+    assert ataque["resultado"].get("arma_id") == arma_id
+
+
+def test_arma_nombrada_y_despues_la_del_ultimo_golpe(combate_listo: SesionInteractiva) -> None:
+    _equipar(combate_listo, "espadon", "obj:espada_corta")
+    combate = combate_listo.combate.cargar_activo(CAMPAÑA)
+    assert combate is not None
+    golpe = _golpe_previo(combate.id, "enemigo:esqueleto")
+    golpe["resultado"]["arma_id"] = "obj:espada_corta"
+
+    assert _evaluar(combate_listo, "ataco").arma_id == "espadon"
+    assert _evaluar(combate_listo, "ataco", [golpe]).arma_id == "obj:espada_corta"
+    assert _evaluar(combate_listo, "ataco con el espadón", [golpe]).arma_id == "espadon"

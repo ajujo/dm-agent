@@ -83,6 +83,17 @@ def _iniciativa(datos: dict[str, Any]) -> str:
     return f"Iniciativa: {resumen}" if resumen else "Iniciativa tirada"
 
 
+def _desglose_dano(datos: dict[str, Any]) -> str | None:
+    dados = datos.get("dados_dano")
+    expr = str(datos.get("expresion_dano") or "")
+    if not dados or not expr:
+        return None
+    base = expr.split("+")[0].split("-")[0]
+    cuerpo = "+".join(str(d) for d in dados)
+    mod = int(datos.get("modificador_dano") or 0)
+    return f"{base}({cuerpo}) + mod {_signo(mod)} = {datos.get('dano')}"
+
+
 def _ataque(cabecera: str, datos: dict[str, Any]) -> str:
     impacta = datos.get("impacta")
     mod = int(datos.get("modificador_ataque") or 0)
@@ -92,7 +103,10 @@ def _ataque(cabecera: str, datos: dict[str, Any]) -> str:
     if not impacta:
         return f"{texto} -> {'pifia' if datos.get('pifia') else 'fallo'}"
     texto += f" -> impacto{' crítico' if datos.get('critico') else ''}"
-    if datos.get("dano") is not None:
+    desglose = _desglose_dano(datos)
+    if desglose is not None:
+        texto += f", daño: {desglose}"
+    elif datos.get("dano") is not None:
         texto += f", {datos['dano']} daño"
     if datos.get("hp_despues") is not None:
         texto += f" (HP {datos.get('hp_antes')}->{datos.get('hp_despues')})"

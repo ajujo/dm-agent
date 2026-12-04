@@ -151,7 +151,8 @@ def test_atrio_rechaza_puerta_cerrada_sin_llave_y_permite_con_llave() -> None:
     assert sin_llave.ok is False
     assert sin_llave.codigo == "ACCESO_BLOQUEADO"
     assert sin_llave.consumir_turno is False
-    assert "llave" in sin_llave.motivo.lower()
+    assert sin_llave.motivo.startswith("La puerta está cerrada y no cede.")
+    assert "llave" not in f"{sin_llave.motivo} {sin_llave.sugerencia}".lower()
 
     llave = ObjetoInventario(id="obj:llave_bronce", nombre="Llave de bronce", cantidad=1)
     con_llave = validar_accion_en_escena(
@@ -161,6 +162,40 @@ def test_atrio_rechaza_puerta_cerrada_sin_llave_y_permite_con_llave() -> None:
     )
     assert con_llave.ok is True
     assert con_llave.consumir_turno is True
+
+
+@pytest.mark.parametrize(
+    "intencion",
+    [
+        "Examino la puerta. Se puede abrir?",
+        "¿Está cerrada la puerta?",
+        "¿Puedo abrir la puerta de bronce?",
+        "Compruebo si puedo abrir la puerta",
+        "Me acerco a examinar la puerta por si puedo pasar",
+    ],
+)
+def test_preguntar_o_inspeccionar_la_puerta_llega_al_dm(intencion: str) -> None:
+    atrio = _escena(_cargar_cripta(), "atrio_en_ruinas")
+
+    assert validar_accion_en_escena(atrio, _ficha_guerrero(), intencion).ok
+
+
+@pytest.mark.parametrize(
+    "intencion",
+    [
+        "Intento abrir la puerta",
+        "Examino la puerta y la abro",
+        "Abro la puerta. ¿Qué veo?",
+        "Cruzo la puerta, ¿vale?",
+    ],
+)
+def test_actuar_sobre_la_puerta_cerrada_sigue_bloqueado(intencion: str) -> None:
+    atrio = _escena(_cargar_cripta(), "atrio_en_ruinas")
+
+    res = validar_accion_en_escena(atrio, _ficha_guerrero(), intencion)
+
+    assert res.codigo == "ACCESO_BLOQUEADO"
+    assert "llave" not in res.motivo.lower()
 
 
 def test_no_rechaza_rol_observacion_ni_desvios() -> None:

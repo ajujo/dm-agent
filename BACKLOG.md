@@ -319,6 +319,17 @@ Tareas pequeñas y atómicas (aisladas a rutas disjuntas por ronda), ordenadas p
   - **Verificación:** `make check PYTEST_ARGS="-n auto -q" && make typecheck && ruff format --check src tests scripts`
   - **Evidencia:** conda `rpg` con `PYTHONPATH=$PWD/src` (la instalación editable apunta al checkout principal): los tests de integración fallaban antes de cablear la guarda (`10 failed, 36 passed`); `make check PYTEST_ARGS="-n auto -q"` → `4831 passed`, configuración y contrato de regresión válidos (exit `0`; incluye la regresión de `registrar_accion_turno`, que fallaba antes de excluirla); `make typecheck` → ok (exit `0`); `ruff format --check src tests scripts` → `434 files already formatted` (exit `0`). No verificado con un modelo real: LLM mockeado.
 
+- [ ] **DM-18i — Fallback de la guarda con mecánica completa, puertas sin spoiler, desglose de daño y opciones numeradas**
+  - **Oleada:** Oleada 3 (Hotfix post-playtest `playtest_r45_v6`)
+  - **Estado:** `READY_FOR_MERGE` (`fix/dm-18i-puerta-guarda-dano-opciones`)
+  - **Agente/Modelo:** `Claude Code (Sonnet 5.5)`
+  - **Rama:** `fix/dm-18i-puerta-guarda-dano-opciones`
+  - **ALLOWED_DIR:** `src/dm_agent/{reglas/equipo,herramientas/combate,nucleo/{guarda_ataque,turno_durable,runtime_escena,telemetria,contexto_prompt}}.py,tests/`
+  - **Alcance exacto:** (1) un arma equipada sin `categoria`/`dano` en la ficha se reconoce por el catálogo SRD (causa de `'modificador_ataque' debe ser un entero`); el fallback pasa modificador entero y arma (nombrada, la del último golpe o la primera equipada; sin arma, golpe desarmado 1 + FUE); matices tácticos («aprovecho su debilidad y ataco», «…no dejo que se retire»); (2) preguntas e inspecciones sobre accesos llegan al DM, y un bloqueo por objeto no visible no lo nombra; (3) `[mecánica]` con `daño: NdM(dados) + mod = total`; (4) opciones numeradas `1.`–`4.` en el prompt.
+  - **Limitaciones conocidas:** responder `1`–`4` lo interpreta el modelo (la guarda de ataque no se activa con un número); con varias armas equipadas y sin golpe previo se usa la primera de la ficha; los matices tácticos son una lista cerrada.
+  - **Verificación:** `make check PYTEST_ARGS="-n auto -q" && make typecheck && ruff format --check src tests scripts`
+  - **Evidencia:** conda `rpg`: `make check-fast TESTS="tests/test_guarda_ataque*.py tests/test_runtime_r45*.py tests/test_bucle_mecanica*.py"` → `109 passed` (exit `0`); `make check PYTEST_ARGS="-n auto -q"` → `4857 passed` (exit `0`); `make typecheck` → ok (exit `0`); `python scripts/check_linea_base.py && ruff format --check src tests scripts` → contrato válido, `434 files already formatted` (exit `0`). No verificado con un modelo real: LLM mockeado.
+
 ---
 
 ## Ideas / Refactors grandes (Requieren grill-me)
