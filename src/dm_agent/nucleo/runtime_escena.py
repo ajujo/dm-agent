@@ -479,7 +479,18 @@ def _validar_acceso_escena(
     return ResultadoValidacionAccion(ok=True, consumir_turno=True)
 
 
-def _validar_consumible(texto_norm: str, ficha: Ficha) -> ResultadoValidacionAccion | None:
+def _hay_pocion_a_la_vista(escena: Escena) -> bool:
+    return any(
+        objeto.visibilidad is Visibilidad.JUGADOR
+        and objeto.recogible
+        and ("pocion" in _normalizar(objeto.id) or "pocion" in _normalizar(objeto.nombre))
+        for objeto in escena.objetos
+    )
+
+
+def _validar_consumible(
+    texto_norm: str, escena: Escena, ficha: Ficha
+) -> ResultadoValidacionAccion | None:
     if any(_contiene_frase(texto_norm, verbo) for verbo in _VERBOS_RECOLECCION):
         return None
     tiene_verbo_consumo = any(_contiene_frase(texto_norm, verbo) for verbo in _VERBOS_CONSUMO)
@@ -497,11 +508,11 @@ def _validar_consumible(texto_norm: str, ficha: Ficha) -> ResultadoValidacionAcc
         )
         for item in ficha.inventario
     )
-    if not tiene_pocion:
+    if not tiene_pocion and not _hay_pocion_a_la_vista(escena):
         return ResultadoValidacionAccion(
             ok=False,
             codigo="OBJETO_INEXISTENTE",
-            motivo=f"{ficha.nombre} no tiene ninguna poción en el inventario.",
+            motivo=f"{ficha.nombre} no tiene ninguna poción en el inventario ni a la vista.",
             consumir_turno=False,
             sugerencia="Elige otra acción disponible; no pierdes el turno.",
         )
@@ -535,7 +546,7 @@ def validar_accion_en_escena(
     if res_acceso is not None:
         return res_acceso
 
-    res_consumible = _validar_consumible(texto_norm, ficha)
+    res_consumible = _validar_consumible(texto_norm, escena_envuelta.escena, ficha)
     if res_consumible is not None:
         return res_consumible
 

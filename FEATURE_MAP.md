@@ -176,6 +176,7 @@ ruff format --check src tests scripts
   - Cada turno inyecta `[ESTADO ACTUAL - VERDAD ÚNICA]` (`construir_bloque_estado_actual`): escena, combate (ronda/turno), `En mano / Equipado`, `Mochila` y `En escena` (objetos de la escena actual que no están en la ficha). La regla `[VERDAD ÚNICA DEL ESTADO]` de `construir_reglas_dm` lo declara única fuente de verdad.
   - `clasificar_efecto` (W3/W4) admite varias transiciones de dominio sobre la misma ruta en una unidad: el `after_state` de un efecto vale también si el disco casa con el de un sucesor de `U` sobre esa ruta cuya prueba de evento ya es `APPLIED`; cualquier otro desajuste sigue siendo `INTEGRITY_ERROR` (fail-closed).
   - `formatear_mecanica` no emite `[mecánica]` para resultados con `errores` (camino durable).
+  - (DM-18f) Los turnos enemigos son del motor (`RuntimeCombate`): con guion activo, `TOOLS_RESERVADAS_AL_MOTOR` (`combate_atacar_personaje`) no se expone al LLM y `[TURNOS DE COMBATE]` lo declara en el prompt. La fase `COMBATE` permite `inventario_anadir`/`inventario_equipar`. El pre-turno deja pasar el consumo de una poción visible y recogible en la escena. La telemetría distingue `Ataque enemigo (<enemigo> -> <personaje>)` de `Ataque a <enemigo>`.
   ```bash
   make check-fast TESTS="tests/test_seleccion_tools*.py tests/test_runtime_r45*.py tests/test_bucle*.py tests/test_turno_durable*.py"
   ```
