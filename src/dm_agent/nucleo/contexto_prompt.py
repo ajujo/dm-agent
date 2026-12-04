@@ -158,8 +158,20 @@ definidos en el guion. No inventes mazmorras paralelas, salas inexistentes ni vi
 la aventura."""
 
 
+REGLAS_ESTADO_ACTUAL = """\
+[VERDAD ÚNICA DEL ESTADO]
+- El bloque `[ESTADO ACTUAL - VERDAD ÚNICA]` es la ÚNICA fuente de verdad sobre la escena \
+actual, el combate, lo que el personaje empuña ("En mano / Equipado"), lo que guarda \
+("Mochila") y lo que sigue en la sala ("En escena"). Prevalece sobre la narración previa.
+- Nunca asumas que el jugador empuña un objeto que no figure en "En mano / Equipado". Un \
+objeto "En escena" no es suyo: para cogerlo ejecuta `inventario_anadir`, y para empuñarlo \
+`inventario_equipar`. Si ataca con un arma que no tiene equipada, ejecuta antes esas tools \
+o narra que no la tiene en la mano."""
+
+
 def construir_reglas_dm(*, guion_activo: bool) -> str:
-    """Reglas de sistema anti-teatro; la fidelidad al guion solo aplica con guion activo."""
+    """Reglas de sistema anti-teatro y de estado; la fidelidad al guion solo con guion activo."""
+    reglas = [REGLAS_ANTI_TEATRO, REGLAS_ESTADO_ACTUAL]
     if guion_activo:
-        return f"{REGLAS_ANTI_TEATRO}\n\n{REGLAS_FIDELIDAD_GUION}"
-    return REGLAS_ANTI_TEATRO
+        reglas.append(REGLAS_FIDELIDAD_GUION)
+    return "\n\n".join(reglas)

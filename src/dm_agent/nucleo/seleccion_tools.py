@@ -30,6 +30,7 @@ from __future__ import annotations
 import re
 import unicodedata
 from collections.abc import Sequence
+from enum import StrEnum
 
 # -- Tools por categoría (nombres API, ya transliterados a ASCII) -----------
 
@@ -199,23 +200,45 @@ TOOLS_CONDICIONES = frozenset(
     }
 )
 
-# DM-18b: fallback compacto para mensajes narrativos ambiguos con una aventura activa.
-# Evita exponer ~70 tools cuando el router no reconoce intención mecánica.
-TOOLS_FALLBACK_NARRATIVO = frozenset(
+
+# DM-18d: router por fase de estado real con guion activo. El núcleo jugable de cada
+# fase se expone SIEMPRE, sin depender de adivinar verbos ("Cojo la llave", "le ataco").
+class FaseRouter(StrEnum):
+    EXPLORACION = "exploracion"
+    COMBATE = "combate"
+
+
+TOOLS_FASE_EXPLORACION = frozenset(
     {
-        "dados_tirar",
-        "exploracion_resolver_accion",
-        "exploracion_tirada_habilidad",
-        "escena_transicionar",
         "reglas_prueba_habilidad",
         "reglas_salvacion_atributo",
-        "reglas_prueba_generica",
-        "personaje_obtener_activo",
-        "ficha_leer",
-        "inventario_listar",
-        "hp_xp_consultar_estado_vital",
+        "exploracion_resolver_accion",
+        "escena_transicionar",
+        "inventario_anadir",
+        "inventario_quitar",
+        "inventario_equipar",
+        "equipo_usar_consumible",
         "combate_iniciar",
+        "combate_tirar_iniciativa",
         "combate_estado",
+        "combate_atacar_enemigo",
+        "combate_terminar",
+        "hp_xp_aplicar_descanso",
+        "narrativa_registrar",
+        "dados_tirar",
+        "ficha_leer",
+    }
+)
+
+TOOLS_FASE_COMBATE = (TOOLS_COMBATE_GENERAL - {"combate_iniciar"}) | frozenset(
+    {
+        "inventario_equipar",
+        "inventario_usar_consumible_curacion",
+        "equipo_usar_consumible",
+        "reglas_salvacion_atributo",
+        "hp_xp_tirar_salvacion_muerte",
+        "dados_tirar",
+        "ficha_leer",
         "narrativa_registrar",
     }
 )
@@ -1082,3 +1105,21 @@ def seleccionar_tools_para_turno(
         seleccion |= TOOLS_COMBATE_GENERAL
 
     return frozenset(seleccion)
+
+
+def seleccionar_tools_por_fase(
+    fase: FaseRouter,
+    mensaje_usuario: str,
+    *,
+    lanza_conjuros: bool = False,
+) -> frozenset[str]:
+    """Núcleo jugable de la fase (DM-18d) más los extras explícitos del router por palabras.
+
+    El núcleo nunca se recorta por el texto del jugador; las palabras clave solo AÑADEN
+    tools fuera del núcleo (p. ej. condiciones, progresión, compra/venta).
+    """
+    nucleo = TOOLS_FASE_COMBATE if fase is FaseRouter.COMBATE else TOOLS_FASE_EXPLORACION
+    if fase is FaseRouter.COMBATE and lanza_conjuros:
+        nucleo = nucleo | TOOLS_CONJUROS
+    extras = seleccionar_tools_para_turno(mensaje_usuario) or frozenset()
+    return nucleo | extras

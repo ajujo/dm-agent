@@ -73,7 +73,10 @@ from dm_agent.memoria.contexto import ConstructorContextoMemoria
 from dm_agent.memoria.contexto_guion import ConstructorContextoGuion
 from dm_agent.nucleo.barrera_stream import BarreraStream
 from dm_agent.nucleo.contexto_operativo import (
+    cargar_ficha_activa,
+    combate_en_curso,
     construir_bloque_contexto_operativo,
+    construir_bloque_estado_actual,
     construir_bloque_personaje_activo,
 )
 from dm_agent.nucleo.contexto_prompt import (
@@ -82,10 +85,12 @@ from dm_agent.nucleo.contexto_prompt import (
     construir_reglas_dm,
     validar_invariante_system_unico,
 )
+from dm_agent.nucleo.disclosure import ContextoGuion
 from dm_agent.nucleo.seleccion_tools import (
     TOOLS_CONDICIONES,
-    TOOLS_FALLBACK_NARRATIVO,
+    FaseRouter,
     seleccionar_tools_para_turno,
+    seleccionar_tools_por_fase,
 )
 from dm_agent.nucleo.telemetria import formatear_mecanica
 from dm_agent.persistencia.sesion import Sesion
@@ -348,6 +353,15 @@ class AgenteDM:
             personaje = construir_bloque_personaje_activo(self.gestor_estado, self.campaña_id)
             if personaje:
                 partes.append(personaje)
+        if self.gestor_estado is not None or self.gestor_combate is not None:
+            partes.append(
+                construir_bloque_estado_actual(
+                    self.campaña_id,
+                    gestor_estado=self.gestor_estado,
+                    gestor_combate=self.gestor_combate,
+                    contexto_guion=self._contexto_guion(),
+                )
+            )
         return "\n\n".join(partes)
 
     # -- Ejecución de una tool call -------------------------------------------
@@ -396,23 +410,24 @@ class AgenteDM:
     # -- Selección contextual de tools (F6.2) -----------------------------------
 
     def _tools_para_turno(self, entrada_usuario: str) -> list[dict[str, Any]] | None:
-        """Filtra las tools que se exponen al LLM en este turno según la
-        intención del mensaje (F6.2). Si no hay intención clara, conserva el
-        comportamiento anterior (todas las tools disponibles), salvo las de
-        condiciones: `TOOLS_CONDICIONES` solo se expone cuando el router las
-        selecciona explícitamente (G1, contrato de exposición conservadora).
+        """Filtra las tools que se exponen al LLM en este turno.
+
+        Con guion activo (DM-18d) decide la **fase real** (combate en curso o no): su
+        núcleo jugable se expone siempre y las palabras clave solo añaden extras. Sin
+        guion, router por intención (F6.2); si no hay intención clara, todas las tools
+        salvo `TOOLS_CONDICIONES`, que requieren selección explícita (G1).
         """
         todas = self.registro.esquemas_disponibles(ctx=None)
-        nombres_relevantes = seleccionar_tools_para_turno(entrada_usuario)
+        if self._hay_guion_activo():
+            nombres_relevantes: frozenset[str] | None = seleccionar_tools_por_fase(
+                self._fase_router(),
+                entrada_usuario,
+                lanza_conjuros=self._personaje_lanza_conjuros(),
+            )
+        else:
+            nombres_relevantes = seleccionar_tools_para_turno(entrada_usuario)
         if nombres_relevantes is None:
-            # G1: el fallback genérico nunca expone condiciones_*; se requiere
-            # intención mecánica explícita reconocida por el router.
-            if self._hay_guion_activo():
-                seleccionadas = [
-                    t for t in todas if t["function"]["name"] in TOOLS_FALLBACK_NARRATIVO
-                ]
-            else:
-                seleccionadas = [t for t in todas if t["function"]["name"] not in TOOLS_CONDICIONES]
+            seleccionadas = [t for t in todas if t["function"]["name"] not in TOOLS_CONDICIONES]
         else:
             seleccionadas = [t for t in todas if t["function"]["name"] in nombres_relevantes]
         if self.debug:
@@ -420,13 +435,31 @@ class AgenteDM:
             print(f"[debug] tools expuestas: {', '.join(nombres) if nombres else '(ninguna)'}")
         return seleccionadas or None
 
-    def _hay_guion_activo(self) -> bool:
+    def _contexto_guion(self) -> ContextoGuion | None:
         if self.constructor_guion is None or not self.campaña_id:
-            return False
+            return None
         try:
-            return self.constructor_guion.contexto_dm(self.campaña_id) is not None
+            return self.constructor_guion.contexto_dm(self.campaña_id)
         except (ErrorEstado, OSError, ValueError):
+            return None
+
+    def _hay_guion_activo(self) -> bool:
+        return self._contexto_guion() is not None
+
+    def _fase_router(self) -> FaseRouter:
+        if (
+            self.gestor_combate is not None
+            and self.campaña_id
+            and combate_en_curso(self.gestor_combate, self.campaña_id) is not None
+        ):
+            return FaseRouter.COMBATE
+        return FaseRouter.EXPLORACION
+
+    def _personaje_lanza_conjuros(self) -> bool:
+        if self.gestor_estado is None or not self.campaña_id:
             return False
+        ficha = cargar_ficha_activa(self.gestor_estado, self.campaña_id)
+        return ficha is not None and bool(ficha.huecos_conjuro_max or ficha.conjuros_conocidos)
 
     def _registrar_usuario_idempotente(self, entrada_usuario: str) -> None:
         """Evita duplicar la línea `user` al reintentar un turno interrumpido por error."""

@@ -171,6 +171,14 @@ ruff format --check src tests scripts
   make check-fast TESTS="tests/test_fixture_aventura_r45.py tests/test_ia_enemiga.py tests/test_runtime_r45*.py tests/test_turno_durable_aventura.py"
   make check PYTEST_ARGS="-n auto -q" && make typecheck && ruff format --check src tests scripts
   ```
+- **Invariantes DM-18d (post-playtest):**
+  - Con guion activo, `AgenteDM._tools_para_turno` elige tools por **fase real** (`FaseRouter`: combate en curso ⇒ `COMBATE`, si no `EXPLORACION`; misma regla que `NK9.6`). El núcleo `TOOLS_FASE_EXPLORACION` / `TOOLS_FASE_COMBATE` se expone siempre; las palabras clave solo añaden extras (`seleccionar_tools_por_fase`).
+  - Cada turno inyecta `[ESTADO ACTUAL - VERDAD ÚNICA]` (`construir_bloque_estado_actual`): escena, combate (ronda/turno), `En mano / Equipado`, `Mochila` y `En escena` (objetos de la escena actual que no están en la ficha). La regla `[VERDAD ÚNICA DEL ESTADO]` de `construir_reglas_dm` lo declara única fuente de verdad.
+  - `clasificar_efecto` (W3/W4) admite varias transiciones de dominio sobre la misma ruta en una unidad: el `after_state` de un efecto vale también si el disco casa con el de un sucesor de `U` sobre esa ruta cuya prueba de evento ya es `APPLIED`; cualquier otro desajuste sigue siendo `INTEGRITY_ERROR` (fail-closed).
+  - `formatear_mecanica` no emite `[mecánica]` para resultados con `errores` (camino durable).
+  ```bash
+  make check-fast TESTS="tests/test_seleccion_tools*.py tests/test_runtime_r45*.py tests/test_bucle*.py tests/test_turno_durable*.py"
+  ```
 
 ---
 

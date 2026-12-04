@@ -119,7 +119,12 @@ def formatear_mecanica(
     nombre_api: str, args: dict[str, Any], resultado: dict[str, Any]
 ) -> str | None:
     """Línea `[mecánica] ...` para una tool mecánica exitosa, o `None` si no procede."""
-    if not isinstance(resultado, dict) or "error" in resultado or resultado.get("ok") is False:
+    if (
+        not isinstance(resultado, dict)
+        or "error" in resultado
+        or resultado.get("errores")
+        or resultado.get("ok") is False
+    ):
         return None
     datos = resultado
     linea: str | None = None

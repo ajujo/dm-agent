@@ -1,4 +1,4 @@
-"""Tests del router contextual en `responder_stream` y fallback compacto (DM-18b)."""
+"""Router por fase en `responder_stream` con guion activo (DM-18b → DM-18d)."""
 
 from __future__ import annotations
 
@@ -26,7 +26,7 @@ from dm_agent.herramientas.reglas import crear_tools_reglas
 from dm_agent.llm.cliente import ClienteLLM, EndpointLLM, PerfilLLM
 from dm_agent.memoria.narrativa import GestorMemoriaNarrativa
 from dm_agent.nucleo.agente import AgenteDM
-from dm_agent.nucleo.seleccion_tools import TOOLS_ATAQUE, TOOLS_FALLBACK_NARRATIVO
+from dm_agent.nucleo.seleccion_tools import TOOLS_FASE_EXPLORACION
 from dm_agent.persistencia.sesion import Sesion
 
 
@@ -55,7 +55,7 @@ def _paquetes_texto(texto: str) -> list[bytes]:
     ]
 
 
-def test_router_contextual_recorta_tools_en_responder_stream(tmp_path: Path) -> None:
+def test_router_por_fase_expone_nucleo_de_exploracion_en_responder_stream(tmp_path: Path) -> None:
     gestor = GestorEstado(tmp_path / "storage")
     camp = "camp_router"
     gestor.crear_campaña_si_no_existe(camp)
@@ -83,7 +83,8 @@ def test_router_contextual_recorta_tools_en_responder_stream(tmp_path: Path) -> 
     for tool in crear_tools_narrativa(memoria):
         registro.registrar(tool)
 
-    assert len(registro.esquemas_disponibles(ctx=None)) > 30
+    registradas = {t["function"]["name"] for t in registro.esquemas_disponibles(ctx=None)}
+    assert len(registradas) > 30
 
     peticiones: list[dict[str, object]] = []
 
@@ -119,10 +120,9 @@ def test_router_contextual_recorta_tools_en_responder_stream(tmp_path: Path) -> 
 
     agente.responder_stream("Miro alrededor con calma.")
     tools_narrativas = {t["function"]["name"] for t in peticiones[0]["tools"]}  # type: ignore[index]
-    assert tools_narrativas <= TOOLS_FALLBACK_NARRATIVO
-    assert len(tools_narrativas) <= len(TOOLS_FALLBACK_NARRATIVO)
+    assert tools_narrativas == TOOLS_FASE_EXPLORACION & registradas
 
     agente.responder_stream("Ataca al enemigo con la espada.")
     tools_ataque = {t["function"]["name"] for t in peticiones[1]["tools"]}  # type: ignore[index]
-    assert tools_ataque <= TOOLS_ATAQUE
-    assert "combate_atacar_enemigo" in tools_ataque
+    assert TOOLS_FASE_EXPLORACION & registradas <= tools_ataque
+    assert {"combate_iniciar", "combate_atacar_enemigo", "inventario_equipar"} <= tools_ataque

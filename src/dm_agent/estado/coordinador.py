@@ -3774,7 +3774,7 @@ def clasificar_efecto(
 
     prueba = efecto.prueba
     if efecto.clase == "EVENT_BACKED":
-        return _clasificar_evento(efecto, raiz, campaña_id)
+        return _clasificar_evento(efecto, raiz, campaña_id, u)
     if efecto.clase == "APPEND_BACKED":
         if isinstance(prueba, PruebaAppendResiduo104):
             size = _longitud_artefacto(raiz, prueba.artefacto, ausencia_es_vacio=True)
@@ -3795,7 +3795,9 @@ def clasificar_efecto(
     return Clasificacion.UNDECIDABLE
 
 
-def _clasificar_evento(efecto: EfectoPersistido, raiz: Path, campaña_id: str) -> Clasificacion:
+def _clasificar_evento(
+    efecto: EfectoPersistido, raiz: Path, campaña_id: str, u: TurnoPendiente
+) -> Clasificacion:
     """Clasifica un `EVENT_BACKED` con el mapa `id -> Evento` de `E` (NK5.1)."""
     from dm_agent.esquemas.evento import Evento
     from dm_agent.estado.clasificadores import clasificar_prueba_evento
@@ -3818,12 +3820,48 @@ def _clasificar_evento(efecto: EfectoPersistido, raiz: Path, campaña_id: str) -
     base = clasificar_prueba_evento(prueba, observados)
     after = efecto.replay_envelope.after_state_esperado
     if isinstance(after, AfterStateDomainTransition):
-        return _cross_check_dominio(base, after, raiz)
+        sucesores = _after_states_sucesores(efecto, after, u, observados)
+        return _cross_check_dominio(base, after, raiz, sucesores=sucesores)
     return base
 
 
+def _after_states_sucesores(
+    efecto: EfectoPersistido,
+    after: AfterStateDomainTransition,
+    u: TurnoPendiente,
+    observados: dict[str, Any],
+) -> tuple[str, ...]:
+    """`after_state` de efectos POSTERIORES de `U` sobre la misma ruta y ya `APPLIED`.
+
+    DM-18d: dos transiciones de dominio de la misma unidad pueden escribir el mismo
+    target (`combate.iniciar` + `combate.tirar_iniciativa`, `inventario.añadir` +
+    `inventario.equipar`). El disco refleja entonces el último escritor, no el
+    `after_state` del primero. Solo cuenta un sucesor cuya prueba de evento ya es
+    `APPLIED`: un sucesor sin evento no puede justificar bytes distintos (fail-closed).
+    """
+    from dm_agent.esquemas.unidad import PruebaEvento
+    from dm_agent.estado.clasificadores import clasificar_prueba_evento
+
+    valores: list[str] = []
+    for otro in _efectos_en_orden(u):
+        if otro.effect_seq <= efecto.effect_seq or otro.clase != "EVENT_BACKED":
+            continue
+        otro_after = otro.replay_envelope.after_state_esperado
+        if not isinstance(otro_after, AfterStateDomainTransition) or otro_after.ruta != after.ruta:
+            continue
+        if not isinstance(otro.prueba, PruebaEvento):
+            continue
+        if clasificar_prueba_evento(otro.prueba, observados) is Clasificacion.APPLIED:
+            valores.append(otro_after.valor_esperado_canonico)
+    return tuple(valores)
+
+
 def _cross_check_dominio(
-    base: Clasificacion, after: AfterStateDomainTransition, raiz: Path
+    base: Clasificacion,
+    after: AfterStateDomainTransition,
+    raiz: Path,
+    *,
+    sucesores: tuple[str, ...] = (),
 ) -> Clasificacion:
     """Adjudica conjuntamente prueba de evento + `after_state` de dominio (HOTFIX W6).
 
@@ -3834,7 +3872,9 @@ def _cross_check_dominio(
     - prueba no-`APPLIED` ⇒ se conserva (la atomicidad R0-03 garantiza que el estado no
       se tocó si el evento no está; NK1.5-bis + NK0.6);
     - prueba `APPLIED` ⇒ cross-check del estado: ruta ausente/ilegible ⇒ `UNDECIDABLE`;
-      contenido != `valor_esperado_canonico` ⇒ `INTEGRITY_ERROR`; si coincide, `APPLIED`.
+      contenido != `valor_esperado_canonico` y != el `after_state` de todo sucesor `APPLIED`
+      de `U` sobre la misma ruta (`sucesores`, DM-18d) ⇒ `INTEGRITY_ERROR`; si coincide,
+      `APPLIED`.
 
     No escribe ni repara: la reparación R0-03 corre ANTES (paso 0.a) y es idempotente.
     """
@@ -3847,7 +3887,8 @@ def _cross_check_dominio(
         datos = ruta.read_bytes()
     except OSError:
         return Clasificacion.UNDECIDABLE
-    if datos != after.valor_esperado_canonico.encode("utf-8"):
+    validos = (after.valor_esperado_canonico, *sucesores)
+    if all(datos != valor.encode("utf-8") for valor in validos):
         return Clasificacion.INTEGRITY_ERROR
     return Clasificacion.APPLIED
 
