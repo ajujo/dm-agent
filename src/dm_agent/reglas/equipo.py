@@ -40,6 +40,7 @@ class FuenteAtaque:
     tipo_dano: str
     atributo_usado: str
     competente: bool
+    a_distancia: bool = False
 
 
 @dataclass(frozen=True, slots=True)
@@ -197,6 +198,7 @@ def resolver_fuente_ataque(
         tipo_dano=tipo_dano,
         atributo_usado=atributo,
         competente=competente,
+        a_distancia="a_distancia" in propiedades,
     )
 
 
