@@ -76,7 +76,7 @@ def test_mecanica_distingue_la_direccion_del_ataque() -> None:
     assert enemigo == (
         "[mecánica] Ataque enemigo (enc:guardian_osario -> pj_heroe): 15 vs CA 16 -> fallo"
     )
-    assert jugador == "[mecánica] Ataque a enc:guardian_osario: 15 vs CA 16 -> fallo"
+    assert jugador == ("[mecánica] Ataque (personaje -> enc:guardian_osario): 15 vs CA 16 -> fallo")
 
 
 def test_pocion_recogida_del_suelo_se_puede_beber_en_el_mismo_turno(tmp_path: Path) -> None:

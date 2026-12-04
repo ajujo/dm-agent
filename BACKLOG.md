@@ -297,6 +297,17 @@ Tareas pequeñas y atómicas (aisladas a rutas disjuntas por ronda), ordenadas p
   - **Verificación:** `make check PYTEST_ARGS="-n auto -q" && make typecheck && ruff format --check src tests scripts`
   - **Evidencia:** conda `rpg`: `make check-fast TESTS="tests/test_seleccion_tools*.py tests/test_runtime_r45*.py tests/test_bucle_mecanica_unica.py"` → `ruff check` ok, `mypy` ok, `50 passed` (exit `0`); `make check PYTEST_ARGS="-n auto -q"` → `4770 passed`, configuración y contrato de regresión válidos (exit `0`); `make typecheck` → ok (exit `0`). Los tests nuevos fallaban antes del fix.
 
+- [ ] **DM-18g — Distancia persistida en combate (fin del bucle «se acerca») y telemetría legible**
+  - **Oleada:** Oleada 3 (Hotfix post-playtest `playtest_r45_v5`)
+  - **Estado:** `READY_FOR_MERGE` (`fix/dm-18g-ia-distancia-y-telemetria`)
+  - **Agente/Modelo:** `Claude Code (Sonnet 5.5)`
+  - **Rama:** `fix/dm-18g-ia-distancia-y-telemetria`
+  - **ALLOWED_DIR:** `src/dm_agent/{herramientas/combate,nucleo/{runtime_combate,telemetria},reglas/equipo}.py,tests/`
+  - **Alcance exacto:** (1) `combate.registrar_accion_turno` admite `distancia` para el enemigo que actúa y `RuntimeCombate` persiste `corta` al acercarse; (2) un ataque del jugador no `a_distancia` contra un enemigo en `media` lo deja en `corta`, acierte o falle (en fallo, evento `distancia_enemigo_actualizada`); (3) `[mecánica]` muestra `dado N + mod ±M = total` en pruebas, salvaciones y ataques, y `(atacante -> objetivo)` con nombre del personaje.
+  - **Limitaciones conocidas:** el ataque del jugador a un enemigo en `larga`/`fuera_de_alcance` sigue sin restringirse ni mover la distancia; sin arma equipada el ataque se considera cuerpo a cuerpo.
+  - **Verificación:** `make check PYTEST_ARGS="-n auto -q" && make typecheck && ruff format --check src tests scripts`
+  - **Evidencia:** conda `rpg`: los tests nuevos fallaban antes del fix (`11 failed, 1 passed`); `make check-fast TESTS="tests/test_ia_enemiga*.py tests/test_bucle_mecanica_unica.py tests/test_runtime_r45*.py"` → `62 passed` (exit `0`); `python scripts/check_linea_base.py && ruff format --check src tests scripts` → contrato válido, `432 files already formatted` (exit `0`); `make check PYTEST_ARGS="-n auto -q"` → `4782 passed` (exit `0`); `make typecheck` → ok (exit `0`). No verificado con un playtest real con modelo.
+
 ---
 
 ## Ideas / Refactors grandes (Requieren grill-me)

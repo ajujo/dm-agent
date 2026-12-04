@@ -146,7 +146,7 @@ def test_formatear_mecanica_prueba_combate_objeto_y_escena() -> None:
             "exito": True,
         },
     )
-    assert prueba == "[mecánica] Prueba de Atletismo: 1d20(14)+2 = 16 vs CD 13 -> éxito"
+    assert prueba == "[mecánica] Prueba de Atletismo: dado 14 + mod +2 = 16 vs CD 13 -> éxito"
     assert formatear_mecanica(
         "inventario_anadir", {"objeto": {"nombre": "Llave de bronce", "cantidad": 1}}, {}
     ) == ("[mecánica] +1 Llave de bronce")

@@ -63,13 +63,14 @@ from __future__ import annotations
 import re
 import uuid
 from dataclasses import dataclass
-from typing import Any
+from typing import Any, get_args
 
 from pydantic import ValidationError
 
 from dm_agent.esquemas.combate import (
     AccionTurno,
     CombateNarrativo,
+    Distancia,
     EnemigoCombate,
     EntradaIniciativa,
     PropuestaReaccion,
@@ -1337,16 +1338,23 @@ def _calcular_atacar_enemigo(
     nuevo_estado = enemigo.estado
     combate_actualizado = combate
     eventos: list[Evento] = []
+    # DM-18g: para golpear cuerpo a cuerpo hay que haber cerrado la distancia, acierte o no.
+    cierra_distancia = enemigo.distancia == "media" and not (fuente and fuente.a_distancia)
+    cambios_enemigo: dict[str, Any] = {"distancia": "corta"} if cierra_distancia else {}
+    datos_distancia = (
+        {"distancia_anterior": enemigo.distancia, "distancia": "corta"} if cierra_distancia else {}
+    )
     if ataque.impacta:
         hp_despues = max(0, hp_antes - ataque.dano)
         nuevo_estado = _estado_tras_daño(hp_despues, enemigo.hp_max)
-        enemigo_actualizado = enemigo.model_copy(
-            update={"hp_actual": hp_despues, "estado": nuevo_estado}
-        )
+        cambios_enemigo.update(hp_actual=hp_despues, estado=nuevo_estado)
+    if cambios_enemigo:
+        enemigo_actualizado = enemigo.model_copy(update=cambios_enemigo)
         nuevos_enemigos = [
             enemigo_actualizado if e.id == enemigo_id else e for e in combate.enemigos
         ]
         combate_actualizado = combate.model_copy(update={"enemigos": nuevos_enemigos})
+    if ataque.impacta:
         eventos = [
             _evento(
                 nombre,
@@ -1374,7 +1382,18 @@ def _calcular_atacar_enemigo(
                     "hp_despues": hp_despues,
                     "motivo": motivo,
                     "motivo_modificador": motivo_modificador,
+                    **datos_distancia,
                 },
+            )
+        ]
+    elif cierra_distancia:
+        eventos = [
+            _evento(
+                nombre,
+                "distancia_enemigo_actualizada",
+                enemigo_id,
+                motivo,
+                {"campaña_id": campaña_id, "combate_id": combate.id, **datos_distancia},
             )
         ]
     todos_derrotados = _todos_los_enemigos_derrotados(combate_actualizado)
@@ -1408,8 +1427,13 @@ def _calcular_atacar_enemigo(
     if fuente is not None:
         datos_resultado["arma_id"] = fuente.objeto_id
         datos_resultado["arma_nombre"] = fuente.nombre
+    atacante_nombre = next(
+        (e.nombre for e in combate.orden_iniciativa if e.participante_id == atacante_id), None
+    )
+    if atacante_nombre is not None:
+        datos_resultado["atacante_nombre"] = atacante_nombre
     resultado = ResultadoHerramienta(ok=True, datos=datos_resultado)
-    return resultado, combate_actualizado if ataque.impacta else None, eventos, None
+    return resultado, combate_actualizado if eventos else None, eventos, None
 
 
 class _ToolAtacarEnemigo(_ToolCombateBase):
@@ -1419,7 +1443,8 @@ class _ToolAtacarEnemigo(_ToolCombateBase):
         "modificador_ataque + modificador_situacional contra su CA. Natural 1 (sobre la tirada "
         "elegida) falla siempre (pifia); natural 20 impacta siempre (crítico, daño duplicado). "
         "Si el atacante tiene arma equipada (o se indica arma_id), deriva daño, tipo_dano y "
-        "modificador desde su ficha. Si impacta, aplica daño al enemigo. No avanza turno."
+        "modificador desde su ficha. Si impacta, aplica daño al enemigo. Un ataque cuerpo a "
+        "cuerpo contra un enemigo a distancia media lo deja en corta. No avanza turno."
     )
     modifica = ["combate", "eventos"]
     schema: dict[str, Any] = {
@@ -1662,6 +1687,7 @@ def _calcular_atacar_personaje(
             "combate_id": combate.id,
             "enemigo_id": enemigo_id,
             "personaje_id": personaje_id,
+            "personaje_nombre": ficha.nombre,
             "modo_tirada": ataque.modo_tirada,
             "tiradas_d20": ataque.tiradas_d20,
             "tirada_d20": ataque.tirada_d20,
@@ -1831,9 +1857,27 @@ def _calcular_registrar_accion_turno(
                 f"turno actual ({entrada_actual.participante_id!r}); se registra igualmente"
             )
 
-    combate_actualizado = combate.model_copy(
-        update={"acciones_turno": [*combate.acciones_turno, accion]}
-    )
+    cambios: dict[str, Any] = {"acciones_turno": [*combate.acciones_turno, accion]}
+    datos_distancia: dict[str, Any] = {}
+    distancia = args.get("distancia")
+    if distancia is not None:
+        enemigo = next((e for e in combate.enemigos if e.id == turno_participante_id), None)
+        if enemigo is None or distancia not in get_args(Distancia):
+            return (
+                ResultadoHerramienta(
+                    ok=False,
+                    errores=["'distancia' exige un enemigo del combate y un valor válido"],
+                ),
+                None,
+                [],
+                None,
+            )
+        cambios["enemigos"] = [
+            e.model_copy(update={"distancia": distancia}) if e.id == enemigo.id else e
+            for e in combate.enemigos
+        ]
+        datos_distancia = {"distancia_anterior": enemigo.distancia, "distancia": distancia}
+    combate_actualizado = combate.model_copy(update=cambios)
     evento = _evento(
         nombre,
         "accion_turno_registrada",
@@ -1846,6 +1890,7 @@ def _calcular_registrar_accion_turno(
             "tipo": tipo,
             "descripcion": descripcion,
             "consumida": consumida,
+            **datos_distancia,
         },
     )
     resultado = ResultadoHerramienta(
@@ -1882,6 +1927,11 @@ class _ToolRegistrarAccionTurno(_ToolCombateBase):
             },
             "descripcion": {"type": "string"},
             "consumida": {"type": "boolean", "default": False},
+            "distancia": {
+                "type": "string",
+                "enum": list(get_args(Distancia)),
+                "description": "Nueva distancia del enemigo que actúa, si se ha movido.",
+            },
         },
         "required": ["campaña_id", "combate_id", "turno_participante_id", "tipo"],
         "additionalProperties": False,

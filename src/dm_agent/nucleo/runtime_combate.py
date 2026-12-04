@@ -508,17 +508,17 @@ class RuntimeCombate:
             "retirarse": "retirada",
             "defender": "defensa",
         }.get(decision.accion, "accion")
-        self._llamar(
-            "combate_registrar_accion_turno",
-            {
-                "campaña_id": self.campaña_id,
-                "combate_id": combate.id,
-                "turno_participante_id": enemigo.id,
-                "tipo": tipo_accion,
-                "descripcion": decision.motivo,
-                "consumida": True,
-            },
-        )
+        args_accion: dict[str, Any] = {
+            "campaña_id": self.campaña_id,
+            "combate_id": combate.id,
+            "turno_participante_id": enemigo.id,
+            "tipo": tipo_accion,
+            "descripcion": decision.motivo,
+            "consumida": True,
+        }
+        if decision.accion == "acercarse":
+            args_accion["distancia"] = "corta"
+        self._llamar("combate_registrar_accion_turno", args_accion)
         etiqueta = {
             "acercarse": "se acerca al alcance de combate",
             "retirarse": "intenta retirarse",

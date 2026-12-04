@@ -34,21 +34,34 @@ def _dados(datos: dict[str, Any]) -> str:
     return f"Tirada {expr}: {texto} = {datos.get('total')}".strip()
 
 
+def _dado_y_mod(dado: Any, mod: int, total: Any) -> str:
+    if dado is None:
+        return f"{total}"
+    return f"dado {dado} + mod {_signo(mod)} = {total}"
+
+
 def _prueba(datos: dict[str, Any], args: dict[str, Any]) -> str:
-    clave = str(datos.get("clave") or args.get("habilidad") or args.get("atributo") or "").strip()
-    tipo = str(datos.get("tipo") or "")
-    etiqueta = {"salvacion": "Salvación"}.get(tipo, "Prueba")
+    clave = str(
+        datos.get("clave")
+        or datos.get("habilidad")
+        or args.get("habilidad")
+        or args.get("atributo")
+        or ""
+    ).strip()
+    etiqueta = {"salvacion": "Salvación"}.get(str(datos.get("tipo") or ""), "Prueba")
     nombre = clave.replace("_", " ").capitalize()
-    elegida = datos.get("tirada_elegida")
+    # `exploracion.tirada_habilidad` nombra distinto el dado, la CD y el veredicto.
+    dado = datos.get("tirada_elegida", datos.get("dado_base"))
     mod = int(datos.get("modificador_total") or 0)
-    d20 = f"1d20({elegida}){_signo(mod)}" if elegida is not None else f"{datos.get('total')}"
-    cd = datos.get("cd")
-    texto = f"{etiqueta} de {nombre}: {d20} = {datos.get('total')}"
+    cd = datos.get("cd", datos.get("dc"))
+    resultado = str(datos.get("resultado") or "")
+    exito = resultado.startswith("exito") if resultado else datos.get("exito")
+    texto = f"{etiqueta} de {nombre}: {_dado_y_mod(dado, mod, datos.get('total'))}"
     if cd is not None:
-        texto += f" vs CD {cd} -> {_veredicto(datos.get('exito'))}"
-    if datos.get("critico"):
+        texto += f" vs CD {cd} -> {_veredicto(exito)}"
+    if datos.get("critico") or resultado == "exito_critico":
         texto += " (crítico)"
-    elif datos.get("pifia"):
+    elif datos.get("pifia") or resultado == "fallo_critico":
         texto += " (pifia)"
     return texto
 
@@ -72,7 +85,10 @@ def _iniciativa(datos: dict[str, Any]) -> str:
 
 def _ataque(cabecera: str, datos: dict[str, Any]) -> str:
     impacta = datos.get("impacta")
-    texto = f"{cabecera}: {datos.get('total_ataque')} vs CA {datos.get('ca_objetivo')}"
+    mod = int(datos.get("modificador_ataque") or 0)
+    mod += int(datos.get("modificador_situacional") or 0)
+    tirada = _dado_y_mod(datos.get("tirada_d20"), mod, datos.get("total_ataque"))
+    texto = f"{cabecera}: {tirada} vs CA {datos.get('ca_objetivo')}"
     if not impacta:
         return f"{texto} -> {'pifia' if datos.get('pifia') else 'fallo'}"
     texto += f" -> impacto{' crítico' if datos.get('critico') else ''}"
@@ -141,11 +157,22 @@ def formatear_mecanica(
     elif nombre_api == "combate_tirar_iniciativa":
         linea = _iniciativa(datos)
     elif nombre_api == "combate_atacar_enemigo":
-        objetivo = datos.get("enemigo_id") or datos.get("objetivo_id") or "objetivo"
-        linea = _ataque(f"Ataque a {objetivo}", datos)
+        atacante = (
+            datos.get("atacante_nombre")
+            or datos.get("atacante_id")
+            or args.get("atacante_id")
+            or "personaje"
+        )
+        objetivo = datos.get("enemigo_id") or args.get("enemigo_id") or "objetivo"
+        linea = _ataque(f"Ataque ({atacante} -> {objetivo})", datos)
     elif nombre_api == "combate_atacar_personaje":
         atacante = datos.get("enemigo_id") or args.get("enemigo_id") or "enemigo"
-        objetivo = datos.get("personaje_id") or args.get("personaje_id") or "personaje"
+        objetivo = (
+            datos.get("personaje_nombre")
+            or datos.get("personaje_id")
+            or args.get("personaje_id")
+            or "personaje"
+        )
         linea = _ataque(f"Ataque enemigo ({atacante} -> {objetivo})", datos)
     elif nombre_api == "combate_dano_enemigo":
         linea = f"Daño a {args.get('enemigo_id', 'enemigo')}: {args.get('cantidad', '?')}"

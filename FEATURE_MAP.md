@@ -177,6 +177,7 @@ ruff format --check src tests scripts
   - `clasificar_efecto` (W3/W4) admite varias transiciones de dominio sobre la misma ruta en una unidad: el `after_state` de un efecto vale también si el disco casa con el de un sucesor de `U` sobre esa ruta cuya prueba de evento ya es `APPLIED`; cualquier otro desajuste sigue siendo `INTEGRITY_ERROR` (fail-closed).
   - `formatear_mecanica` no emite `[mecánica]` para resultados con `errores` (camino durable).
   - (DM-18f) Los turnos enemigos son del motor (`RuntimeCombate`): con guion activo, `TOOLS_RESERVADAS_AL_MOTOR` (`combate_atacar_personaje`) no se expone al LLM y `[TURNOS DE COMBATE]` lo declara en el prompt. La fase `COMBATE` permite `inventario_anadir`/`inventario_equipar`. El pre-turno deja pasar el consumo de una poción visible y recogible en la escena. La telemetría distingue `Ataque enemigo (<enemigo> -> <personaje>)` de `Ataque a <enemigo>`.
+  - (DM-18g) La distancia es estado del combate: al acercarse un enemigo queda en `corta` (`combate.registrar_accion_turno` con `distancia`) y un ataque cuerpo a cuerpo del jugador contra un enemigo en `media` también. `[mecánica]` muestra dado + mod y `atacante -> objetivo`. Verificación: `tests/test_ia_enemiga_distancia.py`, `tests/test_bucle_mecanica_formato.py`.
   ```bash
   make check-fast TESTS="tests/test_seleccion_tools*.py tests/test_runtime_r45*.py tests/test_bucle*.py tests/test_turno_durable*.py"
   ```
