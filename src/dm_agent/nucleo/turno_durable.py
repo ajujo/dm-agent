@@ -85,7 +85,7 @@ from dm_agent.nucleo.binding_campana import (
 )
 from dm_agent.nucleo.guarda_ataque import (
     TOOL_ATAQUE,
-    TOOLS_ACCION_COMBATE_JUGADOR,
+    TOOLS_CON_MECANICA_DE_JUGADOR,
     GuardaAtaque,
     ObjetivoAmbiguo,
     evaluar_guarda_ataque,
@@ -414,7 +414,7 @@ class TurnoDurable:
         recovery de un batch ya durable continúa sin re-llamar al LLM (NK4.7-bis).
 
         Con `guarda` (DM-18h) el turno no termina sin un `tool_result` ok de una acción
-        de combate, y el texto previo a él se retiene en streaming.
+        de combate con mecánica, y el texto previo a él se retiene en streaming.
         """
         agente = self.agente
         # El camino durable apenda `S` por el coordinador: refrescar la vista en memoria
@@ -516,7 +516,7 @@ class TurnoDurable:
                 agente.notificar_mecanica(inv.tool_name, dict(inv.args_canonicos), resultado)
                 if (
                     guarda is not None
-                    and inv.tool_name in TOOLS_ACCION_COMBATE_JUGADOR
+                    and inv.tool_name in TOOLS_CON_MECANICA_DE_JUGADOR
                     and not _fallo_de_tool(resultado)
                 ):
                     guarda = None

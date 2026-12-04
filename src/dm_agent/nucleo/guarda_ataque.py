@@ -37,9 +37,9 @@ TOOLS_ACCION_COMBATE_JUGADOR = frozenset(
     }
 )
 
-# El motor también registra acciones de turno (movimiento enemigo): no sirven para saber
-# qué hizo el jugador la última vez.
-_ACCIONES_CON_AUTOR_JUGADOR = TOOLS_ACCION_COMBATE_JUGADOR - {"combate_registrar_accion_turno"}
+# `registrar_accion_turno` solo anota texto (y el motor la usa para mover enemigos): ni
+# cumple la guarda ni dice qué hizo el jugador la última vez.
+TOOLS_CON_MECANICA_DE_JUGADOR = TOOLS_ACCION_COMBATE_JUGADOR - {"combate_registrar_accion_turno"}
 
 _ESTADOS_FUERA = frozenset({"derrotado", "huido", "inactivo"})
 _MAX_PALABRAS = 12
@@ -133,7 +133,7 @@ def _ultimo_objetivo(
         if ev.get("tipo") != "tool_result" or ev.get("ok") is not True:
             continue
         nombre = ev.get("nombre_api")
-        if nombre not in _ACCIONES_CON_AUTOR_JUGADOR:
+        if nombre not in TOOLS_CON_MECANICA_DE_JUGADOR:
             continue
         resultado = ev.get("resultado")
         es_ataque = (

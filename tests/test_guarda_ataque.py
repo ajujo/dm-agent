@@ -476,3 +476,28 @@ def test_turno_interrumpido_se_recupera_con_la_guarda(tmp_path: Path) -> None:
     assert si.sesion is not None
     textos = [e["content"] for e in si.sesion.historial() if e.get("tipo") == "assistant"]
     assert textos[0] == NARRACION
+
+
+def test_registrar_la_accion_de_turno_no_cuenta_como_ataque(tmp_path: Path) -> None:
+    ids: list[str] = []
+
+    def guion(n: int, peticion: dict[str, Any]) -> httpx.Response:
+        if n == 1:
+            args = {
+                "campaña_id": CAMPAÑA,
+                "combate_id": ids[0],
+                "turno_participante_id": PJ,
+                "tipo": "accion",
+                "descripcion": "ataca",
+            }
+            return _respuesta(tool_calls=[_tool_call("r1", "combate_registrar_accion_turno", args)])
+        return _respuesta(content=TEATRO if n < 4 else NARRACION)
+
+    si, peticiones, combate_id = _sesion(tmp_path, guion)
+    ids.append(combate_id)
+
+    assert si.procesar("sigo atacando").startswith(NARRACION)
+    registro = [m for m in peticiones[1]["messages"] if m["role"] == "tool"][-1]
+    assert "error" not in json.loads(registro["content"])
+    assert peticiones[2]["tool_choice"] == "required"
+    assert len(_ataques(si)) == 1
