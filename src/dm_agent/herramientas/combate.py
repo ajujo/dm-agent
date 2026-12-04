@@ -62,7 +62,7 @@ from __future__ import annotations
 
 import re
 import uuid
-from dataclasses import dataclass
+from dataclasses import dataclass, field
 from typing import Any, get_args
 
 from pydantic import ValidationError
@@ -279,6 +279,19 @@ class ResultadoAtaque:
     tipo_dano: str | None
     motivo: str | None
     motivo_modificador: str | None
+    expresion_dano: str | None = None
+    dados_dano: list[int] = field(default_factory=list)
+    modificador_dano: int = 0
+
+    def desglose_dano(self) -> dict[str, Any]:
+        """Campos del desglose para el `tool_result`; vacío si no hubo tirada de daño."""
+        if self.expresion_dano is None:
+            return {}
+        return {
+            "expresion_dano": self.expresion_dano,
+            "dados_dano": self.dados_dano,
+            "modificador_dano": self.modificador_dano,
+        }
 
 
 _MODOS_TIRADA = ("normal", "ventaja", "desventaja")
@@ -332,9 +345,20 @@ def _elegir_tirada(modo_tirada: str, tiradas: list[int]) -> int:
     return tiradas[0]
 
 
+class _Dano(int):
+    """Daño aplicado (nunca negativo) que conserva la tirada para el desglose."""
+
+    dados: list[int]
+    modificador: int
+
+
 def _tirar_dano(expresion: str, semilla: int | None) -> int:
     """Tira una expresión de daño (ej. '1d8+3'); nunca negativo."""
-    return max(0, tirar_dados(expresion, semilla=semilla).total)
+    tirada = tirar_dados(expresion, semilla=semilla)
+    dano = _Dano(max(0, tirada.total))
+    dano.dados = list(tirada.dados)
+    dano.modificador = tirada.modificador
+    return dano
 
 
 _REGEX_EXPR_DANO = re.compile(r"^\s*(\d+)\s*d\s*(\d+)\s*([+-]\s*\d+)?\s*$", re.IGNORECASE)
@@ -382,11 +406,15 @@ def _resolver_ataque(
     impacta = critico or (not pifia and total_ataque >= ca_objetivo)
 
     dano_total = 0
+    expr_dano = dano_expr
+    tirada_dano: _Dano | None = None
     if impacta:
         expr_dano = _duplicar_dados_critico(dano_expr) if critico else dano_expr
         semilla_dano = None if semilla is None else semilla + 2
         try:
-            dano_total = _tirar_dano(expr_dano, semilla_dano)
+            dano = _tirar_dano(expr_dano, semilla_dano)
+            dano_total = int(dano)
+            tirada_dano = dano if isinstance(dano, _Dano) else None
         except ValueError as e:
             return None, ResultadoHerramienta(ok=False, errores=[f"'dano' inválido: {e}"])
 
@@ -408,6 +436,10 @@ def _resolver_ataque(
         motivo=motivo,
         motivo_modificador=motivo_modificador,
     )
+    if tirada_dano is not None:
+        resultado.expresion_dano = expr_dano.replace(" ", "")
+        resultado.dados_dano = tirada_dano.dados
+        resultado.modificador_dano = tirada_dano.modificador
     return resultado, None
 
 
@@ -1414,6 +1446,7 @@ def _calcular_atacar_enemigo(
         "critico": ataque.critico,
         "pifia": ataque.pifia,
         "dano": ataque.dano,
+        **ataque.desglose_dano(),
         "tipo_dano": tipo_dano,
         "hp_antes": hp_antes,
         "hp_despues": hp_despues,
@@ -1699,6 +1732,7 @@ def _calcular_atacar_personaje(
             "critico": ataque.critico,
             "pifia": ataque.pifia,
             "dano": ataque.dano,
+            **ataque.desglose_dano(),
             "tipo_dano": tipo_dano,
             "hp_antes": hp_antes,
             "hp_despues": hp_despues,

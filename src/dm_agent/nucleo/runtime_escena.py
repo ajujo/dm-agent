@@ -404,12 +404,51 @@ def _es_dialogo_social(texto_norm: str) -> bool:
     return _PATRON_DIALOGO_INICIAL.match(texto_norm) is not None
 
 
+# Mirar, comprobar o preguntar no es intentar cruzar: esas frases llegan al DM.
+_PATRON_INSPECCION = re.compile(
+    r"^(?:(?:y|yo|luego|despues|primero|ahora|intento|quiero|voy a|me acerco (?:a|y)) )*"
+    r"(?:examino|examinar|miro|mirar|observo|observar|inspecciono|inspeccionar|reviso|revisar"
+    r"|estudio|estudiar|compruebo|comprobar|analizo|analizar|escucho|escuchar|palpo|palpar)\b"
+)
+_PATRON_CLAUSULAS = re.compile(r"[.;,!]|(?=¿)|(?<=\?)| y (?=\S)")
+
+
+def _texto_de_accion(texto_norm: str) -> str:
+    """El mensaje sin sus preguntas ni inspecciones."""
+    acciones: list[str] = []
+    for frase in re.split(r"(?<=[.;!?])|(?=¿)", texto_norm):
+        if "?" in frase or frase.startswith("¿"):
+            continue
+        acciones += [
+            clausula
+            for parte in _PATRON_CLAUSULAS.split(frase)
+            if (clausula := parte.strip()) and not _PATRON_INSPECCION.match(clausula)
+        ]
+    return " . ".join(acciones)
+
+
+def _bloqueo_por_objeto_oculto(requisito: Requisito, escena: Escena) -> bool:
+    """El requisito nombra un objeto que el jugador todavía no tiene a la vista."""
+    if requisito.tipo is not TipoRequisito.OBJETO:
+        return False
+    objeto = next((o for o in escena.objetos if o.id == requisito.ref), None)
+    return objeto is None or objeto.visibilidad is not Visibilidad.JUGADOR
+
+
+def _motivo_sin_spoiler(acceso: Acceso) -> str:
+    sujeto = (
+        "La puerta está cerrada" if acceso.tipo is TipoAcceso.PUERTA else "El paso está cerrado"
+    )
+    return f"{sujeto} y no cede. Examina el entorno o busca otra forma de abrirlo."
+
+
 def _validar_acceso_escena(
     texto_norm: str,
     escena_actual: EscenaActual,
     ficha: Ficha,
 ) -> ResultadoValidacionAccion | None:
-    tiene_verbo_transito = any(_contiene_frase(texto_norm, v) for v in _VERBOS_TRANSITO)
+    accion = _texto_de_accion(texto_norm)
+    tiene_verbo_transito = any(_contiene_frase(accion, v) for v in _VERBOS_TRANSITO)
     if not tiene_verbo_transito:
         return None
     if _es_dialogo_social(texto_norm):
@@ -454,26 +493,31 @@ def _validar_acceso_escena(
             )
 
         objetivos = _elegir_accesos_objetivo(texto_norm, del_tipo)
-        errores_bloqueo: list[str] = []
+        errores_bloqueo: list[tuple[str, bool]] = []
         alguno_abierto = False
         for acceso in objetivos:
-            bloqueos = [
-                msg
-                for req in _requisitos_de_acceso(acceso)
-                if (msg := _evaluar_requisito_acceso(req, acceso, escena_actual, ficha)) is not None
-            ]
+            bloqueos: list[tuple[str, bool]] = []
+            for req in _requisitos_de_acceso(acceso):
+                msg = _evaluar_requisito_acceso(req, acceso, escena_actual, ficha)
+                if msg is None:
+                    continue
+                oculto = _bloqueo_por_objeto_oculto(req, escena_actual.escena)
+                bloqueos.append((_motivo_sin_spoiler(acceso) if oculto else msg, oculto))
             if not bloqueos:
                 alguno_abierto = True
                 break
             errores_bloqueo.extend(bloqueos)
 
         if not alguno_abierto and errores_bloqueo:
+            motivo, oculto = next((e for e in errores_bloqueo if e[1]), errores_bloqueo[0])
             return ResultadoValidacionAccion(
                 ok=False,
                 codigo="ACCESO_BLOQUEADO",
-                motivo=errores_bloqueo[0],
+                motivo=motivo,
                 consumir_turno=False,
-                sugerencia="Consigue o cumple el requisito indicado o intenta otra acción.",
+                sugerencia=""
+                if oculto
+                else "Consigue o cumple el requisito indicado o intenta otra acción.",
             )
 
     return ResultadoValidacionAccion(ok=True, consumir_turno=True)

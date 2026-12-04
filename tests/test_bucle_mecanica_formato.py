@@ -2,9 +2,12 @@
 
 from __future__ import annotations
 
+from pathlib import Path
+
 import pytest
 
 from dm_agent.nucleo.telemetria import formatear_mecanica
+from tests.test_runtime_r45_combate import CAMPAÑA, PJ, _montar_sesion
 
 
 @pytest.mark.parametrize(("mod", "texto_mod", "total"), [(3, "+3", 9), (-1, "-1", 5), (0, "+0", 6)])
@@ -105,3 +108,58 @@ def test_ataque_enemigo_indica_atacante_objetivo_dado_y_mod() -> None:
         "[mecánica] Ataque enemigo (enc:guardian_osario -> Héroe): dado 1 + mod +2 = 3 "
         "vs CA 16 -> pifia"
     )
+
+
+@pytest.mark.parametrize("tool", ["combate_atacar_enemigo", "combate_atacar_personaje"])
+def test_impacto_muestra_el_desglose_del_dano(tool: str) -> None:
+    linea = formatear_mecanica(
+        tool,
+        {},
+        {
+            "enemigo_id": "enc:guardian_osario",
+            "tirada_d20": 14,
+            "modificador_ataque": 4,
+            "total_ataque": 18,
+            "ca_objetivo": 17,
+            "impacta": True,
+            "dano": 6,
+            "expresion_dano": "1d6+3",
+            "dados_dano": [3],
+            "modificador_dano": 3,
+            "hp_antes": 20,
+            "hp_despues": 14,
+        },
+    )
+    assert linea is not None
+    assert linea.endswith("-> impacto, daño: 1d6(3) + mod +3 = 6 (HP 20->14)")
+
+
+@pytest.mark.parametrize("tool", ["combate_atacar_enemigo", "combate_atacar_personaje"])
+def test_la_tool_real_aporta_el_desglose(tmp_path: Path, tool: str) -> None:
+    si = _montar_sesion(tmp_path)
+    base = {"campaña_id": CAMPAÑA}
+    creado = si.ejecutar_tool_runtime(
+        "combate_iniciar",
+        {
+            **base,
+            "personaje_id": PJ,
+            "enemigos": [
+                {"id": "enemigo:e", "nombre": "E", "hp_max": 60, "hp_actual": 60, "ca": 1}
+            ],
+        },
+    )
+    args = {**base, "combate_id": creado["combate"]["id"], "enemigo_id": "enemigo:e"}
+    if tool == "combate_atacar_enemigo":
+        args["atacante_id"] = PJ
+    else:
+        args |= {"personaje_id": PJ, "modificador_ataque": 30, "dano": "1d6+3"}
+
+    # Semilla con la que el d20 no es 1 ni 20.
+    resultado = si.ejecutar_tool_runtime(tool, {**args, "semilla": 7})
+
+    assert resultado["impacta"]
+    assert resultado["modificador_dano"] == 3
+    assert sum(resultado["dados_dano"]) + 3 == resultado["dano"]
+    linea = formatear_mecanica(tool, args, resultado)
+    assert linea is not None
+    assert f"+ mod +3 = {resultado['dano']}" in linea

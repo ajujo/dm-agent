@@ -22,7 +22,10 @@ from typing import Any
 from dm_agent.esquemas.combate import CombateNarrativo, EnemigoCombate
 from dm_agent.estado.combate import GestorCombateNarrativo
 from dm_agent.estado.gestor import ErrorEstado
+from dm_agent.herramientas.equipo import catalogo_objetos_srd
 from dm_agent.nucleo.contexto_operativo import combate_en_curso
+from dm_agent.reglas.equipo import ErrorReglasEquipo, FuenteAtaque, resolver_fuente_ataque
+from dm_agent.reglas.habilidades import modificador_atributo
 
 TOOL_ATAQUE = "combate_atacar_enemigo"
 
@@ -63,6 +66,20 @@ _CONTINUACION = re.compile(
     r"|otra vez|de nuevo|una vez mas|lo mismo|repito(?: el ataque)?"
     r")$"
 )
+# Matices tácticos que acompañan al ataque sin cambiarlo; se recortan antes de reconocerlo.
+_MATIZ_PREVIO = re.compile(
+    rf"^({_PREFIJO})aprovecho (?:que (?:esta )?(?:herido|distraido|aturdido|caido) "
+    r"|(?:(?:su|la|el|esta|este) )?"
+    r"(?:debilidad|apertura|hueco|descuido|distraccion|ventaja|momento|ocasion|oportunidad) )"
+    r"(?:(?:y|para) )?"
+)
+_MATIZ_FINAL = re.compile(
+    r" (?:(?:y )?no (?:le |lo |la )?(?:dejo|permito) que (?:se )?"
+    r"(?:retire|escape|huya|recupere|levante|reaccione|aleje)"
+    r"|sin (?:dejarle|permitirle) (?:retirarse|escapar|huir|reaccionar|respirar)"
+    r"|antes de que (?:se )?(?:retire|escape|huya|recupere|levante|reaccione|aleje)"
+    r"|aprovechando (?:su|la|el) (?:debilidad|apertura|hueco|descuido|distraccion|ventaja))$"
+)
 _RELLENO = frozenset(
     re.findall(
         r"[a-z]+",
@@ -85,6 +102,19 @@ class GuardaAtaque:
     atacante_id: str
     enemigo_id: str
     enemigo_nombre: str
+    arma_id: str | None = None
+    modificador_ataque: int = 0
+    dano: str = "1d1"
+    tipo_dano: str = "contundente"
+
+    def argumentos_runtime(self) -> dict[str, Any]:
+        """Argumentos del ataque ejecutado por el runtime, con la mecánica ya calculada."""
+        extra: dict[str, Any] = {"modificador_ataque": self.modificador_ataque}
+        if self.arma_id is not None:
+            extra["arma_id"] = self.arma_id
+        else:
+            extra.update(dano=self.dano, tipo_dano=self.tipo_dano)
+        return {**self.argumentos(), **extra}
 
     def argumentos(self) -> dict[str, Any]:
         return {
@@ -150,6 +180,65 @@ def _ultimo_objetivo(
     return None, False
 
 
+def _armas_equipadas(ficha: Any) -> list[tuple[FuenteAtaque, set[str]]]:
+    """Armas equipadas que el motor sabe resolver, con las palabras que las nombran."""
+    armas: list[tuple[FuenteAtaque, set[str]]] = []
+    catalogo = catalogo_objetos_srd()
+    for objeto in ficha.inventario if ficha is not None else []:
+        if not objeto.equipado:
+            continue
+        try:
+            fuente = resolver_fuente_ataque(ficha, arma_id=objeto.id, catalogo_objetos=catalogo)
+        except ErrorReglasEquipo:
+            continue
+        armas.append((fuente, set(_palabras(objeto.nombre))))
+    return armas
+
+
+def _ultima_arma(historial: Sequence[Mapping[str, Any]], combate: CombateNarrativo) -> str | None:
+    for ev in reversed(historial):
+        if ev.get("tipo") != "tool_result" or ev.get("ok") is not True:
+            continue
+        resultado = ev.get("resultado")
+        if (
+            ev.get("nombre_api") == TOOL_ATAQUE
+            and isinstance(resultado, Mapping)
+            and resultado.get("combate_id") == combate.id
+            and resultado.get("atacante_id") == combate.personaje_id
+        ):
+            arma = resultado.get("arma_id")
+            return str(arma) if arma else None
+    return None
+
+
+def _mecanica_ataque(
+    ficha: Any,
+    armas: Sequence[tuple[FuenteAtaque, set[str]]],
+    nombradas: set[str],
+    ultima_arma: str | None,
+) -> dict[str, Any]:
+    """Arma nombrada, si no la del último golpe, si no la primera equipada; sin arma, puños."""
+    if armas:
+        fuente, _ = max(
+            armas,
+            key=lambda a: (len(nombradas & a[1]), a[0].objeto_id == ultima_arma),
+        )
+        return {
+            "arma_id": fuente.objeto_id,
+            "modificador_ataque": fuente.modificador_ataque,
+            "dano": fuente.dano,
+            "tipo_dano": fuente.tipo_dano,
+        }
+    if ficha is None:
+        return {}
+    fuerza = modificador_atributo(int(ficha.atributos.fuerza))
+    return {
+        "modificador_ataque": fuerza + int(ficha.bonificador_competencia),
+        "dano": f"1d1{fuerza:+d}" if fuerza else "1d1",
+        "tipo_dano": "contundente",
+    }
+
+
 def _pregunta(candidatos: Sequence[EnemigoCombate]) -> str:
     nombres = [e.nombre for e in candidatos]
     etiquetas = [
@@ -180,7 +269,7 @@ def evaluar_guarda_ataque(
     palabras = _palabras(texto)
     if not palabras or len(palabras) > _MAX_PALABRAS:
         return None
-    frase = " ".join(palabras)
+    frase = _MATIZ_FINAL.sub("", _MATIZ_PREVIO.sub(r"\1", " ".join(palabras)))
     ataque = _ATAQUE.match(frase)
     continuacion = _CONTINUACION.match(frase)
     if ataque is None and continuacion is None:
@@ -211,13 +300,9 @@ def evaluar_guarda_ataque(
     ultimo, ultima_accion_fue_ataque = _ultimo_objetivo(historial, combate)
 
     nombrados: set[str] = set()
+    armas_equipadas = _armas_equipadas(ficha)
+    armas = set().union(*(nombres for _, nombres in armas_equipadas))
     if ataque is not None:
-        armas = {
-            palabra
-            for objeto in (ficha.inventario if ficha is not None else [])
-            if objeto.equipado and objeto.categoria == "arma"
-            for palabra in _palabras(objeto.nombre)
-        }
         de_enemigos = set().union(*(_palabras_enemigo(e) for e in combate.enemigos))
         anterior = ""
         for palabra in frase[ataque.end() :].split():
@@ -254,6 +339,12 @@ def evaluar_guarda_ataque(
         atacante_id=combate.personaje_id,
         enemigo_id=objetivo.id,
         enemigo_nombre=objetivo.nombre,
+        **_mecanica_ataque(
+            ficha,
+            armas_equipadas,
+            set(frase.split()) - _RELLENO - set().union(*map(_palabras_enemigo, combate.enemigos)),
+            _ultima_arma(historial, combate),
+        ),
     )
 
 
