@@ -10,6 +10,7 @@ import pytest
 from dm_agent.esquemas.combate import CombateNarrativo, EnemigoCombate
 from dm_agent.estado.combate import GestorCombateNarrativo
 from dm_agent.nucleo.agente import AgenteDM
+from dm_agent.nucleo.contexto_prompt import construir_reglas_dm
 from dm_agent.nucleo.seleccion_tools import (
     TOOLS_CONJUROS,
     TOOLS_FASE_COMBATE,
@@ -119,3 +120,26 @@ def test_agente_cambia_de_fase_segun_el_combate_real(tmp_path: Path) -> None:
     combate = _nombres(agente._tools_para_turno("le ataco con la espada"))
     assert combate >= TOOLS_FASE_COMBATE
     assert "combate_iniciar" not in combate
+
+
+@pytest.mark.parametrize("frase", (*FRASES_NATURALES, "ataque de oportunidad"))
+def test_combate_permite_recoger_y_no_expone_el_ataque_enemigo(frase: str) -> None:
+    tools = seleccionar_tools_por_fase(FaseRouter.COMBATE, frase)
+
+    assert {"inventario_anadir", "inventario_equipar"} <= tools
+    assert "combate_atacar_personaje" not in tools
+
+
+def test_exploracion_con_guion_tampoco_expone_el_ataque_enemigo() -> None:
+    """El combate puede empezar a mitad de un turno cuyas tools se eligieron explorando."""
+    tools = seleccionar_tools_por_fase(FaseRouter.EXPLORACION, "ataco al guardián")
+
+    assert "combate_atacar_personaje" not in tools
+
+
+def test_reglas_con_guion_reservan_los_turnos_enemigos_al_motor() -> None:
+    con_guion = construir_reglas_dm(guion_activo=True)
+
+    assert "[TURNOS DE COMBATE]" in con_guion
+    assert "los resuelve automáticamente el motor" in con_guion
+    assert "[TURNOS DE COMBATE]" not in construir_reglas_dm(guion_activo=False)

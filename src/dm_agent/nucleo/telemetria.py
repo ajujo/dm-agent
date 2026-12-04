@@ -70,10 +70,9 @@ def _iniciativa(datos: dict[str, Any]) -> str:
     return f"Iniciativa: {resumen}" if resumen else "Iniciativa tirada"
 
 
-def _ataque(datos: dict[str, Any]) -> str:
-    objetivo = datos.get("enemigo_id") or datos.get("objetivo_id") or "objetivo"
+def _ataque(cabecera: str, datos: dict[str, Any]) -> str:
     impacta = datos.get("impacta")
-    texto = f"Ataque a {objetivo}: {datos.get('total_ataque')} vs CA {datos.get('ca_objetivo')}"
+    texto = f"{cabecera}: {datos.get('total_ataque')} vs CA {datos.get('ca_objetivo')}"
     if not impacta:
         return f"{texto} -> {'pifia' if datos.get('pifia') else 'fallo'}"
     texto += f" -> impacto{' crítico' if datos.get('critico') else ''}"
@@ -141,8 +140,13 @@ def formatear_mecanica(
         linea = _combate_iniciado(datos)
     elif nombre_api == "combate_tirar_iniciativa":
         linea = _iniciativa(datos)
-    elif nombre_api in ("combate_atacar_enemigo", "combate_atacar_personaje"):
-        linea = _ataque(datos)
+    elif nombre_api == "combate_atacar_enemigo":
+        objetivo = datos.get("enemigo_id") or datos.get("objetivo_id") or "objetivo"
+        linea = _ataque(f"Ataque a {objetivo}", datos)
+    elif nombre_api == "combate_atacar_personaje":
+        atacante = datos.get("enemigo_id") or args.get("enemigo_id") or "enemigo"
+        objetivo = datos.get("personaje_id") or args.get("personaje_id") or "personaje"
+        linea = _ataque(f"Ataque enemigo ({atacante} -> {objetivo})", datos)
     elif nombre_api == "combate_dano_enemigo":
         linea = f"Daño a {args.get('enemigo_id', 'enemigo')}: {args.get('cantidad', '?')}"
     elif nombre_api == "combate_terminar":

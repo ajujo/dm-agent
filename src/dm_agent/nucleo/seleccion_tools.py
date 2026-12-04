@@ -230,8 +230,15 @@ TOOLS_FASE_EXPLORACION = frozenset(
     }
 )
 
-TOOLS_FASE_COMBATE = (TOOLS_COMBATE_GENERAL - {"combate_iniciar"}) | frozenset(
+# DM-18f: los turnos enemigos los resuelve `RuntimeCombate`; si el LLM además los tira,
+# ignora la acción del jugador o desincroniza el orden de turnos.
+TOOLS_RESERVADAS_AL_MOTOR = frozenset({"combate_atacar_personaje"})
+
+TOOLS_FASE_COMBATE = (
+    TOOLS_COMBATE_GENERAL - {"combate_iniciar"} - TOOLS_RESERVADAS_AL_MOTOR
+) | frozenset(
     {
+        "inventario_anadir",
         "inventario_equipar",
         "inventario_usar_consumible_curacion",
         "equipo_usar_consumible",
@@ -1116,10 +1123,11 @@ def seleccionar_tools_por_fase(
     """Núcleo jugable de la fase (DM-18d) más los extras explícitos del router por palabras.
 
     El núcleo nunca se recorta por el texto del jugador; las palabras clave solo AÑADEN
-    tools fuera del núcleo (p. ej. condiciones, progresión, compra/venta).
+    tools fuera del núcleo (p. ej. condiciones, progresión, compra/venta), salvo las
+    `TOOLS_RESERVADAS_AL_MOTOR`, que no se exponen en ninguna fase.
     """
     nucleo = TOOLS_FASE_COMBATE if fase is FaseRouter.COMBATE else TOOLS_FASE_EXPLORACION
     if fase is FaseRouter.COMBATE and lanza_conjuros:
         nucleo = nucleo | TOOLS_CONJUROS
     extras = seleccionar_tools_para_turno(mensaje_usuario) or frozenset()
-    return nucleo | extras
+    return (nucleo | extras) - TOOLS_RESERVADAS_AL_MOTOR

@@ -266,7 +266,6 @@ Tareas pequeñas y atómicas (aisladas a rutas disjuntas por ronda), ordenadas p
   - **Alcance exacto:** Ejecutar una partida real completa de `la_cripta_del_vigia` (20–30 min, solo decisiones de rol, sin `/tool`) con modelo local y/o perfil opcional de pruebas `--perfil opencode_deepseek_flash`; documentar transcripción resumida, latencia percibida del streaming y lista de fricciones/ajustes en `docs/seguimiento/playtest-r45.md` antes de trocear las Oleadas 4–6.
   - **Verificación:** Acta de playtest revisada y `make check-fast TESTS="tests/test_check_linea_base.py"`
 
-<<<<<<< HEAD
 - [ ] **DM-18d — Router de tools por fase, HUD `[ESTADO ACTUAL]`, commit durable combate+iniciativa y `[mecánica]` única**
   - **Oleada:** Oleada 3 (Hotfix post-playtest `DM-18`)
   - **Estado:** `READY_FOR_MERGE` (`fix/dm-18d-router-estado-y-combate`)
@@ -276,7 +275,7 @@ Tareas pequeñas y atómicas (aisladas a rutas disjuntas por ronda), ordenadas p
   - **Alcance exacto:** (1) con guion activo, seleccionar tools por fase real (`EXPLORACION`/`COMBATE`) en lugar de recortar por palabras clave, que ocultaba `inventario_anadir`/`inventario_equipar`/`combate_iniciar`/`combate_atacar_enemigo` ante "Cojo la llave" o "le ataco con la espada"; (2) HUD `[ESTADO ACTUAL - VERDAD ÚNICA]` con escena, combate, `En mano / Equipado`, `Mochila` y `En escena` + regla de sistema de verdad única; (3) `INTEGRITY_ERROR` en `NK9.2 paso 2`: causa raíz = dos transiciones de dominio de la misma unidad escriben la misma ruta (`combates/<id>.json` con `combate_iniciar` + `combate_tirar_iniciativa`; también la ficha con `inventario_anadir` + `inventario_equipar`) y el cross-check comparaba el disco con el `after_state` del primer efecto, ya sobrescrito legítimamente por el segundo (`effect_seq=2` = `combate_iniciar`). Fix en `coordinador._clasificar_evento`: se acepta también el `after_state` de sucesores de `U` sobre la misma ruta con prueba de evento `APPLIED`; cualquier otro contenido sigue siendo `INTEGRITY_ERROR`; (4) doble `[mecánica] +1 llave de bronce`: causa raíz = el camino durable notifica también la invocación fallida (`{"errores": [...]}`, sin clave `error`) y `formatear_mecanica` la daba por buena; ahora la descarta (fix en `telemetria.py`, no en `bucle.py`).
   - **Verificación:** `make check-fast TESTS="tests/test_seleccion_tools*.py tests/test_runtime_r45*.py tests/test_bucle*.py tests/test_turno_durable*.py" && python scripts/check_linea_base.py && ruff format --check src tests scripts`
   - **Evidencia:** Rama `fix/dm-18d-router-estado-y-combate` (conda `rpg`). Regresiones nuevas: `tests/test_turno_durable_combate_encadenado.py` (fallaba en `main` con `efecto effect_seq=2 clasifica 'INTEGRITY_ERROR' != APPLIED (NK9.2 paso 2)` tanto en combate+iniciativa como en añadir+equipar; pasa tras el fix; incluye caso negativo fail-closed), `tests/test_bucle_mecanica_unica.py` (fallaba con 2 líneas `[mecánica] +1 llave de bronce`; pasa), `tests/test_seleccion_tools_fase.py`, `tests/test_runtime_r45_estado_actual.py`. `make check-fast TESTS="tests/test_seleccion_tools*.py tests/test_runtime_r45*.py tests/test_bucle*.py tests/test_turno_durable*.py"` → `ruff check` ok, `mypy` ok (`139 source files`), `101 passed` (exit `0`); `python scripts/check_linea_base.py && ruff format --check src tests scripts` → `✓ contrato de regresión válido`, `430 files already formatted` (exit `0`); `make typecheck` → ok (exit `0`). Gate completo `make check PYTEST_ARGS="-n auto -q"` → `4754 passed, 2 failed` (exit `2`); los 2 fallos son previos e independientes del diff: `test_auditoria_guards_r1_05.py::test_w12_blanco_ningun_efecto_fuera_del_coordinador` falla igual en un worktree limpio de `main` (`agente.py:_registrar_usuario_idempotente` de DM-18b/c no está en `_LEGACY_WRITER_EXEMPT`) y `test_smoke.py::test_cli_main_arranca_y_sale_limpio` falla igual con el `src/` de `main` porque lee el `storage/` local real (campañas de playtest ya migradas).
-=======
+
 - [ ] **DM-18e — Tests preexistentes en rojo: guard W12 y smoke no hermético**
   - **Oleada:** Oleada 3 (Hotfix post-playtest `DM-18`)
   - **Estado:** `READY_FOR_MERGE` (`fix/dm-18e-tests-preexistentes`)
@@ -286,7 +285,17 @@ Tareas pequeñas y atómicas (aisladas a rutas disjuntas por ronda), ordenadas p
   - **Alcance exacto:** (1) `test_w12_blanco_ningun_efecto_fuera_del_coordinador` fallaba en `main` porque `agente.py:_registrar_usuario_idempotente` (DM-18b) escribe `S.user`; sus únicos llamadores son `responder`/`responder_stream` (legacy no-durable ya eximidos), así que se exime símbolo a símbolo y un guard nuevo (`test_w12_helper_legacy_de_s_user_solo_se_llama_desde_caminos_legacy`) falla si se llama desde otra función; (2) `test_cli_main_arranca_y_sale_limpio` leía el `storage/` real del repo (campañas de playtest ya migradas ⇒ `main([])` devolvía `0`); ahora monta config + campaña legacy en `tmp_path` y parchea `bucle._CONFIG_POR_DEFECTO`, conservando el camino real de `main([])`.
   - **Verificación:** `make check PYTEST_ARGS="-n auto -q" && make typecheck && ruff format --check src tests scripts`
   - **Evidencia:** conda `rpg`: `make check PYTEST_ARGS="-n auto -q" && make typecheck` → `ruff check` ok, `4737 passed` (0 fallos), `check_linea_base.py` válido, `mypy` ok (`139 source files`) (exit `0`); `ruff format --check src tests scripts` → `426 files already formatted` (exit `0`).
->>>>>>> fix/dm-18e-tests-preexistentes
+
+- [ ] **DM-18f — Turnos enemigos reservados al motor, recoger objetos en combate, poción visible y telemetría de ataque**
+  - **Oleada:** Oleada 3 (Hotfix post-playtest `playtest_r45_v4`)
+  - **Estado:** `READY_FOR_MERGE` (`fix/dm-18f-combate-pocion-y-telemetria`)
+  - **Agente/Modelo:** `Claude Code (Sonnet 5.5)`
+  - **Rama:** `fix/dm-18f-combate-pocion-y-telemetria`
+  - **ALLOWED_DIR:** `src/dm_agent/nucleo/{seleccion_tools,contexto_prompt,runtime_escena,telemetria}.py,tests/`
+  - **Alcance exacto:** (1) con guion activo, `combate_atacar_personaje` no se expone al LLM en ninguna fase (tampoco como extra por palabras clave) y la regla `[TURNOS DE COMBATE]` reserva los turnos enemigos al motor; (2) `inventario_anadir` en la fase `COMBATE` (`inventario_equipar` ya estaba); (3) beber una poción que está en la escena, visible y recogible, ya no se rechaza en pre-turno; (4) `[mecánica] Ataque enemigo (<enemigo_id> -> <personaje_id>)`.
+  - **Limitaciones conocidas:** sin guion activo el router por palabras sigue exponiendo `combate_atacar_personaje`; la escena del guion es estática, así que una poción ya bebida sigue contando como visible (y `En escena` del HUD la vuelve a listar).
+  - **Verificación:** `make check PYTEST_ARGS="-n auto -q" && make typecheck && ruff format --check src tests scripts`
+  - **Evidencia:** conda `rpg`: `make check-fast TESTS="tests/test_seleccion_tools*.py tests/test_runtime_r45*.py tests/test_bucle_mecanica_unica.py"` → `ruff check` ok, `mypy` ok, `50 passed` (exit `0`); `make check PYTEST_ARGS="-n auto -q"` → `4770 passed`, configuración y contrato de regresión válidos (exit `0`); `make typecheck` → ok (exit `0`). Los tests nuevos fallaban antes del fix.
 
 ---
 

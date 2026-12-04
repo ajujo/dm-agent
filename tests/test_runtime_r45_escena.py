@@ -11,7 +11,7 @@ import pytest
 
 from dm_agent.cli import iniciar_sesion_aventura
 from dm_agent.esquemas.ficha import Atributos, Ficha, ObjetoInventario
-from dm_agent.esquemas.guion import Escena, GuionAventura
+from dm_agent.esquemas.guion import Escena, GuionAventura, Visibilidad
 from dm_agent.llm.cliente import ErrorLLM
 from dm_agent.nucleo.runtime_escena import validar_accion_en_escena
 
@@ -351,3 +351,27 @@ def test_bootstrap_aventura_selecciona_pj_heroe_oculta_llave_e_inyecta_ficha(
     assert "PERSONAJE ACTIVO" in bloque_op
     assert "pj_heroe" in bloque_op
     assert "espadon" in bloque_op
+
+
+@pytest.mark.parametrize("frase", ("Bebo la poción", "Tomo la poción de curación"))
+def test_pocion_visible_en_la_escena_no_bloquea_el_turno(frase: str) -> None:
+    osario = _escena(_cargar_cripta(), "sala_del_osario")
+
+    resultado = validar_accion_en_escena(osario, _ficha_guerrero(), frase)
+
+    assert resultado.ok is True
+
+
+def test_pocion_oculta_al_jugador_sigue_bloqueada() -> None:
+    osario = _escena(_cargar_cripta(), "sala_del_osario")
+    oculta = osario.model_copy(
+        update={
+            "objetos": [
+                o.model_copy(update={"visibilidad": Visibilidad.DM}) for o in osario.objetos
+            ]
+        }
+    )
+
+    resultado = validar_accion_en_escena(oculta, _ficha_guerrero(), "Bebo la poción")
+
+    assert resultado.codigo == "OBJETO_INEXISTENTE"

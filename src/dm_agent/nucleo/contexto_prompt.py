@@ -169,9 +169,17 @@ objeto "En escena" no es suyo: para cogerlo ejecuta `inventario_anadir`, y para 
 o narra que no la tiene en la mano."""
 
 
+REGLAS_TURNOS_COMBATE = """\
+[TURNOS DE COMBATE]
+- En combate resuelves SOLO la acción del jugador: `combate_atacar_enemigo`, \
+`equipo_usar_consumible`, `inventario_anadir`, `inventario_equipar` o `combate_terminar`.
+- Los turnos enemigos los resuelve automáticamente el motor después de tu respuesta. Nunca \
+tires, narres ni anticipes ataques, daño o movimientos de los enemigos."""
+
+
 def construir_reglas_dm(*, guion_activo: bool) -> str:
-    """Reglas de sistema anti-teatro y de estado; la fidelidad al guion solo con guion activo."""
+    """Reglas anti-teatro y de estado; con guion activo, además turnos de combate y fidelidad."""
     reglas = [REGLAS_ANTI_TEATRO, REGLAS_ESTADO_ACTUAL]
     if guion_activo:
-        reglas.append(REGLAS_FIDELIDAD_GUION)
+        reglas += [REGLAS_TURNOS_COMBATE, REGLAS_FIDELIDAD_GUION]
     return "\n\n".join(reglas)
